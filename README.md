@@ -3,7 +3,7 @@
 TypedMark tooling for the open [TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification).
 
 The current package provides a read-only semantic validation adapter for the
-`0.1.x` draft compatibility line. JSON Schema checks are loaded from a local
+`0.1.x` compatibility line. JSON Schema checks are loaded from a local
 TypedMarkSpecification checkout so the prose and schema repository remains the
 source of truth.
 
