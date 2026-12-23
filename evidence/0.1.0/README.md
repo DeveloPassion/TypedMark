@@ -641,3 +641,7 @@ The schema-shape increment (specification `61fe472`, adapter `b13aa51`) cites
 corpus still reports 120 discovered, 118 passed and 32 queries passed, with the
 two precondition skips. See
 [decision 057](../../docs/decisions/057-schema-shape-rule.md).
+The collection-update increment (specification `61fe472`, adapter `e14c3fb`) adds
+the `update` command and no golden vectors. The corpus still reports 120
+discovered, 118 passed and 32 queries passed, with the two precondition skips. See
+[decision 058](../../docs/decisions/058-collection-updates.md).
