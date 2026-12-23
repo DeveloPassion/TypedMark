@@ -69,7 +69,7 @@ function expectShapeFinding(report: ValidationReport, path = noteTypePath) {
   expect(report.results).toContainEqual(
     expect.objectContaining({
       code: path === propertySetPath ? "invalid_property_set" : "invalid_note_type_schema",
-      rule_id: path === propertySetPath ? "CM-150" : "NTS-4",
+      rule_id: path === propertySetPath ? "CM-150" : "NTS-23",
       path,
       severity: "error",
       message: expect.stringContaining("/allowed_values"),

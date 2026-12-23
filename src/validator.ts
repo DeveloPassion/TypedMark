@@ -403,7 +403,7 @@ export function readCollectionModel(
           config,
           "invalid_note_type_schema",
           artifact.relativePath,
-          errors.length && errors.every((error) => error.instancePath.startsWith("/mandatory_tags")) ? "NTS-170" : "NTS-4",
+          !errors.length ? "NTS-4" : errors.every((error) => error.instancePath.startsWith("/mandatory_tags")) ? "NTS-170" : "NTS-23",
           message,
         );
       schemaIssues.set(inferredName, { kind: "invalid", path: artifact.relativePath, message });

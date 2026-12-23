@@ -220,6 +220,9 @@ A note whose frontmatter cannot be parsed and whose type therefore cannot be
 known is listed in `unreadable` when it lies in a storage folder of an admitted
 type, and views say how many. See the
 [unreadable-notes decision](docs/decisions/056-unreadable-notes.md).
+A note-type schema of the wrong shape cites `NTS-23`, and only a name that differs
+from its file cites `NTS-4`. See the
+[schema-shape decision](docs/decisions/057-schema-shape-rule.md).
 A field declared in an `object.fields` mapping may use lower camel case, such
 as the `startTime` and `endTime` keys of TaskNotes time entries; top-level
 names stay snake case. See the
