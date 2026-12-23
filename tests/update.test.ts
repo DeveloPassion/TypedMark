@@ -1,108 +1,28 @@
-import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { parseMarkdown } from "../src/frontmatter";
-import { instantiateSystem } from "../src/system";
-import { applyUpdate, planUpdate, type UpdateOptions } from "../src/update";
+import { applyUpdate } from "../src/update";
 import { validateCollection } from "../src/validator";
-
-const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-
-const HISTORY = [
-  "  - version: 0.1.0",
-  "    changes:",
-  "      - {op: add_note_type, note_type: person}",
-  "      - {op: add_field, note_type: person, field: title}",
-  "      - {op: add_field, note_type: person, field: email}",
-  "      - {op: add_note_type, note_type: task}",
-  "      - {op: add_field, note_type: task, field: title}",
-  "      - {op: add_field, note_type: task, field: owner}",
-  "      - {op: add_field, note_type: task, field: due}",
-  "      - {op: add_field, note_type: task, field: effort}",
-];
-const CHANGES = [
-  "      - {op: add_field, note_type: task, field: place}",
-  "      - {op: rename_field, note_type: task, from: due, to: due_date}",
-  "      - {op: remove_field, note_type: person, field: email}",
-];
-
-function write(root: string, path: string, content: string) {
-  mkdirSync(dirname(join(root, path)), { recursive: true });
-  writeFileSync(join(root, path), content);
-}
-const read = (root: string, path: string) => readFileSync(join(root, path), "utf8");
-
-function schema(type: string, storage: string, fields: string[]) {
-  return `---\nspecification_version: 0.1.0\nnote_type: ${type}\ndescription: A ${type}.\nstorage: ${storage}\nfrontmatter:\n${fields.map((field) => `  ${field}\n`).join("")}---\n`;
-}
-const PERSON = ["title: {type: text, not_blank: true}", "email: {type: text, nullable: true}"];
-const TASK = [
-  "title: {type: text, not_blank: true}",
-  "owner: {type: link, format: note_link, validate_exists: true, targets: [person], nullable: true}",
-  "due: {type: date, nullable: true}",
-  "effort: {type: integer, nullable: true}",
-];
-const STORAGE = { person: '{folder_pattern: People, note_name_pattern: "{title}"}', task: '{folder_pattern: Tasks, note_name_pattern: "{title}"}' };
-
-interface Release {
-  version?: string;
-  person?: string[];
-  task?: string[];
-  storage?: Partial<typeof STORAGE>;
-  changes?: string[];
-  config?: string;
-  history?: string[];
-}
-function system(release: Release = {}): string {
-  const root = mkdtempSync(join(tmpdir(), "typedmark-update-system-"));
-  roots.push(root);
-  const { version = "0.1.0", changes } = release;
-  write(
-    root,
-    "typedmark.md",
-    `---\nspecification_version: 0.1.0\nextensions: {"typedmark:systems": 0.1.0}\nname: tasks\ndescription: Tasks.\nversion: ${version}\n${release.config ?? ""}scaffold:\n  folders: [Tasks]\n---\n`,
-  );
-  const history = release.history ?? [...HISTORY, ...(changes ? [`  - version: ${version}`, "    changes:", ...changes] : [])];
-  if (history.length) write(root, ".typedmark/history.md", `---\nspecification_version: 0.1.0\nhistory:\n${history.join("\n")}\n---\n`);
-  write(root, ".typedmark/schemas/person.md", schema("person", release.storage?.person ?? STORAGE.person, release.person ?? PERSON));
-  write(root, ".typedmark/schemas/task.md", schema("task", release.storage?.task ?? STORAGE.task, release.task ?? TASK));
-  return root;
-}
-const second = (release: Release = {}) =>
-  system({
-    version: "0.2.0",
-    person: PERSON.slice(0, 1),
-    task: [...TASK.slice(0, 2), "due_date: {type: date, nullable: true}", TASK[3]!, "place: {type: text, default_value: desk}"],
-    changes: CHANGES,
-    ...release,
-  });
-
-const ANN = "---\nnote_type: person\ntitle: Ann\n---\nMet in 2020.\n";
-const CALL = '---\nnote_type: task\ntitle: Call\nowner: "[[People/Ann]]"\n# Agreed on the phone\ndue: 2026-12-24 # morning\n---\nAsk [[Ann]] first.\n';
-async function collection(from: string, notes: Record<string, string> = { "People/Ann.md": ANN, "Tasks/Call.md": CALL }) {
-  const parent = mkdtempSync(join(tmpdir(), "typedmark-update-"));
-  roots.push(parent);
-  const root = join(parent, "mine");
-  await instantiateSystem({ sourceRoot: from, targetRoot: root, collectionName: "mine", schemaDirectory });
-  for (const [path, content] of Object.entries(notes)) write(root, path, content);
-  return root;
-}
-const plan = (collectionRoot: string, fromRoot: string, toRoot: string, options?: UpdateOptions) =>
-  planUpdate({ collectionRoot, fromRoot, toRoot, schemaDirectory, options });
-const problems = (result: ReturnType<typeof plan>) => result.unresolved.map(({ rule, message }) => `${rule} ${message}`);
-function snapshot(root: string, prefix = ""): Record<string, string> {
-  return Object.assign(
-    {},
-    ...readdirSync(join(root, prefix), { withFileTypes: true }).map((entry) =>
-      entry.isDirectory() ? snapshot(root, `${prefix}${entry.name}/`) : { [prefix + entry.name]: read(root, prefix + entry.name) },
-    ),
-  );
-}
+import {
+  ANN,
+  CALL,
+  CHANGES,
+  PERSON,
+  STORAGE,
+  TASK,
+  collection,
+  plan,
+  problems,
+  read,
+  schema,
+  schemaDirectory,
+  second,
+  snapshot,
+  system,
+  write,
+  type Release,
+} from "./update-fixture";
 
 test("an update adds, renames, and removes fields, and the collection conforms after it (SCE-115, SCE-119)", async () => {
   const from = system(),
@@ -207,7 +127,10 @@ test("local changes survive, and a file changed on both sides is a conflict (SCE
 
 test("configuration merges by key, and validation defaults by entry (SCE-66)", async () => {
   const from = system({ config: "keywords: [a]\nvalidation_defaults: {path: error, unknown_field: warn}\n" });
-  const to = second({ config: "keywords: [a, b]\nvalidation_defaults: {path: warn, unknown_field: warn}\n" });
+  const to = second({
+    changes: [...CHANGES, "      - {op: change_collection}"],
+    config: "keywords: [a, b]\nvalidation_defaults: {path: warn, unknown_field: warn}\n",
+  });
   const root = await collection(from);
   write(root, "typedmark.md", read(root, "typedmark.md").replace("unknown_field: warn", "unknown_field: error"));
   const result = plan(root, from, to);
@@ -282,10 +205,11 @@ test("applying refuses a collection that changed since the plan, and a failure p
   expect(() => applyUpdate(root, result)).toThrow("Tasks/Call.md changed after the update was planned");
   expect(snapshot(root)).toEqual(edited);
 
-  // A folder in the way of a staged file fails the write half way.
+  // The last file cannot be placed, because its folder is a file.
   const again = plan(root, from, to);
-  mkdirSync(join(root, "typedmark.md.typedmark-new"));
+  again.files.push({ path: "typedmark.md/late.md", content: Buffer.from("late") }, { path: "New/late.md", content: Buffer.from("late") });
+  again.files.reverse();
   expect(() => applyUpdate(root, again)).toThrow();
-  rmSync(join(root, "typedmark.md.typedmark-new"), { recursive: true, force: true });
   expect(snapshot(root)).toEqual(edited);
+  expect(existsSync(join(root, "New"))).toBe(false);
 });

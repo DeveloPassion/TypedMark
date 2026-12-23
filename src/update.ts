@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getCapabilities } from "./adapter";
@@ -11,6 +11,7 @@ import { parseMarkdown } from "./frontmatter";
 import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
 import { linkedNotePath } from "./note-links";
+import { exclusionPatterns } from "./paths";
 import { readStableCollection } from "./snapshot";
 import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type StorageDefinition } from "./storage";
 import { prepareSystem } from "./system-import";
@@ -60,7 +61,12 @@ const OWN_KEYS = new Set(["name", "description", "version", "scaffold", "composi
 /** Configuration mappings that merge entry by entry (SCE-66, SCE-153). */
 const KEYED = new Set(["validation_defaults", "automation_defaults", "vocabularies", "extensions"]);
 const UNSUPPORTED = new Set(["rename_note_type", "add_property_set", "remove_property_set", "rename_property_set"]);
-const SOURCE_OPERATIONS = new Set(["change_view", "remove_view", "change_dataset", "remove_dataset"]);
+/** Schema blocks with an operation of their own; `change_note_type` records every other key. */
+const BLOCKS = new Set(["storage", "headings", "relationships", "template"]);
+/** Keys that change no structure, so a release can change them without an operation. */
+const DESCRIPTIVE = new Set(["label", "description", "icon", "guidance", "specification_version"]);
+/** Holds the new files, the old files, and the journal while an update is written. */
+const WORK = ".typedmark-update";
 
 const digest = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 // A checkout can change line endings; that is not a local change.
@@ -93,6 +99,10 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
     removed: [],
   };
   const unresolved = (rule: string, message: string) => void plan.unresolved.push({ rule, message });
+  if (existsSync(join(collectionRoot, WORK))) {
+    unresolved("SCE-115", `An earlier update was interrupted; put the old files back with update <collection> --recover`);
+    return plan;
+  }
   const release = (root: string, name: string): Prepared | undefined => {
     try {
       return prepareSystem(root, schemaDirectory);
@@ -140,11 +150,24 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
       }
 
       plan.operations = changes.map((change) => ({ ...change, notes: 0 }));
+      const sources = new RegExp(`^${old.metadataDirectory.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}/(views|datasets)/`, "u");
       if (
-        plan.operations.some((operation) => SOURCE_OPERATIONS.has(operation.op)) &&
+        plan.artifacts.some(({ path, action }) => sources.test(path) && !["add", "keep"].includes(action)) &&
         before.documents.some((note) => parseExpansions(note.body).expansions.length)
       )
         unresolved("ME-30", "The release changes or removes a view or dataset, and notes contain generated content; this tool does not refresh it");
+      // The snapshot holds what the old exclusions let through, so newly admitted files would go unchecked.
+      const patterns = new Set(exclusionPatterns(after.config.exclude_paths));
+      for (const pattern of exclusionPatterns(before.config.exclude_paths))
+        if (!patterns.has(pattern)) unresolved("SCE-119", `The release stops excluding ${pattern}; this tool cannot check the files that this adds`);
+      for (const name of [...(options.drop ?? []), ...Object.keys(options.values ?? {})]) {
+        const [type, field] = name.split(/\.(.*)/su) as [string, string | undefined];
+        const known = [before, after].some((model) =>
+          model.notes.some((note) => note.noteType === type && (Object.hasOwn(note.fields, field ?? "") || Object.hasOwn(note.stored, field ?? ""))),
+        );
+        if (!known && !changes.some((change) => change.note_type === type && [change.field, change.from, change.to].includes(field)))
+          unresolved("SCE-113", `${name} names no field of a note in the collection`);
+      }
       const migrated = new Map(after.notes.map((note) => [note.path, note]));
       for (const note of before.notes) migrateNote(stage, note, migrated.get(note.path), before, after, kept, options, plan, unresolved);
       if (plan.unresolved.length) return plan;
@@ -174,50 +197,122 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
   );
 }
 
+interface Journal {
+  /** Every path the update touches, with its content digests before and after. */
+  entries: Array<{ path: string; before?: string; after?: string }>;
+  folders: string[];
+}
+
 /**
- * Apply a plan with nothing unresolved, all or nothing: new contents are staged
- * beside their targets, old files are set aside, and a failure puts them back.
+ * Apply a plan with nothing unresolved, all or nothing. The new and old contents
+ * and a journal go to a work folder first; a failure restores from it, and so
+ * does `recoverUpdate` after an interrupted process.
  */
 export function applyUpdate(collectionRoot: string, plan: UpdatePlan): void {
   if (plan.unresolved.length) throw new Error("The update plan has unresolved requirements");
   const at = (path: string) => join(collectionRoot, path);
-  const leaving = [...plan.files.filter((file) => file.before !== undefined), ...plan.removed] as Array<{ path: string; before: string }>;
+  const work = at(WORK);
+  if (existsSync(work)) throw new Error("An earlier update was interrupted; recover it first");
+  const leaving = [...plan.files, ...plan.removed].filter((file) => file.before !== undefined);
   for (const { path, before } of leaving)
     if (!existsSync(at(path)) || digest(readFileSync(at(path))) !== before)
       throw new Error(`${path} changed after the update was planned; nothing was written`);
   // On a case-insensitive disk, a file that only changes case finds itself at its target.
-  const freed = new Set(leaving.map(({ path }) => path.toLowerCase()));
+  const freed = new Set(plan.removed.map(({ path }) => path.toLowerCase()));
+  const written = new Set(plan.files.map(({ path }) => path.toLowerCase()));
   for (const { path, before } of plan.files)
     if (before === undefined && existsSync(at(path)) && !freed.has(path.toLowerCase())) throw new Error(`${path} is taken; nothing was written`);
 
-  const staged: string[] = [],
-    aside: string[] = [],
-    placed: string[] = [];
+  const folders = new Set<string>();
+  for (const { path } of plan.files) for (let folder = dirname(path); folder !== "." && !existsSync(at(folder)); folder = dirname(folder)) folders.add(folder);
+  const journal: Journal = {
+    entries: [...plan.files.map(({ path, content, before }) => ({ path, before, after: digest(content) })), ...plan.removed],
+    folders: [...folders].sort((left, right) => right.length - left.length),
+  };
+  mkdirSync(work);
   try {
-    for (const { path, content } of plan.files) {
+    plan.files.forEach(({ content }, index) => writeFileSync(join(work, `${index}.new`), content));
+    journal.entries.forEach(({ path, before }, index) => before !== undefined && copyFileSync(at(path), join(work, `${index}.old`)));
+    // Nothing in the collection changes before the journal is complete.
+    writeFileSync(join(work, "journal.tmp"), JSON.stringify(journal));
+    renameSync(join(work, "journal.tmp"), join(work, "journal.json"));
+    for (const { path } of plan.removed) if (written.has(path.toLowerCase())) retry(() => rmSync(at(path)));
+    plan.files.forEach(({ path }, index) => {
       mkdirSync(dirname(at(path)), { recursive: true });
-      staged.push(path);
-      writeFileSync(`${at(path)}.typedmark-new`, content);
-    }
-    for (const { path } of leaving) {
-      renameSync(at(path), `${at(path)}.typedmark-old`);
-      aside.push(path);
-    }
-    for (const { path } of plan.files) {
-      renameSync(`${at(path)}.typedmark-new`, at(path));
-      placed.push(path);
-    }
+      // A rename replaces the old file in one step, so the path is never missing.
+      retry(() => renameSync(join(work, `${index}.new`), at(path)));
+    });
+    for (const { path } of plan.removed) if (!written.has(path.toLowerCase())) retry(() => rmSync(at(path)));
   } catch (error) {
-    for (const path of placed) rmSync(at(path), { force: true });
-    for (const path of aside) renameSync(`${at(path)}.typedmark-old`, at(path));
-    for (const path of staged) rmSync(`${at(path)}.typedmark-new`, { force: true });
+    try {
+      recoverUpdate(collectionRoot);
+    } catch (failure) {
+      throw new Error(`${message(error)}; ${message(failure)}`, { cause: error });
+    }
     throw error;
   }
-  for (const path of aside) rmSync(`${at(path)}.typedmark-old`, { force: true });
-  // Folders that the moves emptied go too, up to the collection root.
-  for (const { path } of plan.removed)
-    for (let folder = dirname(path); folder !== "." && existsSync(at(folder)) && !readdirSync(at(folder)).length; folder = dirname(folder))
-      rmdirSync(at(folder));
+  retry(() => rmSync(work, { recursive: true, force: true }));
+  removeEmptied(
+    collectionRoot,
+    plan.removed.map(({ path }) => path),
+  );
+}
+
+/** Put the old files of an interrupted update back. Files edited since are never overwritten. */
+export function recoverUpdate(collectionRoot: string): void {
+  const at = (path: string) => join(collectionRoot, path);
+  const work = at(WORK);
+  if (!existsSync(work)) throw new Error("There is no interrupted update to recover");
+  if (existsSync(join(work, "journal.json"))) {
+    const journal = JSON.parse(readFileSync(join(work, "journal.json"), "utf8")) as Journal;
+    const restored = new Set(journal.entries.filter((entry) => entry.before !== undefined).map((entry) => entry.path.toLowerCase()));
+    const problems: string[] = [];
+    const attempt = (path: string, action: () => void) => {
+      try {
+        retry(action);
+      } catch (error) {
+        problems.push(`${path}: ${message(error)}`);
+      }
+    };
+    const known = new Set(journal.entries.flatMap((entry) => [entry.before, entry.after]));
+    const edited = journal.entries.filter(({ path }) => existsSync(at(path)) && !known.has(digest(readFileSync(at(path)))));
+    if (edited.length)
+      throw new Error(`These files changed after the interrupted update; ${WORK} keeps the old contents: ${edited.map((entry) => entry.path).join(", ")}`);
+    for (const { path, before } of journal.entries)
+      if (before === undefined && !restored.has(path.toLowerCase())) attempt(path, () => rmSync(at(path), { force: true }));
+    journal.entries.forEach(({ path, before }, index) => {
+      if (before === undefined || (existsSync(at(path)) && digest(readFileSync(at(path))) === before)) return;
+      attempt(path, () => {
+        mkdirSync(dirname(at(path)), { recursive: true });
+        copyFileSync(join(work, `${index}.old`), at(path));
+      });
+    });
+    if (problems.length)
+      throw new Error(`Some files are not restored; ${WORK} keeps their old contents, and update --recover tries again: ${problems.join("; ")}`);
+    for (const folder of journal.folders) if (existsSync(at(folder)) && !readdirSync(at(folder)).length) rmdirSync(at(folder));
+  }
+  retry(() => rmSync(work, { recursive: true, force: true }));
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Sync tools, editors, and virus scanners hold files for a moment on Windows. */
+function retry(action: () => void): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return action();
+    } catch (error) {
+      if (attempt === 5 || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 << attempt);
+    }
+  }
+}
+
+/** Folders that the moves emptied go too, up to the collection root. */
+function removeEmptied(root: string, paths: string[]): void {
+  for (const path of paths)
+    for (let folder = dirname(path); folder !== "." && existsSync(join(root, folder)) && !readdirSync(join(root, folder)).length; folder = dirname(folder))
+      rmdirSync(join(root, folder));
 }
 
 function checkLineage(config: Data, old: Prepared, next: Prepared, unresolved: (rule: string, message: string) => void): void {
@@ -233,25 +328,35 @@ function checkLineage(config: Data, old: Prepared, next: Prepared, unresolved: (
   if (metadata.size > 1) unresolved("SCE-58", `The metadata directories differ: ${[...metadata].join(", ")}`);
 }
 
-/** The physically declared fields of each note type, and the other keyed artifacts (SCE-106, SCE-147). */
+/** The physically declared definitions of each note type, and the other keyed artifacts (SCE-106, SCE-147). */
 function inventory(system: Prepared) {
-  const names = (folder: string) =>
-    [...system.files.keys()].filter((path) => path.startsWith(`${system.metadataDirectory}/${folder}/`) && path.endsWith(".md")).sort();
-  const types = new Map<string, Map<string, string | undefined>>();
-  for (const path of names("schemas")) {
-    const fields = frontmatter(system.files.get(path)).frontmatter ?? {};
-    types.set(basename(path, ".md"), new Map(Object.entries(fields).map(([field, definition]) => [field, (definition as Data | null)?.type])));
-  }
-  const keyed = Object.fromEntries(
-    ["view", "dataset", "automation"].map((kind) => [kind, new Set(names(`${kind}s`).map((path) => basename(path, ".md")))]),
-  ) as Record<string, Set<string>>;
-  return { types, keyed };
+  const documents = (folder: string) =>
+    new Map(
+      [...system.files]
+        .filter(([path]) => path.startsWith(`${system.metadataDirectory}/${folder}/`) && path.endsWith(".md"))
+        .map(([path, content]) => [basename(path, ".md"), frontmatter(content)] as const),
+    );
+  const schemas = documents("schemas");
+  const types = new Map([...schemas].map(([type, schema]) => [type, new Map<string, Data>(Object.entries(schema.frontmatter ?? {}))]));
+  return {
+    schemas,
+    types,
+    keyed: { view: documents("views"), dataset: documents("datasets"), automation: documents("automations") } as Record<string, Map<string, Data>>,
+  };
 }
 
+const structural = (value: Data | null | undefined): Data => Object.fromEntries(Object.entries(value ?? {}).filter(([key]) => !DESCRIPTIVE.has(key)));
+/** Names of nested fields, which no supported operation migrates. */
+const nested = (definition: Data | null | undefined, prefix = ""): string[] => [
+  ...Object.entries((definition?.fields ?? {}) as Data).flatMap(([name, child]) => [prefix + name, ...nested(child, `${prefix}${name}.`)]),
+  ...(definition?.items ? nested(definition.items, `${prefix}[].`) : []),
+];
+/** Stands for the definition of a field added between the releases, which only the new release shows. */
+const ADDED: Data = {};
+
 /**
- * The operations between the two releases. They must explain every note type,
- * field, view, dataset, and automation that appeared, went, or changed type, so
- * no rename or removal is ever guessed (SCE-117, SCE-156).
+ * The operations between the two releases. They must explain every structural
+ * difference, so no rename or removal is ever guessed (SCE-105, SCE-117, SCE-156).
  */
 function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: string, message: string) => void): Array<Data & { version: string }> {
   const history: Array<{ version: string; changes: Data[] }> = frontmatter(next.files.get(`${next.metadataDirectory}/history.md`)).history ?? [];
@@ -279,14 +384,17 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
 
   const state = inventory(old),
     goal = inventory(next);
-  const diverges = (message: string) => unresolved("SCE-156", `The change history is incomplete: ${message}`);
+  const diverges = (text: string) => unresolved("SCE-156", `The change history is incomplete: ${text}`);
+  // Changed blocks and definitions that an operation records; fields follow their later renames.
+  const recorded = new Set<string>();
+  const appeared = new Set<string>();
   for (const change of changes) {
     const [verb, kind] = [change.op.split("_")[0], change.op.split("_").slice(1).join("_")];
     const where = `${change.version} ${change.op}`;
     if (kind === "note_type" && verb !== "change") {
       const present = state.types.has(change.note_type);
       if (present === (verb === "add")) diverges(`${where} ${change.note_type} does not apply`);
-      if (verb === "add") state.types.set(change.note_type, new Map());
+      if (verb === "add") state.types.set(change.note_type, new Map()), appeared.add(change.note_type);
       else state.types.delete(change.note_type);
     } else if (kind === "field") {
       const fields = state.types.get(change.note_type);
@@ -295,16 +403,28 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
         diverges(`${where} ${change.note_type}.${name} does not apply`);
         continue;
       }
-      if (verb === "add") fields.set(name, goal.types.get(change.note_type)?.get(name));
-      if (verb === "retype") fields.set(name, change.to_type);
-      if (verb === "rename") fields.set(change.to, fields.get(name));
+      const key = `field ${change.note_type}.`;
+      const definition = fields.get(name);
+      if (verb === "add") fields.set(name, ADDED);
+      if (verb === "change") recorded.add(key + name);
+      if (verb === "retype" && definition !== ADDED) {
+        if (definition?.type !== undefined && definition.type !== change.from_type)
+          diverges(`${where} ${change.note_type}.${name} starts from ${change.from_type}, but the field is ${definition.type}`);
+        fields.set(name, { ...definition, type: change.to_type });
+        recorded.add(key + name);
+      }
+      if (verb === "rename") {
+        fields.set(change.to, definition!);
+        if (recorded.delete(key + name)) recorded.add(key + change.to);
+      }
       if (verb === "remove" || verb === "rename") fields.delete(name);
+      if (verb === "remove") recorded.delete(key + name);
     } else if (state.keyed[kind] && verb !== "change") {
       const set = state.keyed[kind]!;
       if (set.has(change[kind]) === (verb === "add")) diverges(`${where} ${change[kind]} does not apply`);
-      if (verb === "add") set.add(change[kind]);
+      if (verb === "add") set.set(change[kind], ADDED);
       else set.delete(change[kind]);
-    }
+    } else recorded.add(`${kind} ${change[kind] ?? change.note_type ?? ""}`.trim());
   }
   const compare = (kind: string, actual: Iterable<string>, expected: Iterable<string>, prefix = "") => {
     const left = new Set(actual),
@@ -312,15 +432,44 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
     for (const name of right) if (!left.has(name)) diverges(`no operation adds the ${kind} ${prefix}${name}`);
     for (const name of left) if (!right.has(name)) diverges(`no operation removes or renames the ${kind} ${prefix}${name}`);
   };
+  const same = isDeepStrictEqual;
   compare("note type", state.types.keys(), goal.types.keys());
   for (const [type, fields] of goal.types) {
     const replayed = state.types.get(type);
     if (!replayed) continue;
     compare("field", replayed.keys(), fields.keys(), `${type}.`);
-    for (const [field, kind] of fields)
-      if (replayed.has(field) && replayed.get(field) !== kind) diverges(`no operation changes ${type}.${field} from ${replayed.get(field)} to ${kind}`);
+    for (const [field, definition] of fields) {
+      const source = replayed.get(field);
+      if (!source || source === ADDED) continue;
+      if (source.type !== definition?.type) diverges(`no operation changes ${type}.${field} from ${source.type} to ${definition?.type}`);
+      else if (!same(nested(source).sort(), nested(definition).sort()))
+        unresolved("SCE-120", `Changes to the nested fields of ${type}.${field} are not supported by this tool yet`);
+      else if (!same(structural(source), structural(definition)) && !recorded.has(`field ${type}.${field}`))
+        diverges(`no operation records the change to ${type}.${field}`);
+    }
+    const left = state.schemas.get(type);
+    if (!left || appeared.has(type)) continue;
+    const right = goal.schemas.get(type)!;
+    for (const key of new Set([...Object.keys(structural(left)), ...Object.keys(structural(right))])) {
+      if (key === "frontmatter" || same(left[key], right[key])) continue;
+      const kind = BLOCKS.has(key) ? key : "note_type";
+      if (!recorded.has(`${kind} ${type}`)) diverges(`no change_${kind} operation records the change to ${key} of ${type}`);
+    }
   }
-  for (const kind of Object.keys(goal.keyed)) compare(kind, state.keyed[kind]!, goal.keyed[kind]!);
+  for (const kind of Object.keys(goal.keyed)) {
+    compare(kind, state.keyed[kind]!.keys(), goal.keyed[kind]!.keys());
+    for (const [name, content] of goal.keyed[kind]!) {
+      const source = state.keyed[kind]!.get(name);
+      if (source && source !== ADDED && !same(structural(source), structural(content)) && !recorded.has(`${kind} ${name}`))
+        diverges(`no change_${kind} operation records the change to ${name}`);
+    }
+  }
+  const configuration = [old, next].map((system) => {
+    const data = structural(system.configuration.toJS() as Data);
+    for (const key of [...OWN_KEYS, "keywords", "audiences", "publisher", "license"]) delete data[key];
+    return Object.fromEntries(Object.entries(data).filter(([key]) => !key.startsWith("x_")));
+  });
+  if (!same(configuration[0], configuration[1]) && !recorded.has("collection")) diverges("no change_collection operation records the change to typedmark.md");
   return changes;
 }
 
@@ -370,6 +519,7 @@ function installArtifacts(
     if (keep.has(path)) kept.add(path);
     return take.has(path);
   };
+  const writes: Array<[string, Buffer]> = [];
   const write = (path: string, content: Buffer) => {
     mkdirSync(dirname(join(stage, path)), { recursive: true });
     writeFileSync(join(stage, path), content);
@@ -381,15 +531,21 @@ function installArtifacts(
         unresolved("SCE-113", `${path}: only a file under ${old.metadataDirectory} can be replaced`);
         continue;
       }
+      if (!original.has(path) && !next.files.has(path)) {
+        unresolved("SCE-113", `${path} is not a file of the collection or of the new release`);
+        continue;
+      }
       plan.artifacts.push({ path, action: "reviewed" });
-      write(path, reviewed);
+      writes.push([path, reviewed]);
       continue;
     }
     const target = next.files.get(path);
     if (!settle(path, text(original.get(path)), text(old.files.get(path)), text(target), original.has(path))) continue;
-    if (target) write(path, target);
-    else rmSync(join(stage, path));
+    if (target) writes.push([path, target]);
+    else rmSync(join(stage, path), { force: true });
   }
+  // Removals come first: a name that only changes case is one file on Windows.
+  for (const [path, content] of writes) write(path, content);
 
   const bytes = original.get(CONFIG)!;
   const source = bytes.toString("utf8");
@@ -469,14 +625,18 @@ function migrateNote(
     return true;
   };
 
-  for (const operation of kept.has(type) ? [] : plan.operations) {
-    if (operation.note_type !== type) continue;
+  const own = kept.has(type) ? [] : plan.operations.filter((operation) => operation.note_type === type);
+  for (const [index, operation] of own.entries()) {
     const { op, field, from, to } = operation;
     if (op === "add_field") added.set(field, operation);
     if (op === "remove_field") {
       added.delete(field);
+      // A later operation can use the name again; the old value is not that field's value.
+      const reused = own
+        .slice(index + 1)
+        .some((later) => (later.op === "add_field" && later.field === field) || (later.op === "rename_field" && later.to === field));
       // A field that a parent, a property set, or the Core still declares keeps its value (SCE-147).
-      if (Object.hasOwn(stored, field) && !Object.hasOwn(fields, field)) {
+      if (Object.hasOwn(stored, field) && (reused || !Object.hasOwn(fields, field))) {
         if (discard(field, "ME-4", `${operation.version} removes ${field}, which holds a value`)) operation.notes++;
       }
       delete definitions[field];
@@ -506,7 +666,7 @@ function migrateNote(
       definition = fields[field];
     if (!source) continue;
     if (!definition) {
-      unresolved("ME-15", `${note.path}: ${field} is no longer declared for ${type}, and no operation on ${type} explains it`);
+      discard(field, "ME-15", `${field} is no longer declared for ${type}, and no operation on ${type} explains it`);
       continue;
     }
     if (value === null || source.type === definition.type) continue;
@@ -520,10 +680,19 @@ function migrateNote(
   for (const [field, definition] of Object.entries(fields)) {
     const operation = added.get(field);
     const supplied = options.values && Object.hasOwn(options.values, `${type}.${field}`);
-    const missing = !Object.hasOwn(stored, field) || (stored[field] === null && !definition.nullable);
-    if (!missing || Object.hasOwn(definition, "computed")) continue;
-    if (supplied && (operation || (!definition.nullable && !Object.hasOwn(definition, "default_value")))) assign(field, options.values![`${type}.${field}`]);
-    else if (!operation || field === "title" || field === "id") continue;
+    const refused = stored[field] === null && !definition.nullable;
+    if ((Object.hasOwn(stored, field) && !refused) || Object.hasOwn(definition, "computed")) continue;
+    if (supplied && (operation || refused || (!definition.nullable && !Object.hasOwn(definition, "default_value"))))
+      assign(field, options.values![`${type}.${field}`]);
+    else if (refused) {
+      unresolved("MN-99", `${note.path}: ${field} no longer accepts null; use --value ${type}.${field}=<yaml>`);
+      continue;
+    } else if (field === "title") {
+      // The name was the title; a new default must not replace it, or rename the note.
+      const defaulted = Object.hasOwn(definition, "default_value") && !Object.hasOwn(note.fields.title ?? {}, "default_value");
+      if ((!operation && !defaulted) || typeof note.values.title !== "string") continue;
+      assign(field, note.values.title);
+    } else if (!operation || (field === "id" && !definition.generated)) continue;
     else if (definition.generated) {
       try {
         assign(field, generate(definition, timezone));
@@ -543,12 +712,13 @@ function migrateNote(
   // Tags that the release makes mandatory are appended; stored tags stay (ME-20 to ME-22).
   const normal = (tag: unknown) => String(tag).normalize("NFC");
   const previous = new Set(mandatoryTags(before.schemas.get(type)! as never, before.config as never).map(normal));
+  if (!empty(stored.tags) && !Array.isArray(stored.tags)) unresolved("ME-23", `${note.path}: tags is not a list, so the mandatory tags cannot be checked`);
   const tags: unknown[] = Array.isArray(stored.tags) ? stored.tags : Array.isArray(target.values.tags) ? target.values.tags : [];
   const present = new Set(tags.map(normal));
   const missing = mandatoryTags(after.schemas.get(type)! as never, after.config as never).filter(
     (tag) => !previous.has(normal(tag)) && !present.has(normal(tag)),
   );
-  if (missing.length) assign("tags", [...tags, ...missing]);
+  if (missing.length && (empty(stored.tags) || Array.isArray(stored.tags))) assign("tags", [...tags, ...missing]);
   if (content !== start) writeFileSync(join(stage, note.path), content);
 }
 
@@ -562,56 +732,58 @@ function refile(
   unresolved: (rule: string, message: string) => void,
 ): void {
   const timezone = before.config.timezone ?? "UTC";
-  const origin = new Map<string, string>(before.documents.map((note) => [note.path, note.path]));
-  const conformed = new Map<string, ManagedNote>();
-  for (const note of before.notes) {
-    const storage = branch(before.schemas.get(note.noteType), note.values);
-    if (!storage) continue;
-    const resolution = checkStoragePath(storage, note.path, note.values, note.fields, timezone, linkedNotePath(before, note.path));
-    if ("path" in resolution && resolution.path === note.path) conformed.set(note.path, note);
-  }
-  const step = (): boolean => {
-    const model = read();
-    for (const note of model.notes) {
-      const source = conformed.get(origin.get(note.path) ?? "");
-      const storage = branch(model.schemas.get(note.noteType), note.values);
-      if (!source || !storage) continue;
-      const filedBy = branch(before.schemas.get(source.noteType), source.values);
-      // The free name is judged under the old contract, so an old affix does not stay in it (NTS-183).
-      const part = namePart(filedBy, source.path, source.values, source.fields, timezone, linkedNotePath(before, source.path));
-      const carried = {
-        prefix: part.prefix && storage.note_name_prefix?.optional === true,
-        suffix: part.suffix && storage.note_name_suffix?.optional === true,
-        folder: filedBy?.note_folder !== undefined && inNoteFolder(source.path, part.name),
-      };
-      const resolution = resolveStoragePath(
-        storage,
-        note.values,
-        note.fields,
-        model.config.timezone ?? "UTC",
-        part.name,
-        linkedNotePath(model, note.path),
-        carried,
-      );
-      if ("failure" in resolution) {
-        unresolved(resolution.failure.rule, `${note.path}: ${resolution.failure.message}`);
-        return false;
-      }
-      if (resolution.path === note.path) continue;
-      const edit = planEdit(stage, schemaDirectory, { path: note.path, renameTo: resolution.path });
-      for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
-      if (edit.unresolved.length) return false;
-      applyEdit(stage, edit);
-      const moved = edit.moves.map(({ from, to }) => [to, origin.get(from) ?? from] as const);
-      for (const { from } of edit.moves) origin.delete(from);
-      for (const [to, from] of moved) origin.set(to, from);
-      plan.leftBehind.push(...edit.leftBehind);
-      return true;
-    }
-    return false;
+  const model = read();
+  const previous = new Map(before.notes.map((note) => [note.path, note]));
+  const targets = new Map<string, string>();
+  const linked = (path: string) => {
+    const resolve = linkedNotePath(model, path);
+    return (field: string, value: unknown) => {
+      const target = resolve(field, value);
+      return target === undefined ? undefined : (targets.get(target) ?? target);
+    };
   };
-  for (let rounds = 0; step(); rounds++) if (rounds > before.notes.length * 2) return unresolved("ME-9", "The notes do not settle under the new storage rules");
-  plan.moves = [...origin].filter(([to, from]) => to !== from).map(([to, from]) => ({ from, to }));
+  const contracts = model.notes.flatMap((note) => {
+    const source = previous.get(note.path);
+    const filedBy = source && branch(before.schemas.get(source.noteType), source.values);
+    const storage = branch(model.schemas.get(note.noteType), note.values);
+    if (!source || !filedBy || !storage) return [];
+    const link = linkedNotePath(before, source.path);
+    const current = checkStoragePath(filedBy, source.path, source.values, source.fields, timezone, link);
+    if (!("path" in current) || current.path !== source.path) return [];
+    // The free name is judged under the old contract, so an old affix does not stay in it (NTS-183).
+    const part = namePart(filedBy, source.path, source.values, source.fields, timezone, link);
+    const carried = {
+      prefix: part.prefix && storage.note_name_prefix?.optional === true,
+      suffix: part.suffix && storage.note_name_suffix?.optional === true,
+      folder: filedBy.note_folder !== undefined && inNoteFolder(source.path, part.name),
+    };
+    return [{ note, storage, name: part.name, carried }];
+  });
+  // A note stored beside another follows it, so targets are resolved until none changes.
+  for (let changed = true, rounds = 0; changed; rounds++) {
+    if (rounds > contracts.length + 1) return unresolved("ME-9", "The notes do not settle under the new storage rules");
+    changed = false;
+    for (const { note, storage, name, carried } of contracts) {
+      const resolution = resolveStoragePath(storage, note.values, note.fields, model.config.timezone ?? "UTC", name, linked(note.path), carried);
+      if ("failure" in resolution) return unresolved(resolution.failure.rule, `${note.path}: ${resolution.failure.message}`);
+      if (resolution.path === (targets.get(note.path) ?? note.path)) continue;
+      targets.set(note.path, resolution.path);
+      changed = true;
+    }
+  }
+  const renames = [...targets].filter(([from, to]) => from !== to).map(([from, to]) => ({ from, to }));
+  for (const { from, to } of renames)
+    if (from.toLowerCase() === to.toLowerCase()) unresolved("ME-9", `${from} would become ${to}; a path that only changes case is not supported by this tool`);
+  if (!renames.length || plan.unresolved.length) return;
+  const [first, ...rest] = renames;
+  const edit = planEdit(stage, schemaDirectory, { path: first!.from, renameTo: first!.to, alsoRename: rest });
+  for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
+  const leaving = new Set(edit.carried.map((move) => move.from));
+  for (const { to } of edit.carried) if (leaving.has(to)) unresolved("ME-9", `${to} is replaced by a file of another note folder; this tool cannot swap them`);
+  if (plan.unresolved.length) return;
+  applyEdit(stage, edit);
+  plan.moves = edit.moves;
+  plan.leftBehind = edit.leftBehind;
 }
 
 function tree(root: string): Files {

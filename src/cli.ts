@@ -7,7 +7,7 @@ import { queryCollection, QueryError } from "./query";
 import { decodeUtf8 } from "./utf8";
 import { applyRetype, planRetype } from "./retype";
 import { applyEdit, planEdit } from "./edits";
-import { applyUpdate, planUpdate } from "./update";
+import { applyUpdate, planUpdate, recoverUpdate } from "./update";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "./effective-schema";
 import { presentView, renderPresentation, ViewPresentationError } from "./present";
@@ -77,6 +77,9 @@ if (command === "capabilities") {
   const readiness = checkMigrationReadiness({ systemRoot: resolve(target), fromVersion, schemaDirectory: resolve(schemaDirectory) });
   console.log(JSON.stringify(readiness, null, 2));
   process.exitCode = readiness.status === "ready" ? 0 : 1;
+} else if (command === "update" && target && rest.includes("--recover")) {
+  recoverUpdate(resolve(target));
+  console.log(JSON.stringify({ recovered: true }, null, 2));
 } else if (command === "update" && target) {
   // Dry run unless --write; prints the ordered plan and exits non-zero while anything is unresolved (SCE-114, SCE-120).
   const schemaDirectory = option(rest, "--schemas");
@@ -88,23 +91,27 @@ if (command === "capabilities") {
     );
   const all = (name: string) => rest.flatMap((argument, index) => (argument === name && rest[index + 1] ? [rest[index + 1]!] : []));
   const pairs = (name: string) => all(name).map((pair) => pair.split(/=(.*)/su) as [string, string | undefined]);
+  // Paths in the plan use forward slashes on every system.
+  const files = (name: string) => all(name).map((path) => path.replaceAll("\\", "/"));
+  const reviewed = pairs("--replace");
+  if (reviewed.some(([, file]) => !file)) fail("--replace requires <file>=<reviewed-file>");
   const plan = planUpdate({
     collectionRoot: resolve(target),
     fromRoot: resolve(from),
     toRoot: resolve(to),
     schemaDirectory: resolve(schemaDirectory),
     options: {
-      keep: all("--keep"),
-      take: all("--take"),
+      keep: files("--keep"),
+      take: files("--take"),
       drop: all("--drop"),
-      replace: Object.fromEntries(pairs("--replace").map(([path, file]) => [path, readFileSync(resolve(file ?? ""))])),
+      replace: Object.fromEntries(reviewed.map(([path, file]) => [path.replaceAll("\\", "/"), readFileSync(resolve(file!))])),
       values: Object.fromEntries(pairs("--value").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })])),
     },
   });
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applyUpdate(resolve(target), plan);
-  const { files, removed, ...summary } = plan;
-  console.log(JSON.stringify({ ...summary, files: files.map((file) => file.path), removed: removed.map((file) => file.path), written: write }, null, 2));
+  const { files: contents, removed, ...summary } = plan;
+  console.log(JSON.stringify({ ...summary, files: contents.map((file) => file.path), removed: removed.map((file) => file.path), written: write }, null, 2));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if (command === "effective-schema" && target) {
   // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).

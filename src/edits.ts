@@ -170,6 +170,8 @@ export interface EditRequest {
   /** Keys to assign; undefined removes a key. */
   set?: Data;
   renameTo?: string;
+  /** Further notes to move in the same plan, for a change of storage rules (ME-9). */
+  alsoRename?: Array<{ from: string; to: string }>;
   /** Move only the note, not the rest of its note folder (ER-16). */
   onlyNote?: boolean;
 }
@@ -263,6 +265,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
   };
   const moves = new Map<string, string>();
   if (request.renameTo !== undefined && request.renameTo !== request.path) moves.set(request.path, request.renameTo);
+  for (const { from, to } of request.alsoRename ?? []) moves.set(from, to);
+  const requested = new Set([request.path, ...moves.keys()]);
   const assetMoves = new Map<string, string>();
   const mapped = (path: string) => moves.get(path) ?? assetMoves.get(path) ?? path;
   // A linked placeholder reads the parent's new path through its old link (ER-13).
@@ -329,7 +333,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     for (let changed = true, rounds = 0; changed && rounds <= model.notes.length; rounds++) {
       changed = false;
       for (const managed of model.notes) {
-        if (managed.path === request.path || !conformed.get(managed.path)) continue;
+        if (requested.has(managed.path) || !conformed.get(managed.path)) continue;
         const target = refiled(managed, managed.values, mapped(managed.path));
         if (target !== undefined && target !== mapped(managed.path)) {
           moves.set(managed.path, target);

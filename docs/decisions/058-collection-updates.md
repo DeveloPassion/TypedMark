@@ -35,17 +35,23 @@ are compared entry by entry (`SCE-66`, `SCE-153`).
 
 ### History
 
-The operations after the old version are replayed over the old release's physical
-fields, views, datasets, and automations. The result must equal the new release.
-Otherwise the history is incomplete and the update stops (`SCE-156`), so a rename
-is never guessed from a removal and an addition (`SCE-117`).
+The operations after the old version are replayed over the old release. They must
+account for every structural difference from the new one: note types, fields,
+definitions, schema blocks, views, datasets, automations, and configuration
+(`SCE-105`). Otherwise the update stops (`SCE-156`), so a rename is never guessed
+from a removal and an addition (`SCE-117`). Labels, descriptions, icons,
+guidance, and discovery metadata need no operation.
 
 ### Notes
 
 - A renamed key keeps its place, its comments, and the bytes of its value.
 - A new field gets its generated value, its default, or `null` (`ME-3`). When
   none is allowed, `--value <type>.<field>=<yaml>` supplies one.
-- A removed field that holds a value needs `--drop <type>.<field>` (`ME-15`).
+- A removed field that holds a value needs `--drop <type>.<field>` (`ME-15`), also
+  when a later operation uses its name again. The old value never becomes the
+  value of the new field.
+- A new default for `title` does not rename a note: its file name was the title,
+  and is stored as such.
 - A retyped value converts only under the shared conversion rules, and `--drop`
   is the way out when it cannot.
 - Newly mandatory tags are appended. Changed storage moves notes through the edit
@@ -60,18 +66,26 @@ listed and not created (DeveloPassion/TypedMarkSpecification#204).
 ### Safety
 
 The plan is built and validated on a snapshot. Applying checks that every file it
-touches is still the one the plan read, stages the new contents, sets the old
-files aside, and puts everything back when a write fails.
+touches is still the one the plan read. It then writes the new contents, copies
+of the old ones, and a journal to `.typedmark-update/`, replaces each file in one
+step, and removes the folder. A failed write puts everything back. After a killed
+process the folder remains, the next update refuses to start, and
+`update <collection> --recover` puts the old files back. Recovery never
+overwrites a file that was edited since.
 
 ## Limits
 
 The update stops with a reason on several sources, renamed note types, property
 set changes, operations on nested fields, and view or dataset changes in a
-collection whose notes contain content expansions. A field that notes inherit
+collection whose notes contain content expansions. It also stops when the release
+excludes fewer paths, or changes only the case of a note's path. A file that
+`exclude_paths` hides stays behind when its note folder moves, and is not listed.
+Removing a key removes the comment lines above it (`ER-4`), and adding a mandatory
+tag rewrites the `tags` value without its inner comments. A field that notes inherit
 from an abstract type is not migrated either: `ME-1` limits an operation to notes
 of the named type.
 
 ## Verification
 
-`tests/update.test.ts` covers each rule above. No golden vectors: writer behavior
+`tests/update.test.ts` and `tests/update-edge.test.ts` cover these rules. No golden vectors: writer behavior
 is outside the vector contract, as in [decision 040](040-edits-and-renames.md).
