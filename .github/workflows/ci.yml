@@ -24,6 +24,20 @@ jobs:
           ref: 61fe47299827d73e0137da0b962599364e4f9b66
           path: TypedMarkSpecification
 
+      - name: Check out the example system
+        uses: actions/checkout@v4
+        with:
+          repository: DeveloPassion/TypedMarkExample
+          ref: 2d6473b40228bd4bc0f12eb27bdcd02cda6f1b1c
+          path: TypedMarkExample
+
+      - name: Check out the systems marketplace
+        uses: actions/checkout@v4
+        with:
+          repository: DeveloPassion/TypedMarkSystemsMarketplace
+          ref: 80bc01f8b37438f7dd198db4331d446b1f189a9e
+          path: TypedMarkSystemsMarketplace
+
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.3.14

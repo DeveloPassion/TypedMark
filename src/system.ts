@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { stringify } from "yaml";
@@ -32,41 +32,77 @@ export type MigrationReadiness = { status: "ready"; reasons: [] } | { status: "m
 export async function instantiateSystem(input: InstantiateSystemInput): Promise<InstantiationResult> {
   const sourceRoot = resolve(input.sourceRoot);
   const targetRoot = resolve(input.targetRoot);
+  checkTarget(targetRoot, [sourceRoot]);
+  const prepared = prepareSystem(sourceRoot, input.schemaDirectory);
+  const configuration = instantiateConfiguration(prepared.configuration, {
+    name: input.collectionName,
+    description: input.description,
+    source: prepared.source,
+  });
+  const published = await publishCollection(targetRoot, input.schemaDirectory, {
+    ...prepared,
+    configuration: `---\n${configuration}---\n${prepared.body}`,
+    notes: () => prepared.notes,
+  });
+  return { source: prepared.source, ...published };
+}
+
+/** Refuse an existing target, and one that shares files with a source. */
+export function checkTarget(targetRoot: string, sourceRoots: readonly string[]): void {
   if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new Error(`Target already exists: ${targetRoot}`);
   let existingParent = dirname(targetRoot);
   while (!existsSync(existingParent)) existingParent = dirname(existingParent);
   const physicalTarget = resolve(realpathSync(existingParent), relative(existingParent, targetRoot));
-  const targetFromSource = relative(realpathSync(sourceRoot), physicalTarget);
-  if (
-    !targetFromSource ||
-    (targetFromSource !== ".." && !targetFromSource.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(targetFromSource))
-  ) {
-    throw new Error("The import target must be outside the source system");
+  for (const sourceRoot of sourceRoots) {
+    const targetFromSource = relative(realpathSync(sourceRoot), physicalTarget);
+    if (
+      !targetFromSource ||
+      (targetFromSource !== ".." && !targetFromSource.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(targetFromSource))
+    ) {
+      throw new Error("The import target must be outside the source system");
+    }
   }
+}
 
+export interface CollectionContents {
+  directories: Iterable<string>;
+  files: ReadonlyMap<string, Buffer>;
+  /** The whole `typedmark.md`. */
+  configuration: string;
+  folders: readonly string[];
+  /** Called once the governed files are staged. */
+  notes(stagingRoot: string): Array<{ path: string; noteType: string; data: Record<string, unknown>; body: string }>;
+}
+
+/** Stage a new collection beside its target, validate it, and publish it whole or not at all. */
+export async function publishCollection(
+  targetRoot: string,
+  schemaDirectory: string,
+  contents: CollectionContents,
+): Promise<Omit<InstantiationResult, "source">> {
   const capabilities = getCapabilities().extensions;
-  const prepared = prepareSystem(sourceRoot, input.schemaDirectory);
-
-  await mkdir(dirname(targetRoot), { recursive: true });
-  const stagingRoot = await mkdtemp(join(dirname(targetRoot), ".typedmark-instantiate-"));
+  const parent = dirname(targetRoot);
+  // Deepest first. Only these may be removed after a failure.
+  const created: string[] = [];
+  for (let folder = parent; !existsSync(folder); folder = dirname(folder)) created.push(folder);
+  await mkdir(parent, { recursive: true });
+  const stagingRoot = await mkdtemp(join(parent, ".typedmark-instantiate-"));
   try {
-    for (const path of prepared.directories) await mkdir(safeTarget(stagingRoot, path), { recursive: true });
-    for (const [path, bytes] of prepared.files) await writeFile(safeTarget(stagingRoot, path), bytes, { flag: "wx" });
-
-    const configuration = instantiateConfiguration(prepared.configuration, {
-      name: input.collectionName,
-      description: input.description,
-      source: prepared.source,
-    });
-    await writeFile(join(stagingRoot, "typedmark.md"), `---\n${configuration}---\n${prepared.body}`, { flag: "wx" });
+    for (const path of contents.directories) await mkdir(safeTarget(stagingRoot, path), { recursive: true });
+    for (const [path, bytes] of contents.files) {
+      await mkdir(dirname(safeTarget(stagingRoot, path)), { recursive: true });
+      await writeFile(safeTarget(stagingRoot, path), bytes, { flag: "wx" });
+    }
+    await writeFile(join(stagingRoot, "typedmark.md"), contents.configuration, { flag: "wx" });
 
     const createdPaths = ["typedmark.md"];
-    for (const folder of prepared.folders) {
+    for (const folder of contents.folders) {
       const destination = safeTarget(stagingRoot, folder);
       await mkdir(destination, { recursive: true });
       createdPaths.push(`${normalized(folder)}/`);
     }
-    for (const note of prepared.notes) {
+    const notes = contents.notes(stagingRoot);
+    for (const note of notes) {
       const destination = safeTarget(stagingRoot, note.path);
       await mkdir(dirname(destination), { recursive: true });
       await writeFile(destination, serializeMarkdown(note.data, note.body), { flag: "wx" });
@@ -75,31 +111,30 @@ export async function instantiateSystem(input: InstantiateSystemInput): Promise<
 
     const target = readStableCollection(stagingRoot, (root, info) =>
       readCollectionModel(
-        { collectionRoot: root, schemaDirectory: input.schemaDirectory, mode: "instantiated_collection", supportedExtensions: capabilities },
+        { collectionRoot: root, schemaDirectory, mode: "instantiated_collection", supportedExtensions: capabilities },
         { diagnosticPolicy: "strict", blockedPaths: info.blockedPaths },
       ),
     );
     const report = target.report;
     if (!report.valid) throw new Error(`Instantiated collection is not conforming: ${JSON.stringify(report.results)}`);
-    for (const note of prepared.notes)
+    for (const note of notes)
       if (!target.notes.some((actual) => actual.path === note.path.normalize("NFC") && actual.noteType === note.noteType))
         throw new Error(`MN-120: Scaffold note ${note.path} is not managed as ${note.noteType}`);
     if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new Error(`Target already exists: ${targetRoot}`);
     await rename(stagingRoot, targetRoot);
     return {
-      source: prepared.source,
       createdPaths: createdPaths.sort(),
       report,
       validateOffline: () =>
-        validateCollection({
-          collectionRoot: targetRoot,
-          schemaDirectory: input.schemaDirectory,
-          mode: "instantiated_collection",
-          supportedExtensions: capabilities,
-        }),
+        validateCollection({ collectionRoot: targetRoot, schemaDirectory, mode: "instantiated_collection", supportedExtensions: capabilities }),
     };
   } catch (error) {
     await rm(stagingRoot, { recursive: true, force: true });
+    // Parent folders made for this target go too, unless something else moved in.
+    for (const folder of created) {
+      if (readdirSync(folder).length) break;
+      await rmdir(folder);
+    }
     throw error;
   }
 }

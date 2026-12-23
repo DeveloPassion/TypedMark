@@ -1,0 +1,212 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { composeSystems, CompositionError } from "../src/compose";
+import { parseMarkdown } from "../src/frontmatter";
+import { read, schema, schemaDirectory, snapshot, write } from "./update-fixture";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+const folder = () => {
+  const root = mkdtempSync(join(tmpdir(), "typedmark-compose-"));
+  roots.push(root);
+  return root;
+};
+
+const TITLE = "title: {type: text, not_blank: true}";
+const storage = (name: string) => `{folder_pattern: ${name}, note_name_pattern: "{title}"}`;
+const type = (name: string, fields: string[] = [], extra = "") =>
+  schema(name, storage(`${name}s`), [TITLE, ...fields]).replace("frontmatter:\n", `${extra}frontmatter:\n`);
+const propertySet = (name: string, field: string) =>
+  `---\nspecification_version: 0.1.0\nproperty_set: ${name}\ndescription: Shared fields.\nfrontmatter:\n  ${field}\n---\n`;
+const REUSE = '"typedmark:reuse": 0.1.0, ';
+
+/** A system with one type of its own, unless `files` says otherwise. Null leaves a file out. */
+function system(name: string, options: { config?: string; extensions?: string; scaffold?: string; files?: Record<string, string | null> } = {}): string {
+  const root = folder();
+  const config = `---\nspecification_version: 0.1.0\nextensions: {${options.extensions ?? ""}"typedmark:systems": 0.1.0}\nname: "${name}"\ndescription: A system.\nversion: 1.0.0\n${options.config ?? ""}scaffold: ${options.scaffold ?? "{}"}\n---\n`;
+  write(root, "typedmark.md", config);
+  for (const [path, content] of Object.entries({ [`.typedmark/schemas/${name}.md`]: type(name), ...options.files }))
+    if (content !== null) write(root, path, content);
+  return root;
+}
+const compose = (sourceRoots: string[], targetRoot = join(folder(), "deep", "mine")) =>
+  composeSystems({ sourceRoots, targetRoot, collectionName: "mine", description: "Mine.", schemaDirectory }).then((result) => ({
+    ...result,
+    root: targetRoot,
+  }));
+/** The reasons of a refused composition, after checking that it left nothing behind. */
+async function refused(sourceRoots: string[]): Promise<string> {
+  const parent = folder();
+  const error = await compose(sourceRoots, join(parent, "deep", "mine")).then(
+    () => undefined,
+    (failure: unknown) => failure,
+  );
+  expect(error).toBeInstanceOf(CompositionError);
+  expect(readdirSync(parent)).toEqual([]);
+  return (error as CompositionError).message;
+}
+const config = (root: string) => parseMarkdown(read(root, "typedmark.md")).data as Record<string, any>;
+
+test("two real systems combine into one valid collection, and two runs are identical (SCE-52, SCE-70, SCE-144)", async () => {
+  const sources = ["../../TypedMarkSystemsMarketplace/systems/meeting-management", "../../TypedMarkExample"].map((path) => resolve(import.meta.dir, path));
+  const [first, second] = await Promise.all([compose(sources), compose(sources)]);
+  expect(snapshot(first.root)).toEqual(snapshot(second.root));
+  expect(first.report).toMatchObject({ evaluation: "complete", valid: true, results: [] });
+  expect(first.validateOffline().valid).toBe(true);
+  expect(first.collisions).toEqual([]);
+  expect(first.settings).toEqual([{ setting: "mandatory_tags", declared_by: ["@developassion/typedmark-example"] }]);
+  expect(config(first.root).composition.sources.map((source: { name: string }) => source.name)).toEqual([
+    "@developassion/meeting-management",
+    "@developassion/typedmark-example",
+  ]);
+  // The tag of one source reaches the starter notes of the other.
+  expect(parseMarkdown(read(first.root, "People/Alex Martin.md")).data.tags).toEqual(["typedmark/example"]);
+  expect(existsSync(join(first.root, ".typedmark/history.md"))).toBe(false);
+});
+
+test("a later source replaces a file whole, and the report names both (SCE-57, SCE-67, SCE-68, SCE-152)", async () => {
+  const shared = (field: string) => ({ ".typedmark/schemas/person.md": type("person", [field]), LICENSE: `License of ${field}\n` });
+  const first = system("first", {
+    config: "license: MIT\npublisher: {name: Ann}\nlabel: First\n",
+    scaffold: "{folders: [Inbox], notes: [{path: persons/Ann.md, note_type: person, values: {title: Ann}}]}",
+    files: { ...shared("email: {type: text, nullable: true}"), ".typedmark/templates/shared.md": "Same\n" },
+  });
+  const second = system("second", {
+    scaffold: "{folders: [Inbox], notes: [{path: persons/Ann.md, note_type: person, values: {title: Ann, phone: '1'}}]}",
+    files: { ...shared("phone: {type: text, nullable: true}"), ".typedmark/templates/shared.md": "Same\r\n" },
+  });
+  const result = await compose([first, second]);
+  const both = { sources: ["first", "second"], winner: "second" };
+  expect(result.collisions).toEqual([
+    { artifact: ".typedmark/schemas/person.md", ...both, identical: false },
+    { artifact: ".typedmark/templates/shared.md", ...both, identical: true },
+    { artifact: "persons/Ann.md", ...both, identical: false },
+  ]);
+  expect(Object.keys(parseMarkdown(read(result.root, ".typedmark/schemas/person.md")).data.frontmatter as object)).toEqual(["title", "phone"]);
+  expect(parseMarkdown(read(result.root, "persons/Ann.md")).data.phone).toBe("1");
+  expect(config(result.root)).not.toHaveProperty("license");
+  expect(config(result.root)).not.toHaveProperty("label");
+  expect(read(result.root, ".typedmark/licenses/first/LICENSE")).toBe("License of email: {type: text, nullable: true}\n");
+  expect(read(result.root, ".typedmark/licenses/second/LICENSE")).toContain("phone");
+  expect(parseMarkdown(read(result.root, ".typedmark/licenses/first/source.md")).data).toEqual({
+    name: "first",
+    version: "1.0.0",
+    license: "MIT",
+    publisher: { name: "Ann" },
+  });
+  // The other order gives the other winner.
+  expect((await compose([second, first])).collisions[0]!.winner).toBe("first");
+});
+
+test("configuration merges by its own rules (SCE-59, SCE-65, SCE-66, SCE-143)", async () => {
+  const first = system("first", {
+    config:
+      "mandatory_tags: [a, b]\nvalidation_defaults: {unknown_field: error, template_drift: warn}\nvocabularies: {size: {values: [s, m]}}\ntimezone: Europe/Brussels\n",
+  });
+  const second = system("second", {
+    config:
+      "mandatory_tags: [b, c]\nvalidation_defaults: {unknown_field: warn}\nvocabularies: {size: {values: [s, m, l]}}\nexclude_paths: [Drafts/**]\nnote_type_mappings: [{kind: folder, folder: seconds/, note_type: second}]\n",
+  });
+  const result = await compose([first, second]);
+  expect(config(result.root)).toMatchObject({
+    mandatory_tags: ["a", "b", "c"],
+    validation_defaults: { unknown_field: "warn", template_drift: "warn" },
+    vocabularies: { size: { values: ["s", "m", "l"] } },
+    timezone: "Europe/Brussels",
+    // A key that a source leaves out still brings its default (CM-67, CM-200).
+    exclude_paths: [".git/**", "Drafts/**"],
+    note_type_mappings: [
+      { kind: "frontmatter_field", field: "note_type" },
+      { kind: "folder", folder: "seconds/", note_type: "second" },
+    ],
+  });
+  expect(result.collisions.map(({ artifact, winner }) => [artifact, winner])).toEqual([
+    ["typedmark.md#validation_defaults.unknown_field", "second"],
+    ["typedmark.md#vocabularies.size", "second"],
+  ]);
+  expect(result.settings).toContainEqual({ setting: "timezone", declared_by: ["first"] });
+});
+
+test("the default property sets of one source stay away from the types of another (SCE-60, SCE-61, SCE-63)", async () => {
+  const first = system("first", {
+    extensions: REUSE,
+    config: "default_property_sets: [audit, rank]\n",
+    files: {
+      ".typedmark/property-sets/audit.md": propertySet("audit", "checked: {type: checkbox, default_value: false}"),
+      ".typedmark/property-sets/rank.md": propertySet("rank", "rank: {type: integer, nullable: true}"),
+    },
+  });
+  // Uses one of the names as an opt-in set, which must keep working.
+  const second = system("second", {
+    extensions: REUSE,
+    files: {
+      ".typedmark/schemas/second.md": type("second", [], "property_sets: [rank]\n"),
+      ".typedmark/property-sets/rank.md": propertySet("rank", "rank: {type: integer, nullable: true}"),
+    },
+  });
+  const result = await compose([first, second]);
+  expect(result.exclusions).toEqual(
+    ["audit", "rank"].map((set) => ({ note_type: "second", property_set: set, schema_source: "second", default_of: ["first"] })),
+  );
+  expect(parseMarkdown(read(result.root, ".typedmark/schemas/second.md")).data).toMatchObject({
+    property_sets: ["rank"],
+    exclude_property_sets: ["audit", "rank"],
+  });
+  expect(parseMarkdown(read(result.root, ".typedmark/schemas/first.md")).data).not.toHaveProperty("exclude_property_sets");
+});
+
+test("a composition that needs a decision stops and writes nothing (SCE-54, SCE-58, SCE-154)", async () => {
+  const plain = system("plain");
+  expect(await refused([plain, plain])).toContain("plain is named twice");
+  expect(await refused([plain, system("mine")])).toContain("mine is the name of a source");
+  expect(await refused([system("a", { config: "timezone: UTC\n" }), system("b", { config: "timezone: Europe/Brussels\n" })])).toBe(
+    "SCE-54 timezone has no merge rule, and its value differs between a, b",
+  );
+  const other = system("other", {
+    config: "metadata_directory: meta\n",
+    files: { ".typedmark/schemas/other.md": null, "meta/schemas/other.md": type("other") },
+  });
+  expect(await refused([plain, other])).toContain("SCE-58 The metadata directories differ: .typedmark, meta");
+  expect(await refused([plain, join(plain, "missing")])).toContain("is not a system");
+  const cased = [system("a", { scaffold: "{folders: [Notes/Old]}" }), system("b", { scaffold: "{folders: [notes]}" })];
+  expect(await refused(cased)).toContain("Notes and notes differ only in case");
+});
+
+test("a type or a starter note never ends with the template of another source (SCE-56)", async () => {
+  const person = (field: string) => type("person", [field]);
+  const EMAIL = "email: {type: text, nullable: true}";
+  const first = (extra: Record<string, string> = {}, scaffold?: string) =>
+    system("first", { scaffold, files: { ".typedmark/schemas/person.md": person(EMAIL), ".typedmark/templates/person.md": "First\n", ...extra } });
+  const without = system("second", { files: { ".typedmark/schemas/person.md": person("phone: {type: text, nullable: true}") } });
+  expect(await refused([first(), without])).toContain("The type person comes from second, but its template .typedmark/templates/person.md comes from first");
+  // The same schema in both sources is the one the template was written for.
+  const equal = system("second", { files: { ".typedmark/schemas/person.md": person(EMAIL) } });
+  expect((await compose([first(), equal])).report.valid).toBe(true);
+  const starter = "{notes: [{path: persons/Ann.md, note_type: person, from_template: starter/hello.md, values: {title: Ann}}]}";
+  const replacing = system("second", { files: { ".typedmark/templates/starter/hello.md": "Other\n" } });
+  expect(await refused([first({ ".typedmark/templates/starter/hello.md": "Hello\n" }, starter), replacing])).toContain(
+    "The starter note persons/Ann.md comes from first",
+  );
+});
+
+test("a result that does not conform stops, although each source does (SCE-64, SCE-150)", async () => {
+  const link = "owner: {type: link, format: note_link, validate_exists: true, targets: [person], nullable: true}";
+  const scaffold = "{notes: [{path: persons/Ann.md, note_type: person, values: {title: Ann, email: a@example.com}}]}";
+  const first = system("first", {
+    scaffold,
+    files: { ".typedmark/schemas/first.md": type("first", [link]), ".typedmark/schemas/person.md": type("person", ["email: {type: text, nullable: true}"]) },
+  });
+  const second = system("second", { files: { ".typedmark/schemas/person.md": type("person") } });
+  expect(await refused([first, second])).toContain("email");
+});
+
+test("an existing target or one inside a source is refused", async () => {
+  const [first, second, target] = [system("first"), system("second"), folder()];
+  mkdirSync(join(target, "mine"));
+  await expect(compose([first, second], join(target, "mine"))).rejects.toThrow("Target already exists");
+  await expect(compose([first, second], join(second, "mine"))).rejects.toThrow("outside the source system");
+});

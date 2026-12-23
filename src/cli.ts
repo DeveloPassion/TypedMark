@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { getCapabilities, runConformanceVector } from "./adapter";
 import { checkMigrationReadiness, instantiateSystem } from "./system";
+import { composeSystems, CompositionError } from "./compose";
 import { validateCollection } from "./validator";
 import { queryCollection, QueryError } from "./query";
 import { decodeUtf8 } from "./utf8";
@@ -70,6 +71,28 @@ if (command === "capabilities") {
     schemaDirectory: resolve(schemaDirectory),
   });
   console.log(JSON.stringify({ source: result.source, created_paths: result.createdPaths, report: result.report }, null, 2));
+} else if (command === "compose" && target) {
+  const schemaDirectory = option(rest, "--schemas");
+  const name = option(rest, "--name");
+  const description = option(rest, "--description");
+  const sources = rest.flatMap((argument, index) => (argument === "--source" && rest[index + 1] ? [resolve(rest[index + 1]!)] : []));
+  if (!schemaDirectory || !name || !description || sources.length < 2)
+    fail("compose requires <target> --name <collection-name> --description <text> --source <system> --source <system>... --schemas <directory>");
+  try {
+    const result = await composeSystems({
+      sourceRoots: sources,
+      targetRoot: resolve(target),
+      collectionName: name,
+      description,
+      schemaDirectory: resolve(schemaDirectory),
+    });
+    const { createdPaths, validateOffline, ...summary } = result;
+    console.log(JSON.stringify({ ...summary, created_paths: createdPaths }, null, 2));
+  } catch (error) {
+    if (!(error instanceof CompositionError)) throw error;
+    console.error(JSON.stringify({ unresolved: error.issues }, null, 2));
+    process.exitCode = 1;
+  }
 } else if (command === "migration-readiness" && target) {
   const schemaDirectory = option(rest, "--schemas");
   const fromVersion = option(rest, "--from");
@@ -192,7 +215,7 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
-    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
+    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
   );
 }
 

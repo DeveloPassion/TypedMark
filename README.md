@@ -29,6 +29,9 @@ bun run validate run-vector <vector-directory> --schemas <specification-schema-d
 # Instantiate a system as a self-contained working collection
 bun run validate instantiate <system-directory> <target-directory> --name <collection-name> --schemas <specification-schema-directory>
 
+# Combine several systems into one new collection; a later source wins
+bun run validate compose <target-directory> --name <collection-name> --description <text> --source <system-directory> --source <system-directory> --schemas <specification-schema-directory>
+
 # Plan moving a collection to a newer release of its system; add --write to apply
 bun run validate update <collection-directory> --from <old-system-directory> --to <new-system-directory> --schemas <specification-schema-directory>
 
@@ -451,6 +454,11 @@ rewriting every link to it. See the
 system. It keeps local changes, migrates the notes from `history.md`, and prints
 what needs a decision; nothing is written until every point is settled. See the
 [collection updates decision](docs/decisions/058-collection-updates.md).
+`bun src/cli.ts compose <target> --name <name> --description <text>
+--source <system> --source <system>... --schemas <dir>` creates one collection
+from several systems and reports every collision. It stops, and writes nothing,
+when the sources need a decision. See the
+[system composition decision](docs/decisions/059-system-composition.md).
 Storage placeholders `{field:name}` and `{field:folder}` place companion notes
 beside the note a single link field points to, e.g.
 `Projects/Launch/Decisions.md`. See the

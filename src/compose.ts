@@ -1,0 +1,376 @@
+import { existsSync } from "node:fs";
+import { join, posix, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { canonicalArtifact, isData, plainData, readArtifact, type Data } from "./canonical";
+import { exclusionPatterns } from "./paths";
+import { checkTarget, publishCollection, type InstantiationResult } from "./system";
+import { prepareStarters, prepareSystem } from "./system-import";
+import { readCollectionModel } from "./validator";
+import { getCapabilities } from "./adapter";
+
+export interface CompositionIssue {
+  rule: string;
+  message: string;
+}
+/** A composition that needs a decision by its author; nothing was written. */
+export class CompositionError extends Error {
+  constructor(readonly issues: CompositionIssue[]) {
+    super(issues.map(({ rule, message }) => `${rule} ${message}`).join("\n"));
+  }
+}
+
+export interface ComposeInput {
+  /** System folders in merge order; a later source wins. */
+  sourceRoots: string[];
+  targetRoot: string;
+  collectionName: string;
+  description: string;
+  schemaDirectory: string;
+}
+export interface Collision {
+  /** A governed file, a `typedmark.md#key` entry, or a scaffold note. */
+  artifact: string;
+  sources: string[];
+  winner: string;
+  /** Every source brought the same content. */
+  identical: boolean;
+}
+export interface CompositionResult extends Omit<InstantiationResult, "source"> {
+  sources: Array<{ name: string; version: string }>;
+  collisions: Collision[];
+  /** Default property sets kept away from the types of another source (SCE-61, SCE-63). */
+  exclusions: Array<{ note_type: string; property_set: string; schema_source: string; default_of: string[] }>;
+  /** Settings that some sources declare and that now apply to the notes of all. */
+  settings: Array<{ setting: string; declared_by: string[] }>;
+}
+
+type Prepared = ReturnType<typeof prepareSystem>;
+type Unresolved = (rule: string, message: string) => void;
+interface Source extends Prepared {
+  name: string;
+  config: Data;
+}
+/** One keyed artifact: its winning content, and the sources whose content equals it. */
+interface Entry {
+  path: string;
+  content: Buffer;
+  data?: Data;
+  body: string;
+  winner: string;
+  same: string[];
+}
+
+/** Publishing fields and identity are authored on the result (SCE-67); the others have their own step. */
+const NOT_INHERITED = new Set(["name", "label", "description", "keywords", "version", "scaffold", "audiences", "publisher", "license", "composition"]);
+const CONCATENATED = ["default_property_sets", "mandatory_tags", "note_type_mappings", "exclude_paths"];
+const KEYED = ["validation_defaults", "automation_defaults", "vocabularies"];
+const HANDLED = new Set([...NOT_INHERITED, ...CONCATENATED, ...KEYED, "extensions", "metadata_directory"]);
+const ARTIFACT_FOLDERS = new Set(["schemas", "property-sets", "automations", "datasets", "views"]);
+
+const nfc = (path: string) => path.normalize("NFC");
+const list = (names: string[]) => names.join(", ");
+
+/** Create one collection from several systems, whole or not at all (SCE-50 to SCE-73). */
+export async function composeSystems(input: ComposeInput): Promise<CompositionResult> {
+  const issues: CompositionIssue[] = [];
+  const unresolved: Unresolved = (rule, message) => void issues.push({ rule, message });
+  const stop = () => {
+    if (issues.length) throw new CompositionError(issues);
+  };
+  const targetRoot = resolve(input.targetRoot);
+  const roots = input.sourceRoots.map((root) => resolve(root));
+  if (roots.length < 2) unresolved("SCE-55", "A composition needs at least two sources");
+  for (const root of roots) if (!existsSync(join(root, "typedmark.md"))) unresolved("SCE-50", `${root} is not a system: it has no typedmark.md`);
+  stop();
+  checkTarget(targetRoot, roots);
+
+  const sources: Source[] = [];
+  for (const root of roots)
+    try {
+      const prepared = prepareSystem(root, input.schemaDirectory);
+      sources.push({ ...prepared, name: prepared.source.name, config: plainData(prepared.configuration) });
+    } catch (error) {
+      unresolved("SCE-42", `${root} cannot be used: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  stop();
+  const names = sources.map((source) => source.name);
+  for (const name of new Set(names.filter((name, index) => names.indexOf(name) !== index))) unresolved("CM-130", `${name} is named twice as a source`);
+  if (names.includes(input.collectionName)) unresolved("CM-131", `${input.collectionName} is the name of a source; the collection needs its own`);
+  const metadata = new Set(sources.map((source) => nfc(source.metadataDirectory)));
+  if (metadata.size > 1) unresolved("SCE-58", `The metadata directories differ: ${list([...metadata])}`);
+  stop();
+  const metadataDirectory = [...metadata][0]!;
+
+  const collisions: Collision[] = [];
+  const settings: CompositionResult["settings"] = [];
+  const config = mergeConfiguration(sources, input, collisions, settings, unresolved);
+  const files = mergeFiles(sources, metadataDirectory, collisions, unresolved);
+  const scaffold = mergeScaffold(sources, collisions);
+  stop();
+  checkTemplates(files, scaffold.notes, metadataDirectory, unresolved);
+  checkPathCase([...files.keys(), ...scaffold.folders, ...scaffold.notes.map((note) => note.entry.path)], unresolved);
+  stop();
+  const exclusions = scopeDefaults(sources, files, config, metadataDirectory);
+
+  const configuration = canonicalArtifact(config, `\n# ${input.collectionName}\n`);
+  try {
+    const published = await publishCollection(targetRoot, input.schemaDirectory, {
+      directories: [metadataDirectory],
+      files: new Map([...files.values()].map((entry) => [entry.path, entry.content])),
+      configuration,
+      folders: scaffold.folders,
+      notes(root) {
+        // Starters follow the composed schemas and tags, not those of the source alone (SCE-64, SCE-144).
+        const model = readCollectionModel(
+          { collectionRoot: root, schemaDirectory: input.schemaDirectory, mode: "instantiated_collection", supportedExtensions: getCapabilities().extensions },
+          { diagnosticPolicy: "strict" },
+        );
+        if (model.configurationIssue || model.associationIssue || model.schemaIssues?.size) {
+          for (const result of model.report.results) unresolved(result.rule_id, `${result.path}: ${result.message}`);
+          if (!issues.length) unresolved("SCE-150", "The composed configuration or schemas cannot be interpreted");
+          stop();
+        }
+        return prepareStarters(
+          model,
+          scaffold.notes.map((note) => note.entry),
+          { root, metadataDirectory, occupied: ["typedmark.md", ...files.keys()] },
+        );
+      },
+    });
+    return { sources: sources.map((source) => source.source), collisions, exclusions, settings, ...published };
+  } catch (error) {
+    if (error instanceof CompositionError) throw error;
+    throw new CompositionError([
+      { rule: "SCE-150", message: `The composed collection does not conform: ${error instanceof Error ? error.message : String(error)}` },
+    ]);
+  }
+}
+
+function mergeConfiguration(
+  sources: Source[],
+  input: ComposeInput,
+  collisions: Collision[],
+  settings: CompositionResult["settings"],
+  unresolved: Unresolved,
+): Data {
+  const config: Data = {};
+  const declaring = (key: string) => sources.filter((source) => Object.hasOwn(source.config, key));
+
+  const required = new Map<string, { version: string; name: string }>();
+  for (const { name, config: own } of sources)
+    for (const [extension, version] of Object.entries((own.extensions ?? {}) as Data)) {
+      const known = required.get(extension);
+      if (known && known.version !== version) unresolved("SCE-154", `${known.name} requires ${extension} ${known.version}, and ${name} requires ${version}`);
+      else required.set(extension, { version, name });
+    }
+  config.extensions = Object.fromEntries([...required].map(([extension, { version }]) => [extension, version]));
+
+  for (const key of CONCATENATED) {
+    const declared = declaring(key);
+    if (!declared.length) continue;
+    // Both of these have a default that applies when the key is absent (CM-67, CM-200).
+    const values: unknown[] = sources.flatMap((source) =>
+      key === "exclude_paths"
+        ? exclusionPatterns(source.config[key])
+        : (source.config[key] ?? (key === "note_type_mappings" ? [{ kind: "frontmatter_field", field: "note_type" }] : [])),
+    );
+    const seen = new Set<string>();
+    config[key] = key === "note_type_mappings" ? values : values.filter((value) => !seen.has(nfc(String(value))) && seen.add(nfc(String(value))));
+    if (key !== "default_property_sets" && declared.length < sources.length) settings.push({ setting: key, declared_by: declared.map(({ name }) => name) });
+  }
+
+  for (const key of KEYED) {
+    const owners = new Map<string, Source[]>();
+    for (const source of sources) for (const entry of Object.keys(source.config[key] ?? {})) owners.set(entry, [...(owners.get(entry) ?? []), source]);
+    for (const [entry, declared] of owners) {
+      const winner = declared.at(-1)!;
+      (config[key] ??= {})[entry] = winner.config[key][entry];
+      const artifact = `typedmark.md#${key}.${entry}`;
+      if (declared.length > 1)
+        collisions.push({
+          artifact,
+          sources: declared.map(({ name }) => name),
+          winner: winner.name,
+          identical: declared.every((source) => isDeepStrictEqual(source.config[key][entry], winner.config[key][entry])),
+        });
+      else if (key !== "vocabularies") settings.push({ setting: `${key}.${entry}`, declared_by: [winner.name] });
+    }
+  }
+
+  // The specification has no merge rule for the rest, so two different values need a decision.
+  for (const key of new Set(sources.flatMap((source) => Object.keys(source.config)))) {
+    if (HANDLED.has(key)) continue;
+    const declared = declaring(key);
+    const value = declared[0]!.config[key];
+    if (declared.some((source) => !isDeepStrictEqual(source.config[key], value))) {
+      unresolved("SCE-54", `${key} has no merge rule, and its value differs between ${list(declared.map(({ name }) => name))}`);
+      continue;
+    }
+    config[key] = value;
+    if (declared.length < sources.length) settings.push({ setting: key, declared_by: declared.map(({ name }) => name) });
+  }
+  const directory = declaring("metadata_directory")[0];
+  if (directory) config.metadata_directory = directory.config.metadata_directory;
+  config.name = input.collectionName;
+  config.description = input.description;
+  config.composition = { sources: sources.map((source) => ({ ...source.source })) };
+  return config;
+}
+
+function mergeFiles(sources: Source[], metadataDirectory: string, collisions: Collision[], unresolved: Unresolved): Map<string, Entry> {
+  const files = new Map<string, Entry>();
+  const contributors = new Map<string, string[]>();
+  const add = (source: string, path: string, content: Buffer, data: Data | undefined, body: string) => {
+    const previous = files.get(path);
+    const same = previous?.content.equals(content) ? [...previous.same, source] : [source];
+    files.set(path, { path, content, data, body, winner: source, same });
+    contributors.set(path, [...(contributors.get(path) ?? []), source]);
+  };
+  for (const source of sources) {
+    const licenses = `${metadataDirectory}/licenses/${source.name}`;
+    for (const [original, content] of source.files) {
+      if (!original.startsWith(`${source.metadataDirectory}/`)) {
+        add(source.name, `${licenses}/${nfc(original)}`, content, undefined, "");
+        continue;
+      }
+      const inner = nfc(original.slice(source.metadataDirectory.length + 1));
+      // The change history of one source does not describe the composition (SCE-69).
+      if (inner === "history.md") continue;
+      const path = `${metadataDirectory}/${inner}`;
+      const [folder, ...rest] = inner.split("/");
+      const governed = inner.endsWith(".md") && ((ARTIFACT_FOLDERS.has(folder!) && rest.length === 1) || (folder === "templates" && rest.length > 0));
+      if (!governed) {
+        add(source.name, path, content, undefined, "");
+        continue;
+      }
+      try {
+        const { data, body } = readArtifact(content);
+        add(source.name, path, serialize(folder!, data, body), data, body);
+      } catch (error) {
+        unresolved("SCE-77", `${source.name}: ${path} has no canonical form: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    // Publishing fields are never inherited (SCE-67), so the attribution of each source stays with its license (SCE-152).
+    const attribution: Data = Object.fromEntries(
+      ["name", "version", "publisher", "license"].flatMap((key) => (source.config[key] === undefined ? [] : [[key, source.config[key]]])),
+    );
+    add(source.name, `${licenses}/source.md`, Buffer.from(canonicalArtifact(attribution, "")), undefined, "");
+  }
+  for (const [path, names] of contributors)
+    if (names.length > 1) {
+      const { winner, same } = files.get(path)!;
+      collisions.push({ artifact: path, sources: names, winner, identical: same.length === names.length });
+    }
+  return files;
+}
+
+const serialize = (folder: string, data: Data | undefined, body: string) =>
+  Buffer.from(canonicalArtifact(data, body, folder === "schemas" || folder === "property-sets" ? "schema" : "other"));
+
+interface ScaffoldNote {
+  source: string;
+  entry: Data;
+}
+function mergeScaffold(sources: Source[], collisions: Collision[]): { folders: string[]; notes: ScaffoldNote[] } {
+  const folders = new Set<string>();
+  const notes = new Map<string, ScaffoldNote[]>();
+  for (const { name, config } of sources) {
+    for (const folder of (config.scaffold.folders ?? []) as string[]) folders.add(nfc(folder));
+    for (const entry of (config.scaffold.notes ?? []) as Data[]) notes.set(nfc(entry.path), [...(notes.get(nfc(entry.path)) ?? []), { source: name, entry }]);
+  }
+  for (const [path, declared] of notes)
+    if (declared.length > 1) {
+      const winner = declared.at(-1)!;
+      collisions.push({
+        artifact: path,
+        sources: declared.map(({ source }) => source),
+        winner: winner.source,
+        identical: declared.every(({ entry }) => isDeepStrictEqual(entry, winner.entry)),
+      });
+    }
+  return { folders: [...folders], notes: [...notes.values()].map((declared) => declared.at(-1)!) };
+}
+
+/** The effective schemas of the sources by type name. */
+function schemasOf(files: Map<string, Entry>, metadataDirectory: string): Map<string, Entry> {
+  const prefix = `${metadataDirectory}/schemas/`;
+  return new Map([...files.values()].filter((entry) => entry.data && entry.path.startsWith(prefix)).map((entry) => [posix.basename(entry.path, ".md"), entry]));
+}
+
+/**
+ * Templates merge by path, apart from the schemas (SCE-56). A type or a starter
+ * note must not end with a template that another source wrote for something else
+ * (DeveloPassion/TypedMarkSpecification#207).
+ */
+function checkTemplates(files: Map<string, Entry>, notes: ScaffoldNote[], metadataDirectory: string, unresolved: Unresolved): void {
+  const schemas = schemasOf(files, metadataDirectory);
+  const template = (name: string) =>
+    files.get(
+      `${metadataDirectory}/templates/${nfc(name)
+        .split("/")
+        .filter((part) => part && part !== ".")
+        .join("/")}`,
+    );
+  for (const [type, schema] of schemas) {
+    if (schema.data!.abstract === true) continue;
+    // The template belongs with the schema that names it, or with the type itself.
+    let owner = schema;
+    const seen = new Set<Entry>();
+    for (let layer: Entry | undefined = schema; layer && !seen.has(layer); layer = schemas.get(layer.data!.extends)) {
+      seen.add(layer);
+      if (!isData(layer.data!.template)) continue;
+      owner = layer;
+      break;
+    }
+    const used = template(owner.data!.template?.file ?? `${type}.md`);
+    if (used && !used.same.some((name) => owner.same.includes(name)))
+      unresolved("SCE-56", `The type ${type} comes from ${owner.winner}, but its template ${used.path} comes from ${used.winner}`);
+  }
+  for (const { source, entry } of notes) {
+    const used = typeof entry.from_template === "string" ? template(entry.from_template) : undefined;
+    if (used && !used.same.includes(source))
+      unresolved("SCE-56", `The starter note ${entry.path} comes from ${source}, but its template ${used.path} comes from ${used.winner}`);
+  }
+}
+
+/** Two paths that differ only in case are one file on Windows and macOS, so the result would depend on the disk. */
+function checkPathCase(paths: string[], unresolved: Unresolved): void {
+  const known = new Map<string, string>();
+  const reported = new Set<string>();
+  for (const path of paths) {
+    const parts = nfc(path).replace(/\/+$/u, "").split("/");
+    for (let length = 1; length <= parts.length; length++) {
+      const prefix = parts.slice(0, length).join("/");
+      const key = prefix.toLowerCase();
+      const other = known.get(key) ?? prefix;
+      known.set(key, other);
+      if (other === prefix || reported.has(key)) continue;
+      reported.add(key);
+      unresolved("SCE-54", `${other} and ${prefix} differ only in case`);
+      break;
+    }
+  }
+}
+
+/** Keep the default property sets of one source away from the types of another (SCE-60 to SCE-63). */
+function scopeDefaults(sources: Source[], files: Map<string, Entry>, config: Data, metadataDirectory: string): CompositionResult["exclusions"] {
+  const exclusions: CompositionResult["exclusions"] = [];
+  const defaults = (source: Source): string[] => source.config.default_property_sets ?? [];
+  for (const [type, entry] of schemasOf(files, metadataDirectory)) {
+    if (entry.data!.abstract === true) continue;
+    const own = defaults(sources.find((source) => source.name === entry.winner)!);
+    const excluded: string[] = entry.data!.exclude_property_sets ?? [];
+    const added = ((config.default_property_sets ?? []) as string[]).filter((set) => !own.includes(set) && !excluded.includes(set));
+    if (!added.length) continue;
+    entry.data = { ...entry.data, exclude_property_sets: [...excluded, ...added] };
+    entry.content = serialize("schemas", entry.data, entry.body);
+    for (const set of added)
+      exclusions.push({
+        note_type: type,
+        property_set: set,
+        schema_source: entry.winner,
+        default_of: sources.filter((source) => defaults(source).includes(set)).map((source) => source.name),
+      });
+  }
+  return exclusions;
+}

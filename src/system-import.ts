@@ -4,7 +4,7 @@ import { parseNoteLink } from "./note-links";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { expandObjectDefaults, isMapping } from "./field-values";
 import { markerArchived } from "./archive-markers";
-import { noteFieldDefinitions } from "./collection-model";
+import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { materializeStarters, MaterializationError, type StarterInput } from "./materialization";
 import { readStableCollection } from "./snapshot";
 import { checkStoragePath, titleFallback } from "./storage";
@@ -49,79 +49,12 @@ export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
       };
       if (metadataEntry) capture(metadataDirectory);
       for (const path of includePaths) capture(path);
-      const starters: StarterInput[] = [];
-      const derivedBodies = new Set<string>();
-      for (const entry of Array.isArray(config.scaffold.notes) ? config.scaffold.notes : []) {
-        if (!isMapping(entry) || typeof entry.note_type !== "string" || typeof entry.path !== "string")
-          throw new MaterializationError("SCE-15", "Malformed scaffold note");
-        if (Object.hasOwn(entry, "values") && !isMapping(entry.values)) throw new MaterializationError("SCE-128", "Scaffold values must be a mapping");
-        const schema = model.schemas.get(entry.note_type)!;
-        const selected = resolveTemplate(
-          root,
-          metadataDirectory,
-          entry.note_type,
-          schema,
-          typeof entry.from_template === "string" ? entry.from_template : undefined,
-          info.blockedPaths,
-        );
-        if (selected.kind === "invalid") throw new MaterializationError(selected.rule, selected.message);
-        const templateViolation = selected.kind === "file" ? plainDataViolation(selected.document.frontmatter) : undefined;
-        if (templateViolation) throw new MaterializationError("SCE-160", `Template ${selected.path} frontmatter uses ${templateViolation}`);
-        if (selected.kind === "derived") derivedBodies.add(entry.path);
-        starters.push({
-          noteType: entry.note_type,
-          path: entry.path,
-          starter: deriveStarter(schema, model.config, selected.kind === "file" ? selected.document : undefined),
-          values: entry.values as Record<string, unknown> | undefined,
-        });
-      }
-      const notes = materializeStarters(starters, model.schemas, model.config);
-      const occupied = new Set(["typedmark.md", ...files.keys()].map((path) => path.normalize("NFC")));
-      // Scaffold notes are not a collection yet: linked-note placeholders resolve among them (NTS-184).
-      const scaffoldPaths = notes.map((note) => note.path.normalize("NFC"));
-      const scaffoldLink = (_field: string, value: unknown) => {
-        const link = typeof value === "string" ? parseNoteLink(value) : undefined;
-        if (!link) return undefined;
-        const target = link.target.normalize("NFC").replace(/^\//u, "");
-        const matches =
-          link.form === "wikilink" && !target.includes("/")
-            ? scaffoldPaths.filter((path) => posix.basename(path, ".md") === target)
-            : scaffoldPaths.filter((path) => path === (target.endsWith(".md") ? target : `${target}.md`));
-        return matches.length === 1 ? matches[0] : undefined;
-      };
-      for (const note of notes) {
-        const schema = model.schemas.get(note.noteType)!,
-          fields = noteFieldDefinitions(schema);
-        const effective: Record<string, unknown> = Object.create(null);
-        for (const [field, definition] of Object.entries(fields)) {
-          const value = Object.hasOwn(note.data, field)
-            ? note.data[field]
-            : field === "archived" && markerArchived(model.config, note.path, note.data) !== undefined
-              ? markerArchived(model.config, note.path, note.data)
-              : Object.hasOwn(definition, "default_value")
-                ? definition.default_value
-                : field === "note_type"
-                  ? note.noteType
-                  : definition.nullable
-                    ? null
-                    : undefined;
-          if (value !== undefined) effective[field] = expandObjectDefaults(value, definition);
-        }
-        // The title falls back to the name part once the other values are known (NTS-192).
-        if (Object.hasOwn(fields, "title") && !Object.hasOwn(note.data, "title") && !Object.hasOwn(fields.title!, "default_value"))
-          effective.title = titleFallback(schema.storage, note.path, effective, fields, model.config.timezone ?? "UTC", scaffoldLink);
-        if (schema.headings.require_h1_title && derivedBodies.has(note.path)) {
-          if (typeof effective.title !== "string") throw new MaterializationError("RHT-52", "A required H1 needs a concrete title");
-          note.body = `# ${effective.title}\n\n${note.body}`;
-        }
-        const storage = effective.archived === true ? (schema.storage.archive ?? schema.storage) : schema.storage;
-        const resolution = checkStoragePath(storage, note.path, effective, fields, model.config.timezone ?? "UTC", scaffoldLink);
-        if ("failure" in resolution) throw new MaterializationError(resolution.failure.rule, resolution.failure.message);
-        if (resolution.path.normalize("NFC") !== note.path.normalize("NFC"))
-          throw new MaterializationError("NTS-148", `Scaffold path ${note.path} differs from effective storage path ${resolution.path}`);
-        if (occupied.has(note.path.normalize("NFC"))) throw new MaterializationError("NTS-152", `Scaffold path is occupied: ${note.path}`);
-        occupied.add(note.path.normalize("NFC"));
-      }
+      const notes = prepareStarters(model, Array.isArray(config.scaffold.notes) ? config.scaffold.notes : [], {
+        root,
+        metadataDirectory,
+        occupied: ["typedmark.md", ...files.keys()],
+        blockedPaths: info.blockedPaths,
+      });
       return {
         configuration: document.frontmatter,
         body: document.body,
@@ -135,4 +68,86 @@ export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
     },
     { includePaths, rejectMetadataLinks: true, artifactsOnly: true },
   );
+}
+
+/** Materialize scaffold notes against the schemas and configuration they will live under. */
+export function prepareStarters(
+  model: CollectionModel,
+  entries: readonly unknown[],
+  input: { root: string; metadataDirectory: string; occupied: readonly string[]; blockedPaths?: ReadonlySet<string> },
+) {
+  const starters: StarterInput[] = [];
+  const derivedBodies = new Set<string>();
+  for (const entry of entries) {
+    if (!isMapping(entry) || typeof entry.note_type !== "string" || typeof entry.path !== "string")
+      throw new MaterializationError("SCE-15", "Malformed scaffold note");
+    if (Object.hasOwn(entry, "values") && !isMapping(entry.values)) throw new MaterializationError("SCE-128", "Scaffold values must be a mapping");
+    const schema = model.schemas.get(entry.note_type)!;
+    const selected = resolveTemplate(
+      input.root,
+      input.metadataDirectory,
+      entry.note_type,
+      schema,
+      typeof entry.from_template === "string" ? entry.from_template : undefined,
+      input.blockedPaths,
+    );
+    if (selected.kind === "invalid") throw new MaterializationError(selected.rule, selected.message);
+    const templateViolation = selected.kind === "file" ? plainDataViolation(selected.document.frontmatter) : undefined;
+    if (templateViolation) throw new MaterializationError("SCE-160", `Template ${selected.path} frontmatter uses ${templateViolation}`);
+    if (selected.kind === "derived") derivedBodies.add(entry.path);
+    starters.push({
+      noteType: entry.note_type,
+      path: entry.path,
+      starter: deriveStarter(schema, model.config, selected.kind === "file" ? selected.document : undefined),
+      values: entry.values as Record<string, unknown> | undefined,
+    });
+  }
+  const notes = materializeStarters(starters, model.schemas, model.config);
+  const occupied = new Set(input.occupied.map((path) => path.normalize("NFC")));
+  // Scaffold notes are not a collection yet: linked-note placeholders resolve among them (NTS-184).
+  const scaffoldPaths = notes.map((note) => note.path.normalize("NFC"));
+  const scaffoldLink = (_field: string, value: unknown) => {
+    const link = typeof value === "string" ? parseNoteLink(value) : undefined;
+    if (!link) return undefined;
+    const target = link.target.normalize("NFC").replace(/^\//u, "");
+    const matches =
+      link.form === "wikilink" && !target.includes("/")
+        ? scaffoldPaths.filter((path) => posix.basename(path, ".md") === target)
+        : scaffoldPaths.filter((path) => path === (target.endsWith(".md") ? target : `${target}.md`));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  for (const note of notes) {
+    const schema = model.schemas.get(note.noteType)!,
+      fields = noteFieldDefinitions(schema);
+    const effective: Record<string, unknown> = Object.create(null);
+    for (const [field, definition] of Object.entries(fields)) {
+      const value = Object.hasOwn(note.data, field)
+        ? note.data[field]
+        : field === "archived" && markerArchived(model.config, note.path, note.data) !== undefined
+          ? markerArchived(model.config, note.path, note.data)
+          : Object.hasOwn(definition, "default_value")
+            ? definition.default_value
+            : field === "note_type"
+              ? note.noteType
+              : definition.nullable
+                ? null
+                : undefined;
+      if (value !== undefined) effective[field] = expandObjectDefaults(value, definition);
+    }
+    // The title falls back to the name part once the other values are known (NTS-192).
+    if (Object.hasOwn(fields, "title") && !Object.hasOwn(note.data, "title") && !Object.hasOwn(fields.title!, "default_value"))
+      effective.title = titleFallback(schema.storage, note.path, effective, fields, model.config.timezone ?? "UTC", scaffoldLink);
+    if (schema.headings.require_h1_title && derivedBodies.has(note.path)) {
+      if (typeof effective.title !== "string") throw new MaterializationError("RHT-52", "A required H1 needs a concrete title");
+      note.body = `# ${effective.title}\n\n${note.body}`;
+    }
+    const storage = effective.archived === true ? (schema.storage.archive ?? schema.storage) : schema.storage;
+    const resolution = checkStoragePath(storage, note.path, effective, fields, model.config.timezone ?? "UTC", scaffoldLink);
+    if ("failure" in resolution) throw new MaterializationError(resolution.failure.rule, resolution.failure.message);
+    if (resolution.path.normalize("NFC") !== note.path.normalize("NFC"))
+      throw new MaterializationError("NTS-148", `Scaffold path ${note.path} differs from effective storage path ${resolution.path}`);
+    if (occupied.has(note.path.normalize("NFC"))) throw new MaterializationError("NTS-152", `Scaffold path is occupied: ${note.path}`);
+    occupied.add(note.path.normalize("NFC"));
+  }
+  return notes;
 }
