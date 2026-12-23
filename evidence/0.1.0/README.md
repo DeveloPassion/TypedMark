@@ -645,3 +645,7 @@ The collection-update increment (specification `61fe472`, adapter `e14c3fb`) add
 the `update` command and no golden vectors. The corpus still reports 120
 discovered, 118 passed and 32 queries passed, with the two precondition skips. See
 [decision 058](../../docs/decisions/058-collection-updates.md).
+The composition increment (specification `61fe472`, adapter `f7c0262`) adds the
+`compose` command and no golden vectors. The corpus still reports 120
+discovered, 118 passed and 32 queries passed, with the two precondition skips. See
+[decision 059](../../docs/decisions/059-system-composition.md).
