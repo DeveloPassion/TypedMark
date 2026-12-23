@@ -636,3 +636,8 @@ reports notes whose frontmatter cannot be parsed and whose type cannot be known
 corpus reports 120 discovered, 118 passed and 32 queries passed, with the two
 precondition skips. See
 [decision 056](../../docs/decisions/056-unreadable-notes.md).
+The schema-shape increment (specification `61fe472`, adapter `b13aa51`) cites
+`NTS-23` for note-type schemas of the wrong shape and adds no golden vectors. The
+corpus still reports 120 discovered, 118 passed and 32 queries passed, with the
+two precondition skips. See
+[decision 057](../../docs/decisions/057-schema-shape-rule.md).
