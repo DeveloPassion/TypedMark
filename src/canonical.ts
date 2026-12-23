@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { isAlias, isMap, isScalar, isSeq, type Document } from "yaml";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { compareUnicodeCodePoints } from "./order";
@@ -17,6 +18,13 @@ const childShape = (shape: Shape, key: string): Shape => {
   return "sorted";
 };
 
+/** The significant digits of a decimal, without its exponent. */
+const digitsOf = (number: string) =>
+  number
+    .replace(/[eE].*$/u, "")
+    .replace(/[^0-9]/gu, "")
+    .replace(/^0+|0+$/gu, "");
+
 /** Frontmatter as plain values: aliases expanded, integers exact, explicit tags refused (SCE-77, SCE-85). */
 export function plainData(document: Document | null): Data {
   const open = new Set<unknown>();
@@ -26,6 +34,9 @@ export function plainData(document: Document | null): Data {
       if (node.tag) throw new Error(`explicit tag ${node.tag}`);
       const digits = typeof node.value === "number" && /^([-+]?)([0-9]+|0x[0-9a-fA-F]+|0o[0-7]+)$/u.exec(node.source ?? "");
       if (digits) return digits[1] === "-" ? -BigInt(digits[2]!) : BigInt(digits[2]!);
+      if (typeof node.value === "number" && Number(node.value) === 0) return 0;
+      if (typeof node.value === "number" && !/^[-+]?\.(?:inf|nan)$/iu.test(node.source ?? "") && digitsOf(String(node.value)) !== digitsOf(node.source ?? ""))
+        throw new Error(`the number ${node.source}, which would lose precision`);
       return node.value;
     }
     if (!isMap(node) && !isSeq(node)) return null;
@@ -52,12 +63,13 @@ export function plainData(document: Document | null): Data {
 const ESCAPED = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u;
 /** Plain text that the Core schema reads as another type, or that ends or splits a plain scalar. */
 const AMBIGUOUS =
-  /^(?:~|null|Null|NULL|true|True|TRUE|false|False|FALSE|[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)|\.\.\.)$|^\s|\s$|:(?:\s|$)|\s#/u;
+  /^(?:~|null|Null|NULL|true|True|TRUE|false|False|FALSE|[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$|^\.\.\.|^\s|\s$|:(?:\s|$)|\s#/u;
 
 function scalar(value: unknown): string {
   if (value === null || value === undefined) return "null";
   if (typeof value === "boolean" || typeof value === "bigint") return String(value);
-  if (typeof value === "number") return Number.isNaN(value) ? ".nan" : Number.isFinite(value) ? String(value === 0 ? 0 : value) : value > 0 ? ".inf" : "-.inf";
+  if (typeof value === "number")
+    return Number.isNaN(value) ? ".nan" : Number.isFinite(value) ? String(value === 0 ? 0 : value).replace("e+", "e") : value > 0 ? ".inf" : "-.inf";
   const text = String(value);
   if (text && !/^[-?:,[\]{}#&*!|>'"%@`]/u.test(text) && !ESCAPED.test(text) && !AMBIGUOUS.test(text)) return text;
   return JSON.stringify(text).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/gu, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
@@ -88,7 +100,17 @@ export function canonicalArtifact(data: Data | undefined, body: string, kind: "s
         .map((line) => `${line}\n`)
         .join("")}---\n`
     : "";
-  return frontmatter + (text || !data ? `${text}\n` : "");
+  const result = frontmatter + (text || !data ? `${text}\n` : "");
+  // Trimmed text can become a delimiter, so prove that the file still says the same.
+  const written = readArtifact(Buffer.from(result));
+  if (!data !== !written.data || !isDeepStrictEqual(comparable(written.data), comparable(data))) throw new Error("text that changes its meaning when written");
+  return result;
+}
+/** One representation per number, whatever its spelling was; undefined and null write the same. */
+function comparable(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(comparable);
+  if (isData(value)) return new Map(Object.keys(value).map((key) => [key, comparable(value[key])]));
+  return typeof value === "bigint" && Number.isSafeInteger(Number(value)) ? Number(value) : (value ?? null);
 }
 
 /** Read a governed artifact for canonical writing. */

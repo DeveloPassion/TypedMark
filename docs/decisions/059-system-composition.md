@@ -19,22 +19,26 @@ diagnostics, and published whole or not at all, as `instantiate` does.
   relies on the default, the default takes part in the merge as if it were
   written. `exclude_paths` is a list, so its merge by key is a union.
 - A setting without a merge rule, such as `timezone`, applies when all sources
-  that declare it agree. The report lists it when some sources do not declare it.
+  that declare it agree.
 - Default property sets stay with the types of their source, through
   `exclude_property_sets` (`SCE-60`, `SCE-61`).
 - Starter notes are created from the composed schemas, templates, and mandatory
   tags. A later starter note at the same path replaces the earlier one.
 
 The report names the sources, every collision with its sources and winner
-(`SCE-68`), every exclusion (`SCE-63`), and the settings that only some sources
-declare.
+(`SCE-68`), and every exclusion (`SCE-63`). It also lists each setting, and each
+entry of a merged list, that only some sources declare: an excluded path or a
+mapping of one source now applies to the notes of all. A collision names the
+vendor keys that only the replaced file had, and a changed order of default
+property sets counts as one.
 
 ### Licenses
 
 Each source keeps its license files in `<metadata directory>/licenses/<source>/`,
 because two `LICENSE` files collide. `source.md` in that folder records the name,
 version, publisher, and license of the source, which the collection does not
-inherit (`SCE-67`, `SCE-152`). The specification has no rule for the place yet
+inherit (`SCE-67`, `SCE-152`), and keeps the body of its `typedmark.md`. Licenses
+that a source got from its own sources stay below its folder. The specification has no rule for the place yet
 (DeveloPassion/TypedMarkSpecification#208).
 
 ### When it stops
@@ -49,7 +53,10 @@ Nothing is written, and every reason found at that step is listed, when:
   (DeveloPassion/TypedMarkSpecification#207). A source that brings an identical
   schema counts as an author of it;
 - two paths differ only in case, because the result would depend on the disk;
-- a governed file uses an explicit tag, which has no canonical form;
+- two sources give one vendor key different values, in `typedmark.md` or in the
+  same governed file (`EXT-28`);
+- a governed file has no safe canonical form: an explicit tag, a number that would
+  lose precision, or text that trimming turns into frontmatter;
 - the result does not conform.
 
 ### Canonical output
@@ -63,7 +70,8 @@ and defaults are not written out. Other files keep their bytes.
 ## Limits
 
 Generated values in starter notes, such as a UUID or the current time, differ
-between two runs. Governed files do not. The command creates a collection and
+between two runs. Governed files do not. Source names become folder names, so a name that
+Windows reserves, such as `nul`, fails there. The command creates a collection and
 does not change one: updating a collection with several sources is #52, and
 adding a system to a collection is #53.
 

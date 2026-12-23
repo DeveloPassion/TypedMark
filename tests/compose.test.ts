@@ -58,7 +58,7 @@ test("two real systems combine into one valid collection, and two runs are ident
   expect(first.report).toMatchObject({ evaluation: "complete", valid: true, results: [] });
   expect(first.validateOffline().valid).toBe(true);
   expect(first.collisions).toEqual([]);
-  expect(first.settings).toEqual([{ setting: "mandatory_tags", declared_by: ["@developassion/typedmark-example"] }]);
+  expect(first.settings).toEqual([{ setting: "mandatory_tags", value: "typedmark/example", declared_by: ["@developassion/typedmark-example"] }]);
   expect(config(first.root).composition.sources.map((source: { name: string }) => source.name)).toEqual([
     "@developassion/meeting-management",
     "@developassion/typedmark-example",
@@ -128,7 +128,14 @@ test("configuration merges by its own rules (SCE-59, SCE-65, SCE-66, SCE-143)", 
     ["typedmark.md#validation_defaults.unknown_field", "second"],
     ["typedmark.md#vocabularies.size", "second"],
   ]);
-  expect(result.settings).toContainEqual({ setting: "timezone", declared_by: ["first"] });
+  // A list that every source declares still tells which entries reach the others.
+  expect(result.settings).toContainEqual({ setting: "mandatory_tags", value: "a", declared_by: ["first"] });
+  expect(result.settings).toContainEqual({ setting: "mandatory_tags", value: "c", declared_by: ["second"] });
+  expect(result.settings).toContainEqual({ setting: "exclude_paths", value: "Drafts/**", declared_by: ["second"] });
+  // The second source replaced this default, so it reaches its notes only through the first.
+  expect(result.settings).toContainEqual({ setting: "exclude_paths", value: ".git/**", declared_by: ["first"] });
+  expect(result.settings.some(({ value }) => value === "b")).toBe(false);
+  expect(result.settings).toContainEqual({ setting: "timezone", value: "Europe/Brussels", declared_by: ["first"] });
 });
 
 test("the default property sets of one source stay away from the types of another (SCE-60, SCE-61, SCE-63)", async () => {
@@ -209,4 +216,58 @@ test("an existing target or one inside a source is refused", async () => {
   mkdirSync(join(target, "mine"));
   await expect(compose([first, second], join(target, "mine"))).rejects.toThrow("Target already exists");
   await expect(compose([first, second], join(second, "mine"))).rejects.toThrow("outside the source system");
+});
+
+test("licenses that a source inherited do not replace those of a source (SCE-152)", async () => {
+  const b = system("b", { config: "license: Apache-2.0\n", files: { LICENSE: "New\n" } });
+  const a = system("a", { files: { ".typedmark/licenses/b/LICENSE": "Old\n" } });
+  write(a, "typedmark.md", `${read(a, "typedmark.md")}Copyright Ann.\n`);
+  const result = await compose([b, a]);
+  expect(result.collisions).toEqual([]);
+  expect(read(result.root, ".typedmark/licenses/b/LICENSE")).toBe("New\n");
+  expect(read(result.root, ".typedmark/licenses/a/licenses/b/LICENSE")).toBe("Old\n");
+  expect(read(result.root, ".typedmark/licenses/a/source.md")).toContain("Copyright Ann.");
+});
+
+test("vendor values never change in silence (EXT-27, EXT-28)", async () => {
+  const person = (extra: string) => ({ ".typedmark/schemas/person.md": type("person", [], extra) });
+  const first = system("first", { files: person("x_ui: {color: red}\nx_first: keep\n") });
+  expect(await refused([first, system("second", { files: person("x_ui: {color: blue}\n") })])).toContain(
+    "EXT-28 .typedmark/schemas/person.md: first and second give x_ui",
+  );
+  const result = await compose([first, system("second", { files: person("x_ui: {color: red}\n") })]);
+  expect(result.collisions[0]!.lost_vendor_keys).toEqual(["x_first"]);
+  expect(await refused([system("a", { config: "x_ui: 1\n" }), system("b", { config: "x_ui: 2\n" })])).toContain("EXT-28 x_ui");
+});
+
+test("a changed order of default property sets is reported (SCE-59)", async () => {
+  const sets = Object.fromEntries(["x", "y"].map((set) => [`.typedmark/property-sets/${set}.md`, propertySet(set, `f: {type: text, default_value: ${set}}`)]));
+  const [a, b] = [
+    ["a", "[x, y]"],
+    ["b", "[y, x]"],
+  ].map(([name, order]) => system(name!, { extensions: REUSE, config: `default_property_sets: ${order}\n`, files: sets }));
+  expect((await compose([a!, b!])).collisions).toContainEqual({
+    artifact: "typedmark.md#default_property_sets",
+    sources: ["a", "b"],
+    winner: "a",
+    identical: false,
+  });
+});
+
+test("an equal schema counts as an author of the template, wherever it comes in the order", async () => {
+  const person = (field: string) => ({ ".typedmark/schemas/person.md": type("person", [`${field}: {type: text, nullable: true}`]) });
+  const a = system("a", { files: { ...person("email"), ".typedmark/templates/person.md": "Hello\n" } });
+  expect((await compose([a, system("b", { files: person("phone") }), system("c", { files: person("email") })])).report.valid).toBe(true);
+});
+
+test("a template whose text would become frontmatter is refused", async () => {
+  const a = system("a", { files: { ".typedmark/templates/a.md": "--- \naliases: [Z]\n--- \nBody\n" } });
+  expect(await refused([a, system("b")])).toContain("has no canonical form");
+});
+
+test("a folder that cannot be made leaves no parents behind", async () => {
+  const parent = folder();
+  // The second name is too long for any disk.
+  await expect(compose([system("a"), system("b")], join(parent, "new", "x".repeat(300), "mine"))).rejects.not.toBeInstanceOf(CompositionError);
+  expect(readdirSync(parent)).toEqual([]);
 });

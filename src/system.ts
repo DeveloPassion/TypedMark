@@ -51,7 +51,10 @@ export async function instantiateSystem(input: InstantiateSystemInput): Promise<
 export function checkTarget(targetRoot: string, sourceRoots: readonly string[]): void {
   if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new Error(`Target already exists: ${targetRoot}`);
   let existingParent = dirname(targetRoot);
-  while (!existsSync(existingParent)) existingParent = dirname(existingParent);
+  while (!existsSync(existingParent)) {
+    if (dirname(existingParent) === existingParent) throw new Error(`There is no ${existingParent}`);
+    existingParent = dirname(existingParent);
+  }
   const physicalTarget = resolve(realpathSync(existingParent), relative(existingParent, targetRoot));
   for (const sourceRoot of sourceRoots) {
     const targetFromSource = relative(realpathSync(sourceRoot), physicalTarget);
@@ -63,6 +66,9 @@ export function checkTarget(targetRoot: string, sourceRoots: readonly string[]):
     }
   }
 }
+
+/** The staged collection breaks a rule; other failures are about the disk. */
+export class NonconformingError extends Error {}
 
 export interface CollectionContents {
   directories: Iterable<string>;
@@ -85,9 +91,10 @@ export async function publishCollection(
   // Deepest first. Only these may be removed after a failure.
   const created: string[] = [];
   for (let folder = parent; !existsSync(folder); folder = dirname(folder)) created.push(folder);
-  await mkdir(parent, { recursive: true });
-  const stagingRoot = await mkdtemp(join(parent, ".typedmark-instantiate-"));
+  let stagingRoot: string | undefined;
   try {
+    await mkdir(parent, { recursive: true });
+    stagingRoot = await mkdtemp(join(parent, ".typedmark-instantiate-"));
     for (const path of contents.directories) await mkdir(safeTarget(stagingRoot, path), { recursive: true });
     for (const [path, bytes] of contents.files) {
       await mkdir(dirname(safeTarget(stagingRoot, path)), { recursive: true });
@@ -116,10 +123,10 @@ export async function publishCollection(
       ),
     );
     const report = target.report;
-    if (!report.valid) throw new Error(`Instantiated collection is not conforming: ${JSON.stringify(report.results)}`);
+    if (!report.valid) throw new NonconformingError(`Instantiated collection is not conforming: ${JSON.stringify(report.results)}`);
     for (const note of notes)
       if (!target.notes.some((actual) => actual.path === note.path.normalize("NFC") && actual.noteType === note.noteType))
-        throw new Error(`MN-120: Scaffold note ${note.path} is not managed as ${note.noteType}`);
+        throw new NonconformingError(`MN-120: Scaffold note ${note.path} is not managed as ${note.noteType}`);
     if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new Error(`Target already exists: ${targetRoot}`);
     await rename(stagingRoot, targetRoot);
     return {
@@ -129,9 +136,10 @@ export async function publishCollection(
         validateCollection({ collectionRoot: targetRoot, schemaDirectory, mode: "instantiated_collection", supportedExtensions: capabilities }),
     };
   } catch (error) {
-    await rm(stagingRoot, { recursive: true, force: true });
+    if (stagingRoot) await rm(stagingRoot, { recursive: true, force: true });
     // Parent folders made for this target go too, unless something else moved in.
     for (const folder of created) {
+      if (!existsSync(folder)) continue;
       if (readdirSync(folder).length) break;
       await rmdir(folder);
     }

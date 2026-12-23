@@ -47,6 +47,10 @@ test("scalars have one spelling (SCE-83 to SCE-88)", () => {
   expect(block("a: [~, True, +007, 0x1F, 12345678901234567890123, 1.50, 1e3, -0.0, 1.0E-7]")).toBe(
     "a:\n  - null\n  - true\n  - 7\n  - 31\n  - 12345678901234567890123\n  - 1.5\n  - 1000\n  - 0\n  - 1e-7\n",
   );
+  expect(block("a: [1e21, 1e-7]")).toBe("a:\n  - 1e21\n  - 1e-7\n");
+  expect(() => block("a: 1e400")).toThrow("lose precision");
+  expect(() => block("a: 3.14159265358979323846")).toThrow("lose precision");
+  expect(block('"... x": 1')).toBe('"... x": 1\n');
   const strings = [
     "",
     "true",
