@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getCapabilities } from "./adapter";
@@ -199,7 +199,7 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
 
 interface Journal {
   /** Every path the update touches, with its content digests before and after. */
-  entries: Array<{ path: string; before?: string; after?: string }>;
+  entries: Array<{ path: string; before?: string; after?: string; mode?: number }>;
   folders: string[];
 }
 
@@ -226,23 +226,29 @@ export function applyUpdate(collectionRoot: string, plan: UpdatePlan): void {
   const folders = new Set<string>();
   for (const { path } of plan.files) for (let folder = dirname(path); folder !== "." && !existsSync(at(folder)); folder = dirname(folder)) folders.add(folder);
   const journal: Journal = {
-    entries: [...plan.files.map(({ path, content, before }) => ({ path, before, after: digest(content) })), ...plan.removed],
+    entries: [...plan.files.map(({ path, content, before }) => ({ path, before, after: digest(content) })), ...plan.removed].map((entry) => ({
+      ...entry,
+      ...(entry.before === undefined ? {} : { mode: statSync(at(entry.path)).mode }),
+    })),
     folders: [...folders].sort((left, right) => right.length - left.length),
   };
   mkdirSync(work);
   try {
     plan.files.forEach(({ content }, index) => writeFileSync(join(work, `${index}.new`), content));
-    journal.entries.forEach(({ path, before }, index) => before !== undefined && copyFileSync(at(path), join(work, `${index}.old`)));
+    journal.entries.forEach(({ path, before }, index) => before !== undefined && writeFileSync(join(work, `${index}.old`), readFileSync(at(path))));
     // Nothing in the collection changes before the journal is complete.
     writeFileSync(join(work, "journal.tmp"), JSON.stringify(journal));
     renameSync(join(work, "journal.tmp"), join(work, "journal.json"));
-    for (const { path } of plan.removed) if (written.has(path.toLowerCase())) retry(() => rmSync(at(path)));
+    for (const { path } of plan.removed) if (written.has(path.toLowerCase())) remove(at(path));
     plan.files.forEach(({ path }, index) => {
       mkdirSync(dirname(at(path)), { recursive: true });
-      // A rename replaces the old file in one step, so the path is never missing.
+      const { mode } = journal.entries[index]!;
+      // A rename replaces the old file in one step, so the path is never missing. Windows refuses a read-only target.
+      if (mode !== undefined) chmodSync(at(path), mode | 0o200);
       retry(() => renameSync(join(work, `${index}.new`), at(path)));
+      if (mode !== undefined) chmodSync(at(path), mode);
     });
-    for (const { path } of plan.removed) if (!written.has(path.toLowerCase())) retry(() => rmSync(at(path)));
+    for (const { path } of plan.removed) if (!written.has(path.toLowerCase())) remove(at(path));
   } catch (error) {
     try {
       recoverUpdate(collectionRoot);
@@ -251,7 +257,7 @@ export function applyUpdate(collectionRoot: string, plan: UpdatePlan): void {
     }
     throw error;
   }
-  retry(() => rmSync(work, { recursive: true, force: true }));
+  finish(work);
   removeEmptied(
     collectionRoot,
     plan.removed.map(({ path }) => path),
@@ -265,7 +271,6 @@ export function recoverUpdate(collectionRoot: string): void {
   if (!existsSync(work)) throw new Error("There is no interrupted update to recover");
   if (existsSync(join(work, "journal.json"))) {
     const journal = JSON.parse(readFileSync(join(work, "journal.json"), "utf8")) as Journal;
-    const restored = new Set(journal.entries.filter((entry) => entry.before !== undefined).map((entry) => entry.path.toLowerCase()));
     const problems: string[] = [];
     const attempt = (path: string, action: () => void) => {
       try {
@@ -278,19 +283,29 @@ export function recoverUpdate(collectionRoot: string): void {
     const edited = journal.entries.filter(({ path }) => existsSync(at(path)) && !known.has(digest(readFileSync(at(path)))));
     if (edited.length)
       throw new Error(`These files changed after the interrupted update; ${WORK} keeps the old contents: ${edited.map((entry) => entry.path).join(", ")}`);
-    for (const { path, before } of journal.entries)
-      if (before === undefined && !restored.has(path.toLowerCase())) attempt(path, () => rmSync(at(path), { force: true }));
-    journal.entries.forEach(({ path, before }, index) => {
+    const lost = journal.entries.filter(({ before }, index) => before !== undefined && !existsSync(join(work, `${index}.old`)));
+    if (lost.length) throw new Error(`${WORK} no longer holds the old contents of ${lost.map((entry) => entry.path).join(", ")}; nothing was restored`);
+    // A new file goes first: when only its case differs from an old name, the old name comes back with the copy.
+    for (const { path, before } of journal.entries) if (before === undefined && existsSync(at(path))) attempt(path, () => remove(at(path)));
+    journal.entries.forEach(({ path, before, mode }, index) => {
       if (before === undefined || (existsSync(at(path)) && digest(readFileSync(at(path))) === before)) return;
       attempt(path, () => {
         mkdirSync(dirname(at(path)), { recursive: true });
-        copyFileSync(join(work, `${index}.old`), at(path));
+        if (existsSync(at(path))) chmodSync(at(path), statSync(at(path)).mode | 0o200);
+        writeFileSync(at(path), readFileSync(join(work, `${index}.old`)));
+        if (mode !== undefined) chmodSync(at(path), mode);
       });
     });
     if (problems.length)
       throw new Error(`Some files are not restored; ${WORK} keeps their old contents, and update --recover tries again: ${problems.join("; ")}`);
     for (const folder of journal.folders) if (existsSync(at(folder)) && !readdirSync(at(folder)).length) rmdirSync(at(folder));
   }
+  finish(work);
+}
+
+/** Without its journal the work folder restores nothing, so removing the journal commits the result. */
+function finish(work: string): void {
+  retry(() => rmSync(join(work, "journal.json"), { force: true }));
   retry(() => rmSync(work, { recursive: true, force: true }));
 }
 
@@ -306,6 +321,11 @@ function retry(action: () => void): void {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 << attempt);
     }
   }
+}
+
+function remove(path: string): void {
+  chmodSync(path, statSync(path).mode | 0o200);
+  retry(() => rmSync(path));
 }
 
 /** Folders that the moves emptied go too, up to the collection root. */
@@ -345,7 +365,15 @@ function inventory(system: Prepared) {
   };
 }
 
-const structural = (value: Data | null | undefined): Data => Object.fromEntries(Object.entries(value ?? {}).filter(([key]) => !DESCRIPTIVE.has(key)));
+const structural = (value: Data | null | undefined): Data =>
+  Object.fromEntries(Object.entries(value ?? {}).filter(([key]) => !DESCRIPTIVE.has(key) && !key.startsWith("x_")));
+/** The structural part of a field definition at every level. */
+const constraints = (definition: Data | null | undefined): Data => {
+  const own = structural(definition);
+  if (isMapping(own.fields)) own.fields = Object.fromEntries(Object.entries(own.fields as Data).map(([name, child]) => [name, constraints(child)]));
+  if (isMapping(own.items)) own.items = constraints(own.items as Data);
+  return own;
+};
 /** Names of nested fields, which no supported operation migrates. */
 const nested = (definition: Data | null | undefined, prefix = ""): string[] => [
   ...Object.entries((definition?.fields ?? {}) as Data).flatMap(([name, child]) => [prefix + name, ...nested(child, `${prefix}${name}.`)]),
@@ -444,7 +472,7 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
       if (source.type !== definition?.type) diverges(`no operation changes ${type}.${field} from ${source.type} to ${definition?.type}`);
       else if (!same(nested(source).sort(), nested(definition).sort()))
         unresolved("SCE-120", `Changes to the nested fields of ${type}.${field} are not supported by this tool yet`);
-      else if (!same(structural(source), structural(definition)) && !recorded.has(`field ${type}.${field}`))
+      else if (!same(constraints(source), constraints(definition)) && !recorded.has(`field ${type}.${field}`))
         diverges(`no operation records the change to ${type}.${field}`);
     }
     const left = state.schemas.get(type);
@@ -455,6 +483,10 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
       const kind = BLOCKS.has(key) ? key : "note_type";
       if (!recorded.has(`${kind} ${type}`)) diverges(`no change_${kind} operation records the change to ${key} of ${type}`);
     }
+    const template = (system: Prepared, schema: Data) =>
+      text(system.files.get(`${system.metadataDirectory}/templates/${schema.template?.file ?? `${type}.md`}`));
+    if (template(old, left) !== template(next, right) && !recorded.has(`template ${type}`))
+      diverges(`no change_template operation records the change to the template of ${type}`);
   }
   for (const kind of Object.keys(goal.keyed)) {
     compare(kind, state.keyed[kind]!.keys(), goal.keyed[kind]!.keys());
@@ -467,7 +499,7 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
   const configuration = [old, next].map((system) => {
     const data = structural(system.configuration.toJS() as Data);
     for (const key of [...OWN_KEYS, "keywords", "audiences", "publisher", "license"]) delete data[key];
-    return Object.fromEntries(Object.entries(data).filter(([key]) => !key.startsWith("x_")));
+    return data;
   });
   if (!same(configuration[0], configuration[1]) && !recorded.has("collection")) diverges("no change_collection operation records the change to typedmark.md");
   return changes;
@@ -774,6 +806,15 @@ function refile(
   const renames = [...targets].filter(([from, to]) => from !== to).map(([from, to]) => ({ from, to }));
   for (const { from, to } of renames)
     if (from.toLowerCase() === to.toLowerCase()) unresolved("ME-9", `${from} would become ${to}; a path that only changes case is not supported by this tool`);
+  // Two names that differ only in case are one file on many disks.
+  const taken = new Map<string, string>();
+  for (const { path: from } of before.documents) {
+    const path = targets.get(from) ?? from;
+    const other = taken.get(path.toLowerCase());
+    if (other !== undefined && other !== path && renames.some(({ to }) => to === other || to === path))
+      unresolved("ER-14", `${other} and ${path} would differ only in case`);
+    taken.set(path.toLowerCase(), path);
+  }
   if (!renames.length || plan.unresolved.length) return;
   const [first, ...rest] = renames;
   const edit = planEdit(stage, schemaDirectory, { path: first!.from, renameTo: first!.to, alsoRename: rest });

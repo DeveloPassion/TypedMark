@@ -37,7 +37,7 @@ are compared entry by entry (`SCE-66`, `SCE-153`).
 
 The operations after the old version are replayed over the old release. They must
 account for every structural difference from the new one: note types, fields,
-definitions, schema blocks, views, datasets, automations, and configuration
+definitions, schema blocks, templates, views, datasets, automations, and configuration
 (`SCE-105`). Otherwise the update stops (`SCE-156`), so a rename is never guessed
 from a removal and an addition (`SCE-117`). Labels, descriptions, icons,
 guidance, and discovery metadata need no operation.
@@ -68,7 +68,7 @@ listed and not created (DeveloPassion/TypedMarkSpecification#204).
 The plan is built and validated on a snapshot. Applying checks that every file it
 touches is still the one the plan read. It then writes the new contents, copies
 of the old ones, and a journal to `.typedmark-update/`, replaces each file in one
-step, and removes the folder. A failed write puts everything back. After a killed
+step, and removes the journal, then the folder. A failed write puts everything back. After a killed
 process the folder remains, the next update refuses to start, and
 `update <collection> --recover` puts the old files back. Recovery never
 overwrites a file that was edited since.
@@ -78,7 +78,8 @@ overwrites a file that was edited since.
 The update stops with a reason on several sources, renamed note types, property
 set changes, operations on nested fields, and view or dataset changes in a
 collection whose notes contain content expansions. It also stops when the release
-excludes fewer paths, or changes only the case of a note's path. A file that
+excludes fewer paths, or changes only the case of a note's path, or gives two notes names that differ only
+in case. On Windows, a swap of two such names also stops. A file that
 `exclude_paths` hides stays behind when its note folder moves, and is not listed.
 Removing a key removes the comment lines above it (`ER-4`), and adding a mandatory
 tag rewrites the `tags` value without its inner comments. A field that notes inherit

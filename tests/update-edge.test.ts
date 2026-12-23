@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { applyUpdate, recoverUpdate } from "../src/update";
 import {
@@ -74,6 +74,9 @@ test("a change that no operation records stops the update (SCE-105, SCE-156)", a
     expect(problems(plan(root, from, system({ version: "0.2.0", changes: [op("change_automation, automation: none")], ...release }))).join()).toContain(
       message,
     );
+  const template = system({ version: "0.2.0", changes: [op("change_automation, automation: none")] });
+  write(template, ".typedmark/templates/task.md", "---\nnote_type: task\ntitle: null\n---\n");
+  expect(problems(plan(root, from, template)).join()).toContain("no change_template operation records the change to the template of task");
   const retype = system({
     version: "0.2.0",
     task: [...TASK.slice(0, 3), "effort: {type: number, nullable: true}"],
@@ -164,6 +167,12 @@ test("files that swap places or change case are never lost (ME-9)", async () => 
   const root = await collection(from, { "People/Ann.md": ANN, "Tasks/Ann.md": "---\nnote_type: task\ntitle: Ann\n---\n" });
   const result = plan(root, from, swapped);
   expect(problems(result)).toEqual([]);
+  // A failed write brings the old names back, and a read-only file does not block the update.
+  chmodSync(join(root, "Tasks/Ann.md"), 0o444);
+  const before = snapshot(root);
+  const late = { path: "typedmark.md/late.md", content: Buffer.from("late") };
+  expect(() => applyUpdate(root, { ...result, files: [...result.files, late] })).toThrow();
+  expect(snapshot(root)).toEqual(before);
   applyUpdate(root, result);
   expect(read(root, "Tasks/Ann.md")).toBe(ANN);
   expect(read(root, "People/Ann.md")).toContain("note_type: task");
@@ -181,6 +190,15 @@ test("a case-only folder change and a dropped exclusion stop the update", async 
     changes: [op("change_storage, note_type: person")],
   });
   expect(problems(plan(root, from, cased)).join()).toContain("a path that only changes case is not supported");
+  const merged = system({
+    version: "0.2.0",
+    config: 'exclude_paths: ["Archive/**"]\n',
+    storage: { person: STORAGE.task },
+    changes: [op("change_storage, note_type: person")],
+  });
+  write(root, "Tasks/ann.md", "---\nnote_type: task\ntitle: ann\n---\n");
+  expect(problems(plan(root, from, merged)).join()).toContain("would differ only in case");
+  rmSync(join(root, "Tasks/ann.md"));
   const wider = system({ version: "0.2.0", config: "exclude_paths: []\n", changes: [op("change_collection")] });
   expect(problems(plan(root, from, wider)).join()).toContain("stops excluding Archive/**");
 });
@@ -240,6 +258,12 @@ test("an interrupted update blocks the next one until it is recovered, and later
   write(root, "Tasks/Call.md", `${CALL}Edited later.\n`);
   expect(() => recoverUpdate(root)).toThrow("Tasks/Call.md");
   expect(read(root, "Tasks/Call.md")).toContain("Edited later.");
+  interrupt();
+  // Recovery changes nothing unless it can restore everything.
+  const placed = read(root, "Tasks/Call.md");
+  rmSync(join(work, "0.old"));
+  expect(() => recoverUpdate(root)).toThrow("nothing was restored");
+  expect(read(root, "Tasks/Call.md")).toBe(placed);
   interrupt();
   recoverUpdate(root);
   expect(snapshot(root)).toEqual(before);
