@@ -142,7 +142,7 @@ export function checkMigrationReadiness(input: { systemRoot: string; fromVersion
         // bounded adapter cannot approve an actual migration from versions alone.
         return {
           status: "manual_resolution_required",
-          reasons: ["Target-collection migration impact analysis is not implemented; review is required before applying an update."],
+          reasons: ["The impact depends on the target collection; plan the update with the update command."],
         };
       },
       { artifactsOnly: true, rejectMetadataLinks: true },

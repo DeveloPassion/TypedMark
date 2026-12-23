@@ -15,6 +15,7 @@ export interface MaterializationRuntime {
   instant(): string;
   uuid(): string;
 }
+const SYSTEM_RUNTIME: MaterializationRuntime = { instant: () => Temporal.Now.instant().toString(), uuid: randomUUID };
 export class MaterializationError extends Error {
   constructor(
     readonly rule: string,
@@ -29,10 +30,7 @@ export function materializeStarters(
   inputs: readonly StarterInput[],
   schemas: ReadonlyMap<string, TemplateSchema>,
   config: TemplateContext,
-  runtime: MaterializationRuntime = {
-    instant: () => Temporal.Now.instant().toString(),
-    uuid: randomUUID,
-  },
+  runtime: MaterializationRuntime = SYSTEM_RUNTIME,
 ): Array<{ noteType: string; path: string; data: Record<string, unknown>; body: string }> {
   const timezone = config.timezone ?? "UTC";
   const global = new Set([JSON.stringify(["id", "text"])]),
@@ -153,7 +151,7 @@ export function materializeStarters(
   return result;
 }
 
-function generate(definition: FieldDefinition, timezone: string, runtime: MaterializationRuntime): string {
+export function generate(definition: FieldDefinition, timezone: string, runtime: MaterializationRuntime = SYSTEM_RUNTIME): string {
   // https://nodejs.org/docs/latest-v22.x/api/crypto.html#cryptorandomuuidoptions
   if (definition.generated === "uuid") return runtime.uuid();
   if (definition.generated !== "now" && definition.generated !== "now_on_write")

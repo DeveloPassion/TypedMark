@@ -274,7 +274,7 @@ test("readiness uses the NFC-resolved metadata directory inside its snapshot", (
   write(root, "e\u0301/history.md", { specification_version: "0.1.0", history: entries });
   const readiness = checkMigrationReadiness({ systemRoot: root, fromVersion: "0.1.0", schemaDirectory });
   expect(readiness.status).toBe("manual_resolution_required");
-  expect(readiness.reasons[0]).toContain("impact analysis");
+  expect(readiness.reasons[0]).toContain("depends on the target collection");
 });
 
 test.each(["history", "schema", "property-set", "automation"])("suppressed invalid %s artifacts cannot make a no-op ready", (artifact) => {

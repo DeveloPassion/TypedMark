@@ -7,6 +7,7 @@ import { queryCollection, QueryError } from "./query";
 import { decodeUtf8 } from "./utf8";
 import { applyRetype, planRetype } from "./retype";
 import { applyEdit, planEdit } from "./edits";
+import { applyUpdate, planUpdate } from "./update";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "./effective-schema";
 import { presentView, renderPresentation, ViewPresentationError } from "./present";
@@ -76,6 +77,35 @@ if (command === "capabilities") {
   const readiness = checkMigrationReadiness({ systemRoot: resolve(target), fromVersion, schemaDirectory: resolve(schemaDirectory) });
   console.log(JSON.stringify(readiness, null, 2));
   process.exitCode = readiness.status === "ready" ? 0 : 1;
+} else if (command === "update" && target) {
+  // Dry run unless --write; prints the ordered plan and exits non-zero while anything is unresolved (SCE-114, SCE-120).
+  const schemaDirectory = option(rest, "--schemas");
+  const from = option(rest, "--from");
+  const to = option(rest, "--to");
+  if (!schemaDirectory || !from || !to)
+    fail(
+      "update requires <collection> --from <old-system> --to <new-system> --schemas <directory> [--keep file]... [--take file]... [--replace file=reviewed-file]... [--drop type.field]... [--value type.field=yaml]... [--write]",
+    );
+  const all = (name: string) => rest.flatMap((argument, index) => (argument === name && rest[index + 1] ? [rest[index + 1]!] : []));
+  const pairs = (name: string) => all(name).map((pair) => pair.split(/=(.*)/su) as [string, string | undefined]);
+  const plan = planUpdate({
+    collectionRoot: resolve(target),
+    fromRoot: resolve(from),
+    toRoot: resolve(to),
+    schemaDirectory: resolve(schemaDirectory),
+    options: {
+      keep: all("--keep"),
+      take: all("--take"),
+      drop: all("--drop"),
+      replace: Object.fromEntries(pairs("--replace").map(([path, file]) => [path, readFileSync(resolve(file ?? ""))])),
+      values: Object.fromEntries(pairs("--value").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })])),
+    },
+  });
+  const write = rest.includes("--write") && !plan.unresolved.length;
+  if (write) applyUpdate(resolve(target), plan);
+  const { files, removed, ...summary } = plan;
+  console.log(JSON.stringify({ ...summary, files: files.map((file) => file.path), removed: removed.map((file) => file.path), written: write }, null, 2));
+  process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if (command === "effective-schema" && target) {
   // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).
   const type = rest[0];
@@ -155,7 +185,7 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
-    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | retype <collection> <note-path> --to <note-type> --schemas <directory> [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
+    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
   );
 }
 

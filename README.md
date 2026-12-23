@@ -29,6 +29,9 @@ bun run validate run-vector <vector-directory> --schemas <specification-schema-d
 # Instantiate a system as a self-contained working collection
 bun run validate instantiate <system-directory> <target-directory> --name <collection-name> --schemas <specification-schema-directory>
 
+# Plan moving a collection to a newer release of its system; add --write to apply
+bun run validate update <collection-directory> --from <old-system-directory> --to <new-system-directory> --schemas <specification-schema-directory>
+
 # Refuse an automatic update when source history cannot classify it
 bun run validate migration-readiness <system-directory> --from <installed-version> --schemas <specification-schema-directory>
 ```
@@ -443,6 +446,11 @@ them. See the [re-typing decision](docs/decisions/024-note-retyping.md).
 A re-typing that changes the note's path renames it through the edit planner,
 rewriting every link to it. See the
 [re-typing renames decision](docs/decisions/042-retype-renames.md).
+`bun src/cli.ts update <collection> --from <old-system> --to <new-system>
+--schemas <dir> [--write]` moves a collection to a newer release of its source
+system. It keeps local changes, migrates the notes from `history.md`, and prints
+what needs a decision; nothing is written until every point is settled. See the
+[collection updates decision](docs/decisions/058-collection-updates.md).
 Storage placeholders `{field:name}` and `{field:folder}` place companion notes
 beside the note a single link field points to, e.g.
 `Projects/Launch/Decisions.md`. See the
@@ -462,7 +470,8 @@ licensing/attribution files even when note-discovery exclusions match them;
 arbitrary legal-file discovery is not defined by the specification. Source and
 destination cannot overlap, including through a junction alias. Files are staged
 with exclusive creation, checked under strict validation, and published only
-after the complete scaffold conforms. No existing collection is migrated.
+after the complete scaffold conforms. Instantiation migrates no existing
+collection; `update` does.
 
 The checked-in [0.1.0 evidence](evidence/0.1.0/README.md) records the exact
 specification and adapter revisions used for the current conformance run.

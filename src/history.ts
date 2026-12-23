@@ -28,7 +28,7 @@ const operationKeys: Record<string, string[]> = {
 const record = (value: unknown): value is Data => !!value && typeof value === "object" && !Array.isArray(value);
 
 // SemVer 2.0.0 section 11: compare validated versions, never build metadata.
-function compareReleaseVersions(left: string, right: string): number {
+export function compareReleaseVersions(left: string, right: string): number {
   const parts = (version: string) => /^(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?/u.exec(version)!;
   const a = parts(left),
     b = parts(right);

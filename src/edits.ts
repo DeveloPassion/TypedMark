@@ -139,6 +139,15 @@ export function editFrontmatter(text: string, changes: Record<string, unknown>, 
   return joinNote(split);
 }
 
+/** Rename one top-level key in place: its value, comments, and position stay as they were (ME-5). */
+export function renameFrontmatterKey(text: string, from: string, to: string): string {
+  const split = splitNote(text);
+  const entry = split?.entries.find((candidate) => candidate.key === from);
+  if (!split || !entry) throw new EditError("ER-5", `The note stores no ${from}`);
+  entry.lines[0] = to + entry.lines[0]!.slice(KEY.exec(entry.lines[0]!)![1]!.length);
+  return joinNote(split);
+}
+
 export interface EditIssue {
   rule: string;
   message: string;
