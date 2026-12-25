@@ -679,3 +679,7 @@ The findings increment (specification `fc696a0`, adapter `ab3abbd`) cites the ru
 the field that the text names, and adds golden vectors for each correction. The corpus
 reports 165 discovered, 163 passed and 55 queries passed, with the two precondition
 skips. See [decision 066](../../docs/decisions/066-findings-cite-the-text.md).
+The names-on-disk increment (specification `fc696a0`, adapter `df7e52e`) writes notes under
+the name that they have on the disk, in NFC or NFD, and adds no golden vectors. The corpus
+still reports 165 discovered, 163 passed and 55 queries passed, with the two precondition
+skips. See [decision 067](../../docs/decisions/067-names-on-disk.md).
