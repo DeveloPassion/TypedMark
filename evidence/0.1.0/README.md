@@ -664,3 +664,9 @@ other side of an `inverse` field in step when `edit` changes one side, and adds 
 golden vectors. The corpus still reports 120 discovered, 118 passed and 32 queries
 passed, with the two precondition skips. See
 [decision 062](../../docs/decisions/062-inverse-links-on-edit.md).
+The edition 0.1.1 increment (specification `e0805fa`, adapter `99d449a`) follows
+the clarified composition and serialization text, resolves field links by type
+everywhere, and moves dependent notes on a rename by path. It adds no golden vectors.
+The corpus still reports 120 discovered, 118 passed and 32 queries passed, with the
+two precondition skips. See
+[decision 063](../../docs/decisions/063-specification-lines.md).
