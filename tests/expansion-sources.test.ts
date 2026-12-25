@@ -4,7 +4,7 @@ import { expansionValues, relationshipLink } from "../src/expansion-sources";
 test("source conversion preserves scalar types and sequence order", () => {
   expect(expansionValues(["text", true, false, 3, -0])).toEqual(["text", "true", "false", "3", "0"]);
   expect(expansionValues(1e21, { type: "integer" })).toEqual(["1000000000000000000000"]);
-  expect(expansionValues(1e21, { type: "number" })).toEqual(["1e+21"]);
+  expect(expansionValues(1e21, { type: "number" })).toEqual(["1e21"]);
   expect(expansionValues(null)).toEqual([]);
   expect(expansionValues(undefined)).toEqual([]);
   for (const value of [{ key: "value" }, [[1]], [null], Infinity]) expect(() => expansionValues(value)).toThrow();
