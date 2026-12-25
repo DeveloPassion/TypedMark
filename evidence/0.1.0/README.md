@@ -683,3 +683,8 @@ The names-on-disk increment (specification `fc696a0`, adapter `df7e52e`) writes 
 the name that they have on the disk, in NFC or NFD, and adds no golden vectors. The corpus
 still reports 165 discovered, 163 passed and 55 queries passed, with the two precondition
 skips. See [decision 067](../../docs/decisions/067-names-on-disk.md).
+The safe-writes increment (specification `fc696a0`, adapter `bb5296e`) writes each edit all
+or nothing and keeps every target inside the collection. It adds no golden vectors, because
+writers are outside the vector contract. The corpus still reports 165 discovered, 163 passed
+and 55 queries passed, with the two precondition skips. See
+[decision 068](../../docs/decisions/068-safe-writes.md).
