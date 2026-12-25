@@ -649,3 +649,8 @@ The composition increment (specification `61fe472`, adapter `f7c0262`) adds the
 `compose` command and no golden vectors. The corpus still reports 120
 discovered, 118 passed and 32 queries passed, with the two precondition skips. See
 [decision 059](../../docs/decisions/059-system-composition.md).
+The add-a-system increment (specification `61fe472`, adapter `0e853f2`) adds the
+`add` command, finds frontmatter keys with the YAML parser, and adds no golden
+vectors. The corpus still reports 120 discovered, 118 passed and 32 queries passed,
+with the two precondition skips. See
+[decision 060](../../docs/decisions/060-add-a-system.md).

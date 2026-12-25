@@ -1,8 +1,8 @@
 {
   "specification_revision": "61fe47299827d73e0137da0b962599364e4f9b66",
-  "adapter_revision": "f7c02623714c8a75513cedc9d4573415841a51e5",
-  "started_at": "2026-12-23T12:24:03.789Z",
-  "finished_at": "2026-12-23T12:25:14.079Z",
+  "adapter_revision": "0e853f2da36202d84b47619c21eba94d2d46ce54",
+  "started_at": "2026-12-25T09:27:14.050Z",
+  "finished_at": "2026-12-25T09:29:32.359Z",
   "capabilities": {
     "core": {
       "0.1": "0.1.0"
