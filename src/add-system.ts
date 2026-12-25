@@ -527,13 +527,15 @@ function checkLinks(before: CollectionModel, after: CollectionModel, unresolved:
     }
   };
   for (const note of before.documents) {
+    const lost = new Set<string>();
     const links: ParsedNoteLink[] = [...extractBodyLinks(note.body), ...strings(note.stored).flatMap((value) => parseNoteLink(value) ?? [])];
     for (const link of links) {
       const old = target(link, note.path, before);
       if (old === undefined) continue;
       const next = target(link, note.path, after);
-      if (next !== old)
-        unresolved("ER-10", `${note.path}: the link to ${old} would ${next ? `go to ${next}` : "no longer resolve"}; give it the full path of the note first`);
+      if (next === old || lost.has(old)) continue;
+      lost.add(old);
+      unresolved("ER-10", `${note.path}: the link to ${old} would ${next ? `go to ${next}` : "no longer resolve"}; give it the full path of the note first`);
     }
   }
 }
