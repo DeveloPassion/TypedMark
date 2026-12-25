@@ -23,8 +23,8 @@ import { parseExpansions } from "./expansion-markers";
 import { isMapping, type FieldDefinition } from "./field-values";
 import { MaterializationError } from "./materialization";
 import { admittedBy, extractBodyLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
+import { namesOnDisk, sharedPaths, type NamesOnDisk } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
-import { onDisk } from "./recompose";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./system";
 import { prepareStarters, prepareSystem } from "./system-import";
@@ -130,6 +130,9 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       const read = stageReader(stage, schemaDirectory, info.blockedPaths);
       const before = read();
       if (!conformsBefore(before, unresolved)) return plan;
+      const disk = namesOnDisk(stage);
+      for (const issue of sharedPaths(disk, before.documents)) unresolved("ER-14", issue);
+      if (open()) return plan;
       const original = tree(stage);
       const local: Data | undefined = exactFrontmatter(original.get(CONFIG)!.toString("utf8"));
       if (!local) {
@@ -146,14 +149,15 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       finish();
       const scaffold: Data[] = system.config.scaffold?.notes ?? [];
       // A hidden file is not in the snapshot, so the disk decides.
-      const taken = (path: string) => lstatSync(join(collectionRoot, path), { throwIfNoEntry: false }) !== undefined;
+      const present = namesOnDisk(collectionRoot);
+      const taken = (path: string) => present.forms(path).some((name) => lstatSync(join(collectionRoot, name), { throwIfNoEntry: false }) !== undefined);
       const lower = new Set([...original.keys()].map((path) => nfc(path).toLowerCase()));
       plan.starters = scaffold.map(({ path }) => ({
         path,
         action: !options.starters ? "left_out" : taken(path) || lower.has(nfc(path).toLowerCase()) ? "taken" : "create",
       }));
       const starters = scaffold.filter((_, index) => plan.starters[index]!.action === "create");
-      checkStarters(collectionRoot, starters, entries, metadataDirectory, changes.exclude_paths ?? local.exclude_paths, unresolved);
+      checkStarters(collectionRoot, present, starters, entries, metadataDirectory, changes.exclude_paths ?? local.exclude_paths, unresolved);
       checkTemplates(
         entries,
         starters.map((entry) => ({ source: system.name, entry })),
@@ -167,9 +171,9 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
         unresolved("ME-30", `${replaced[0]!.path} changes, and notes contain generated content; this tool does not refresh it`);
       if (open()) return plan;
 
-      const place = onDisk(original.keys());
       const write = (path: string, content: string | Buffer) => {
-        const target = join(stage, place(path));
+        // A path of the snapshot is a name on the disk already.
+        const target = join(stage, original.has(path) ? path : disk.of(path));
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, content);
       };
@@ -199,7 +203,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
         const tags = withMandatoryTags(note, old && before.schemas.get(old.noteType), before, after, unresolved);
         if (!tags) continue;
         editing(note.path, unresolved, () =>
-          write(note.path, setNoteField(readFileSync(join(stage, note.path), "utf8"), "tags", tags, Object.keys(note.fields))),
+          write(note.path, setNoteField(readFileSync(join(stage, disk.of(note.path)), "utf8"), "tags", tags, Object.keys(note.fields))),
         );
         plan.tagged.push(note.path);
       }
@@ -433,6 +437,7 @@ function scopeDefaults(
 /** Starter notes that would land outside the collection, or whose type is left out, cannot be created. */
 function checkStarters(
   collectionRoot: string,
+  disk: NamesOnDisk,
   starters: readonly Data[],
   entries: Map<string, Entry>,
   metadataDirectory: string,
@@ -447,12 +452,14 @@ function checkStarters(
     const parts = String(path).split("/");
     for (let length = 1; length < parts.length; length++) {
       const folder = parts.slice(0, length).join("/");
-      const entry = lstatSync(join(collectionRoot, folder), { throwIfNoEntry: false });
+      // A new file goes into the first of the folders that have this path.
+      const name = join(collectionRoot, disk.forms(folder, "folder")[0]!);
+      const entry = lstatSync(name, { throwIfNoEntry: false });
       const problem = entry?.isSymbolicLink()
         ? `${folder} is a link to another folder`
         : entry && !entry.isDirectory()
           ? `${folder} is a file`
-          : entry && existsSync(join(collectionRoot, folder, CONFIG))
+          : entry && existsSync(join(name, CONFIG))
             ? `${folder} is a collection of its own`
             : undefined;
       if (!problem) continue;

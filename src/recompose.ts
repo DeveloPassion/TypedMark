@@ -132,18 +132,3 @@ export function mergeList(local: unknown[], base: unknown[], target: unknown[]):
   }
   return result;
 }
-
-/** Where a new path goes: into the folders that exist, whose names can have another Unicode form on the disk. */
-export function onDisk(paths: Iterable<string>): (path: string) => string {
-  const folders = new Map<string, string>();
-  for (const path of paths)
-    for (let folder = dirname(path).replaceAll("\\", "/"); folder !== "." && !folders.has(nfc(folder)); folder = dirname(folder))
-      folders.set(nfc(folder), folder);
-  return (path) => {
-    for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) {
-      const known = folders.get(nfc(folder));
-      if (known !== undefined) return known + path.slice(folder.length);
-    }
-    return path;
-  };
-}

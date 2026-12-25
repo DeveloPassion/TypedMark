@@ -7,6 +7,7 @@ import { markerArchived } from "./archive-markers";
 import { applyEdit, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { locateBodyBlocks } from "./markdown-headings";
+import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
 import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
@@ -80,7 +81,7 @@ export interface RetypePlan {
  */
 export function planRetype(collectionRoot: string, schemaDirectory: string, notePath: string, to: string, options: RetypeOptions = {}): RetypePlan {
   const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" });
-  const path = notePath.normalize("NFC");
+  const path = logicalPath(notePath);
   const note = model.notes.find((candidate) => candidate.path.normalize("NFC") === path);
   const plan: RetypePlan = {
     path,
@@ -285,7 +286,9 @@ function stageAndValidate(
   const stage = mkdtempSync(join(tmpdir(), "typedmark-retype-"));
   try {
     cpSync(root, stage, { recursive: true, filter: (source) => !source.split(/[\\/]/u).includes(".git") });
-    writeFileSync(join(stage, plan.path), plan.content!);
+    const forms = namesOnDisk(stage).forms(plan.path);
+    if (forms.length > 1) return unresolved("ER-14", severalFiles(plan.path, forms.length));
+    writeFileSync(join(stage, forms[0]!), plan.content!);
     // A path change is an edit-planner rename of the re-typed note: dependents move and links are rewritten (RT-9, ER-7 to ER-14).
     // Without one, a link of another note can still need its full path, because the note has another type now (ER-10).
     const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before });
@@ -296,7 +299,12 @@ function stageAndValidate(
     else edit.files.push({ path: plan.targetPath, content: plan.content! });
     applyEdit(stage, edit);
     Object.assign(plan, { edit, moves: edit.moves, rewrites: edit.rewrites });
-    const validate = (collectionRoot: string) => validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results;
+    // A finding has the name on the disk, and the plan has normalized paths.
+    const validate = (collectionRoot: string) =>
+      validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results.map((result) => ({
+        ...result,
+        path: result.path.normalize("NFC"),
+      }));
     const results = validate(stage);
     for (const { path, severity, rule_id, code, message } of results)
       if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);

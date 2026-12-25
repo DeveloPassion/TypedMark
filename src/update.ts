@@ -13,21 +13,9 @@ import { parseMarkdown } from "./frontmatter";
 import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
 import { linkedNotePath, redirectedLinks } from "./note-links";
+import { namesOnDisk, sharedPaths, type NamesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
-import {
-  composeState,
-  distinct,
-  excludedSets,
-  mergedEntries,
-  mergedList,
-  mergeList,
-  onDisk,
-  sameText,
-  typeOf,
-  without,
-  type State,
-  type StateFile,
-} from "./recompose";
+import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, sameText, typeOf, without, type State, type StateFile } from "./recompose";
 import { readStableCollection } from "./snapshot";
 import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type StorageDefinition } from "./storage";
 import { prepareSystem } from "./system-import";
@@ -173,6 +161,7 @@ export function planUpdate(input: {
       const read = stageReader(stage, schemaDirectory, info.blockedPaths);
       const before = read();
       if (!conformsBefore(before, unresolved)) return plan;
+      for (const issue of sharedPaths(namesOnDisk(stage), before.documents)) unresolved("ER-14", issue);
       const local = exactFrontmatter(readFileSync(join(stage, CONFIG), "utf8"));
       if (!local) unresolved("SCE-54", `${CONFIG} cannot be read for a merge`);
       else checkLineage(local, old, next, others, unresolved);
@@ -208,8 +197,9 @@ export function planUpdate(input: {
           unresolved("SCE-113", `${name} names no field of a note in the collection`);
       }
       const migrated = new Map(after.notes.map((note) => [note.path, note]));
+      const disk = namesOnDisk(stage);
       for (const note of before.notes)
-        editing(note.path, unresolved, () => migrateNote(stage, note, migrated.get(note.path), before, after, kept, options, plan, unresolved));
+        editing(note.path, unresolved, () => migrateNote(stage, disk, note, migrated.get(note.path), before, after, kept, options, plan, unresolved));
       if (plan.unresolved.length) return plan;
 
       refile(stage, schemaDirectory, before, read, plan, unresolved);
@@ -290,20 +280,23 @@ export function applyUpdate(collectionRoot: string, plan: Pick<UpdatePlan, "unre
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
   if (existsSync(work)) throw new Error("An earlier update was interrupted; recover it first");
-  const leaving = [...plan.files, ...plan.removed].filter((file) => file.before !== undefined);
+  // The plan has the names on the disk, but its snapshot has no hidden files, so a new file looks for its place again.
+  const disk = namesOnDisk(collectionRoot);
+  const files = plan.files.map((file) => (file.before === undefined ? { ...file, path: disk.of(file.path) } : file));
+  const leaving = [...files, ...plan.removed].filter((file) => file.before !== undefined);
   for (const { path, before } of leaving)
     if (!existsSync(at(path)) || digest(readFileSync(at(path))) !== before)
       throw new Error(`${path} changed after the update was planned; nothing was written`);
   // On a case-insensitive disk, a file that only changes case finds itself at its target.
   const freed = new Set(plan.removed.map(({ path }) => path.toLowerCase()));
-  const written = new Set(plan.files.map(({ path }) => path.toLowerCase()));
-  for (const { path, before } of plan.files)
+  const written = new Set(files.map(({ path }) => path.toLowerCase()));
+  for (const { path, before } of files)
     if (before === undefined && existsSync(at(path)) && !freed.has(path.toLowerCase())) throw new Error(`${path} is taken; nothing was written`);
 
   const folders = new Set<string>();
-  for (const { path } of plan.files) for (let folder = dirname(path); folder !== "." && !existsSync(at(folder)); folder = dirname(folder)) folders.add(folder);
+  for (const { path } of files) for (let folder = dirname(path); folder !== "." && !existsSync(at(folder)); folder = dirname(folder)) folders.add(folder);
   const journal: Journal = {
-    entries: [...plan.files.map(({ path, content, before }) => ({ path, before, after: digest(content) })), ...plan.removed].map((entry) => ({
+    entries: [...files.map(({ path, content, before }) => ({ path, before, after: digest(content) })), ...plan.removed].map((entry) => ({
       ...entry,
       ...(entry.before === undefined ? {} : { mode: statSync(at(entry.path)).mode }),
     })),
@@ -311,13 +304,13 @@ export function applyUpdate(collectionRoot: string, plan: Pick<UpdatePlan, "unre
   };
   mkdirSync(work);
   try {
-    plan.files.forEach(({ content }, index) => writeFileSync(join(work, `${index}.new`), content));
+    files.forEach(({ content }, index) => writeFileSync(join(work, `${index}.new`), content));
     journal.entries.forEach(({ path, before }, index) => before !== undefined && writeFileSync(join(work, `${index}.old`), readFileSync(at(path))));
     // Nothing in the collection changes before the journal is complete.
     writeFileSync(join(work, "journal.tmp"), JSON.stringify(journal));
     renameSync(join(work, "journal.tmp"), join(work, "journal.json"));
     for (const { path } of plan.removed) if (written.has(path.toLowerCase())) remove(at(path));
-    plan.files.forEach(({ path }, index) => {
+    files.forEach(({ path }, index) => {
       mkdirSync(dirname(at(path)), { recursive: true });
       const { mode } = journal.entries[index]!;
       // A rename replaces the old file in one step, so the path is never missing. Windows refuses a read-only target.
@@ -695,7 +688,7 @@ function installArtifacts(
   };
 
   const present = new Map([...original].map(([path, content]) => [nfc(path), { path, content }]));
-  const place = onDisk(original.keys());
+  const place = namesOnDisk(stage).of;
   // The configuration comes first, because the default property sets decide what a type leaves out.
   const changes = mergeConfiguration(local, base, target, old, next, root, { settle: values, keep, take, used }, plan, unresolved);
   const configured = plan.artifacts.splice(0);
@@ -1056,6 +1049,7 @@ export function withMandatoryTags(
 /** Apply the operations of one note's type to its stored frontmatter (ME-3 to ME-7, ME-20 to ME-23). */
 function migrateNote(
   stage: string,
+  disk: NamesOnDisk,
   note: ManagedNote,
   target: ManagedNote | undefined,
   before: CollectionModel,
@@ -1078,7 +1072,8 @@ function migrateNote(
   const definitions: Record<string, FieldDefinition | undefined> = { ...note.fields };
   const added = new Map<string, Data>();
   const drop = new Set(options.drop);
-  let content = readFileSync(join(stage, note.path), "utf8");
+  const file = join(stage, disk.of(note.path));
+  let content = readFileSync(file, "utf8");
   const start = content;
   const assign = (field: string, value: unknown) => {
     content = setNoteField(content, field, value, Object.keys(fields));
@@ -1181,7 +1176,7 @@ function migrateNote(
   // Tags that the release makes mandatory are appended; stored tags stay (ME-20 to ME-22).
   const tags = withMandatoryTags({ ...target, stored }, before.schemas.get(type), before, after, unresolved);
   if (tags) assign("tags", tags);
-  if (content !== start) writeFileSync(join(stage, note.path), content);
+  if (content !== start) writeFileSync(file, content);
 }
 
 /** Move notes whose storage rules or path values changed, rewriting links through the edit planner (ME-9). */
