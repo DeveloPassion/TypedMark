@@ -195,7 +195,7 @@ export function checkMigrationReadiness(input: { systemRoot: string; fromVersion
   }
 }
 
-function serializeMarkdown(frontmatter: Record<string, unknown>, body: string): string {
+export function serializeMarkdown(frontmatter: Record<string, unknown>, body: string): string {
   // Keep all content; quoted multiline strings also preserve all-space lines
   // that the library's block-scalar serializer otherwise drops.
   return `---\n${stringify(frontmatter, { lineWidth: 0, blockQuote: false })}---\n${body}`;

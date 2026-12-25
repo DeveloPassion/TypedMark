@@ -9,6 +9,7 @@ import { decodeUtf8 } from "./utf8";
 import { applyRetype, planRetype } from "./retype";
 import { applyEdit, planEdit } from "./edits";
 import { applyUpdate, planUpdate, recoverUpdate } from "./update";
+import { planAddition } from "./add-system";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "./effective-schema";
 import { presentView, renderPresentation, ViewPresentationError } from "./present";
@@ -112,22 +113,16 @@ if (command === "capabilities") {
     fail(
       "update requires <collection> --from <old-system> --to <new-system> --schemas <directory> [--keep file]... [--take file]... [--replace file=reviewed-file]... [--drop type.field]... [--value type.field=yaml]... [--write]",
     );
-  const all = (name: string) => rest.flatMap((argument, index) => (argument === name && rest[index + 1] ? [rest[index + 1]!] : []));
-  const pairs = (name: string) => all(name).map((pair) => pair.split(/=(.*)/su) as [string, string | undefined]);
-  // Paths in the plan use forward slashes on every system.
-  const files = (name: string) => all(name).map((path) => path.replaceAll("\\", "/"));
-  const reviewed = pairs("--replace");
-  if (reviewed.some(([, file]) => !file)) fail("--replace requires <file>=<reviewed-file>");
   const plan = planUpdate({
     collectionRoot: resolve(target),
     fromRoot: resolve(from),
     toRoot: resolve(to),
     schemaDirectory: resolve(schemaDirectory),
     options: {
-      keep: files("--keep"),
-      take: files("--take"),
+      keep: paths("--keep"),
+      take: paths("--take"),
       drop: all("--drop"),
-      replace: Object.fromEntries(reviewed.map(([path, file]) => [path.replaceAll("\\", "/"), readFileSync(resolve(file!))])),
+      replace: reviewedFiles(),
       values: Object.fromEntries(pairs("--value").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })])),
     },
   });
@@ -135,6 +130,32 @@ if (command === "capabilities") {
   if (write) applyUpdate(resolve(target), plan);
   const { files: contents, removed, ...summary } = plan;
   console.log(JSON.stringify({ ...summary, files: contents.map((file) => file.path), removed: removed.map((file) => file.path), written: write }, null, 2));
+  process.exitCode = plan.unresolved.length ? 1 : 0;
+} else if (command === "add" && target) {
+  // Dry run unless --write, as for update; an interrupted write is put back with update --recover.
+  const schemaDirectory = option(rest, "--schemas");
+  const system = option(rest, "--system");
+  if (!schemaDirectory || !system)
+    fail(
+      "add requires <collection> --system <system> --schemas <directory> [--starters] [--keep path]... [--take path]... [--replace file=reviewed-file]... [--apply-set property-set]... [--exclude-set property-set]... [--write]",
+    );
+  const plan = planAddition({
+    collectionRoot: resolve(target),
+    systemRoot: resolve(system),
+    schemaDirectory: resolve(schemaDirectory),
+    options: {
+      keep: paths("--keep"),
+      take: paths("--take"),
+      replace: reviewedFiles(),
+      applySets: all("--apply-set"),
+      excludeSets: all("--exclude-set"),
+      starters: rest.includes("--starters"),
+    },
+  });
+  const write = rest.includes("--write") && !plan.unresolved.length;
+  if (write) applyUpdate(resolve(target), plan);
+  const { files, removed, ...summary } = plan;
+  console.log(JSON.stringify({ ...summary, files: files.map((file) => file.path), written: write }, null, 2));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if (command === "effective-schema" && target) {
   // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).
@@ -215,8 +236,25 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
-    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
+    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
   );
+}
+
+/** Every value of an option that can be given more than once. */
+function all(name: string): string[] {
+  return rest.flatMap((argument, index) => (argument === name && rest[index + 1] ? [rest[index + 1]!] : []));
+}
+function pairs(name: string): Array<[string, string | undefined]> {
+  return all(name).map((pair) => pair.split(/=(.*)/su) as [string, string | undefined]);
+}
+/** Paths in a plan use forward slashes on every system. */
+function paths(name: string): string[] {
+  return all(name).map((path) => path.replaceAll("\\", "/"));
+}
+function reviewedFiles(): Record<string, Buffer> {
+  const reviewed = pairs("--replace");
+  if (reviewed.some(([, file]) => !file)) fail("--replace requires <file>=<reviewed-file>");
+  return Object.fromEntries(reviewed.map(([path, file]) => [path.replaceAll("\\", "/"), readFileSync(resolve(file!))]));
 }
 
 function option(args: string[], name: string): string | undefined {

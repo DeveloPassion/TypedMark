@@ -35,6 +35,9 @@ bun run validate compose <target-directory> --name <collection-name> --descripti
 # Plan moving a collection to a newer release of its system; add --write to apply
 bun run validate update <collection-directory> --from <old-system-directory> --to <new-system-directory> --schemas <specification-schema-directory>
 
+# Plan adding a system to a collection that exists; add --write to apply
+bun run validate add <collection-directory> --system <system-directory> --schemas <specification-schema-directory>
+
 # Refuse an automatic update when source history cannot classify it
 bun run validate migration-readiness <system-directory> --from <installed-version> --schemas <specification-schema-directory>
 ```
@@ -459,6 +462,11 @@ what needs a decision; nothing is written until every point is settled. See the
 from several systems and reports every collision. It stops, and writes nothing,
 when the sources need a decision. See the
 [system composition decision](docs/decisions/059-system-composition.md).
+`bun src/cli.ts add <collection> --system <system> --schemas <dir> [--starters]
+[--write]` adds a system to a collection that has notes. It keeps the files and
+the types of the notes, adds the newly mandatory tags, and stops on every
+difference until you choose. See the
+[add-a-system decision](docs/decisions/060-add-a-system.md).
 Storage placeholders `{field:name}` and `{field:folder}` place companion notes
 beside the note a single link field points to, e.g.
 `Projects/Launch/Decisions.md`. See the
@@ -479,7 +487,7 @@ arbitrary legal-file discovery is not defined by the specification. Source and
 destination cannot overlap, including through a junction alias. Files are staged
 with exclusive creation, checked under strict validation, and published only
 after the complete scaffold conforms. Instantiation migrates no existing
-collection; `update` does.
+collection; `update` and `add` do.
 
 The checked-in [0.1.0 evidence](evidence/0.1.0/README.md) records the exact
 specification and adapter revisions used for the current conformance run.

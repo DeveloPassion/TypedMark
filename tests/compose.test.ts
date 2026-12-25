@@ -1,38 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { composeSystems, CompositionError } from "../src/compose";
 import { parseMarkdown } from "../src/frontmatter";
-import { read, schema, schemaDirectory, snapshot, write } from "./update-fixture";
+import { folder, propertySet, REUSE, system, type } from "./compose-fixture";
+import { read, schemaDirectory, snapshot, write } from "./update-fixture";
 
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
-const folder = () => {
-  const root = mkdtempSync(join(tmpdir(), "typedmark-compose-"));
-  roots.push(root);
-  return root;
-};
-
-const TITLE = "title: {type: text, not_blank: true}";
-const storage = (name: string) => `{folder_pattern: ${name}, note_name_pattern: "{title}"}`;
-const type = (name: string, fields: string[] = [], extra = "") =>
-  schema(name, storage(`${name}s`), [TITLE, ...fields]).replace("frontmatter:\n", `${extra}frontmatter:\n`);
-const propertySet = (name: string, field: string) =>
-  `---\nspecification_version: 0.1.0\nproperty_set: ${name}\ndescription: Shared fields.\nfrontmatter:\n  ${field}\n---\n`;
-const REUSE = '"typedmark:reuse": 0.1.0, ';
-
-/** A system with one type of its own, unless `files` says otherwise. Null leaves a file out. */
-function system(name: string, options: { config?: string; extensions?: string; scaffold?: string; files?: Record<string, string | null> } = {}): string {
-  const root = folder();
-  const config = `---\nspecification_version: 0.1.0\nextensions: {${options.extensions ?? ""}"typedmark:systems": 0.1.0}\nname: "${name}"\ndescription: A system.\nversion: 1.0.0\n${options.config ?? ""}scaffold: ${options.scaffold ?? "{}"}\n---\n`;
-  write(root, "typedmark.md", config);
-  for (const [path, content] of Object.entries({ [`.typedmark/schemas/${name}.md`]: type(name), ...options.files }))
-    if (content !== null) write(root, path, content);
-  return root;
-}
 const compose = (sourceRoots: string[], targetRoot = join(folder(), "deep", "mine")) =>
   composeSystems({ sourceRoots, targetRoot, collectionName: "mine", description: "Mine.", schemaDirectory }).then((result) => ({
     ...result,

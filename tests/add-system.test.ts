@@ -1,0 +1,228 @@
+import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { type AddOptions, planAddition } from "../src/add-system";
+import { parseMarkdown } from "../src/frontmatter";
+import { instantiateSystem } from "../src/system";
+import { applyUpdate, recoverUpdate } from "../src/update";
+import { validateCollection } from "../src/validator";
+import { getCapabilities } from "../src/adapter";
+import { folder, propertySet, REUSE, system, type } from "./compose-fixture";
+import { read, schemaDirectory, snapshot, write } from "./update-fixture";
+
+const EMAIL = "email: {type: text, nullable: true}";
+const PHONE = "phone: {type: text, nullable: true}";
+const PERSON = ".typedmark/schemas/person.md";
+const note = (noteType: string, title: string, extra = "") => `---\nnote_type: ${noteType}\ntitle: ${title}\n${extra}---\nText.\n`;
+const data = (root: string, path: string) => parseMarkdown(read(root, path)).data as Record<string, any>;
+
+/** A collection made from a system, with files of its own. */
+async function collection(from: string, files: Record<string, string> = {}): Promise<string> {
+  const root = join(folder(), "mine");
+  await instantiateSystem({ sourceRoot: from, targetRoot: root, collectionName: "mine", schemaDirectory });
+  for (const [path, content] of Object.entries(files)) write(root, path, content);
+  return root;
+}
+const plan = (collectionRoot: string, systemRoot: string, options?: AddOptions) => planAddition({ collectionRoot, systemRoot, schemaDirectory, options });
+const problems = (result: ReturnType<typeof plan>) => result.unresolved.map(({ rule, message }) => `${rule} ${message}`).join("\n");
+/** Apply a plan without open points, and check the result as a user does. */
+function add(root: string, systemRoot: string, options?: AddOptions) {
+  const result = plan(root, systemRoot, options);
+  expect(problems(result)).toBe("");
+  applyUpdate(root, result);
+  const report = validateCollection({
+    collectionRoot: root,
+    schemaDirectory,
+    mode: "instantiated_collection",
+    supportedExtensions: getCapabilities().extensions,
+  });
+  expect(report.results.filter(({ severity }) => severity === "error")).toEqual([]);
+  expect(existsSync(join(root, ".typedmark-update"))).toBe(false);
+  return result;
+}
+
+test("a real system joins a collection with notes (SCE-52, SCE-55, SCE-144)", async () => {
+  const [meetings, example] = ["../../TypedMarkSystemsMarketplace/systems/meeting-management", "../../TypedMarkExample"].map((path) =>
+    resolve(import.meta.dir, path),
+  );
+  const root = await collection(meetings!, { "Reading list.md": "No type.\n" });
+  const before = snapshot(root);
+  const result = plan(root, example!);
+  expect(snapshot(root)).toEqual(before);
+  expect(result.artifacts).toContainEqual({ path: "typedmark.md#mandatory_tags", action: "add", value: ["typedmark/example"] });
+  // Seven starter notes of the first system are notes of the user now.
+  expect(result.tagged).toHaveLength(7);
+  expect(result.starters).toEqual([{ path: "Notes/Welcome.md", action: "left_out" }]);
+  expect(result.warnings.join()).toContain("TypedMark/issues/52");
+  add(root, example!);
+  expect(data(root, "typedmark.md").composition.sources.map(({ name }: { name: string }) => name)).toEqual([
+    "@developassion/meeting-management",
+    "@developassion/typedmark-example",
+  ]);
+  expect(data(root, "People/Alex Martin.md").tags).toEqual(["typedmark/example"]);
+  expect(read(root, "Reading list.md")).toBe("No type.\n");
+  expect(existsSync(join(root, "Notes/Welcome.md"))).toBe(false);
+  expect(read(root, ".typedmark/licenses/@developassion/typedmark-example/source.md")).toContain("license: MIT");
+  // A second time is an update, not an addition.
+  expect(problems(plan(root, example!))).toContain("already comes from @developassion/typedmark-example 0.1.0");
+});
+
+test("starter notes are created only on request, and never over a note (SCE-44, SCE-45)", async () => {
+  const scaffold =
+    "{notes: [{path: persons/Ann.md, note_type: person, values: {title: Ann}}, {path: persons/Bob.md, note_type: person, values: {title: Bob}}]}";
+  const people = system("people", { scaffold, files: { ".typedmark/schemas/people.md": null, [PERSON]: type("person") } });
+  const root = await collection(system("first", { config: "mandatory_tags: [own]\n" }), { "persons/Ann.md": "Mine.\n" });
+  const result = add(root, people, { starters: true });
+  expect(result.starters).toEqual([
+    { path: "persons/Ann.md", action: "taken" },
+    { path: "persons/Bob.md", action: "create" },
+  ]);
+  expect(read(root, "persons/Ann.md")).toBe("Mine.\n");
+  // The tags of the collection reach the new notes.
+  expect(data(root, "persons/Bob.md").tags).toEqual(["own"]);
+});
+
+test("a file that differs waits for a choice, and the choice holds (SCE-57, SCE-68)", async () => {
+  const first = system("first", { files: { [PERSON]: type("person", [EMAIL]), ".typedmark/templates/shared.md": "Same\n" } });
+  const next = system("next", { files: { [PERSON]: type("person", [PHONE]), ".typedmark/templates/shared.md": "Same\r\n" } });
+  const ann = { "persons/Ann.md": note("person", "Ann") };
+  const root = await collection(first, ann);
+  const open = plan(root, next);
+  expect(problems(open)).toBe(`SCE-57 ${PERSON}: the collection and next differ; choose --keep or --take`);
+  expect(open.artifacts).toContainEqual({ path: PERSON, action: "conflict" });
+  expect(open.artifacts).toContainEqual({ path: ".typedmark/templates/shared.md", action: "identical" });
+  expect(open.files).toEqual([]);
+  expect(problems(plan(root, next, { keep: [PERSON], take: [PERSON] }))).toContain("choose --keep or --take");
+  expect(problems(plan(root, next, { take: [PERSON, ".typedmark/schemas/none.md"] }))).toContain("none.md is not something that next brings");
+
+  const kept = read(root, PERSON);
+  add(root, next, { keep: [PERSON] });
+  expect(read(root, PERSON)).toBe(kept);
+  const other = await collection(first, ann);
+  add(other, next, { take: [PERSON] });
+  expect(Object.keys(data(other, PERSON).frontmatter)).toEqual(["title", "phone"]);
+  const merged = await collection(first, ann);
+  add(merged, next, { replace: { [PERSON]: Buffer.from(type("person", [EMAIL, PHONE])) } });
+  expect(Object.keys(data(merged, PERSON).frontmatter)).toEqual(["title", "email", "phone"]);
+  const fresh = await collection(first, ann);
+  expect(problems(plan(fresh, next, { keep: [PERSON], replace: { "Notes/a.md": Buffer.from("x") } }))).toContain("only a file under .typedmark");
+});
+
+test("a taken schema that the notes do not follow stops, and names them (SCE-156)", async () => {
+  const root = await collection(system("first", { files: { [PERSON]: type("person", [EMAIL]) } }), {
+    "persons/Ann.md": note("person", "Ann", "email: ann@example.com\n"),
+  });
+  const next = system("next", { files: { [PERSON]: type("person", [PHONE]) } });
+  expect(problems(plan(root, next, { take: [PERSON] }))).toBe("ME-15 persons/Ann.md: email is no longer declared for person");
+  const strict = system("strict", { files: { [PERSON]: type("person", [EMAIL, "phone: {type: text}"]) } });
+  expect(problems(plan(root, strict, { take: [PERSON] }))).toContain("persons/Ann.md");
+});
+
+test("a part that the user leaves out does not go in", async () => {
+  const next = system("next", { config: "mandatory_tags: [theirs]\n", files: { ".typedmark/templates/extra.md": "Extra\n" } });
+  const root = await collection(system("first"), { "firsts/One.md": note("first", "One") });
+  const result = add(root, next, { keep: ["typedmark.md#mandatory_tags", ".typedmark/templates/extra.md"] });
+  expect(result.tagged).toEqual([]);
+  expect(data(root, "typedmark.md")).not.toHaveProperty("mandatory_tags");
+  expect(existsSync(join(root, ".typedmark/templates/extra.md"))).toBe(false);
+});
+
+test("a note never changes type or leaves the collection in silence (CM-73)", async () => {
+  const mapping = (rule: string) => ({ config: `note_type_mappings: [${rule}]\n` });
+  const next = (options: object) => system("next", options);
+  const first = system("first", {
+    config: "note_type_mappings: [{kind: folder, folder: firsts/, note_type: first}, {kind: frontmatter_field, field: note_type}]\n",
+  });
+  const root = await collection(first, { "firsts/One.md": "---\ntitle: One\n---\n", "nexts/Two.md": "---\ntitle: Two\n---\n", "Drafts/x.md": "Draft.\n" });
+  // The rules of the collection come first, so its note stays; an untyped note is announced.
+  const result = add(root, next(mapping("{kind: folder, folder: firsts/, note_type: next}, {kind: folder, folder: nexts/, note_type: next}")));
+  expect(result.managed).toEqual([{ path: "nexts/Two.md", note_type: "next" }]);
+  expect(data(root, "typedmark.md").note_type_mappings).toHaveLength(4);
+  const hiding = next({ config: 'exclude_paths: ["Drafts/**"]\n' });
+  const second = await collection(first, { "Drafts/x.md": "Draft.\n" });
+  expect(problems(plan(second, hiding))).toContain("Drafts/x.md: the system excludes it from the collection");
+  add(second, hiding, { keep: ["typedmark.md#exclude_paths"] });
+});
+
+test("a setting that differs is a choice, and a new one is reported (SCE-66, SCE-154)", async () => {
+  const first = system("first", { config: "timezone: UTC\nvalidation_defaults: {unknown_field: error}\n" });
+  const next = system("next", { config: "timezone: Europe/Brussels\nvalidation_defaults: {unknown_field: warn, template_drift: warn}\n" });
+  const root = await collection(first);
+  const paths = ["typedmark.md#timezone", "typedmark.md#validation_defaults.unknown_field"];
+  expect(
+    problems(plan(root, next))
+      .split("\n")
+      .map((line) => line.split(" ")[1]),
+  ).toEqual(
+    paths
+      .map((path) => `${path}:`)
+      .sort()
+      .reverse(),
+  );
+  const result = add(root, next, { keep: [paths[0]!], take: [paths[1]!] });
+  expect(result.artifacts).toContainEqual({ path: "typedmark.md#validation_defaults.template_drift", action: "add", value: "warn" });
+  expect(data(root, "typedmark.md")).toMatchObject({ timezone: "UTC", validation_defaults: { unknown_field: "warn", template_drift: "warn" } });
+});
+
+test("default property sets stay with their own types, and an unclear one is asked (SCE-60 to SCE-62)", async () => {
+  const set = (name: string) => ({ [`.typedmark/property-sets/${name}.md`]: propertySet(name, `${name}: {type: text, nullable: true}`) });
+  const next = system("next", { extensions: REUSE, config: "default_property_sets: [rank]\n", files: set("rank") });
+  const first = system("first", { extensions: REUSE, config: "default_property_sets: [audit]\n", files: set("audit") });
+  const root = await collection(first);
+  expect(problems(plan(root, next))).toContain("audit");
+  const result = add(root, next, { excludeSets: ["audit"] });
+  expect(result.exclusions).toEqual([
+    { note_type: "first", property_set: "rank" },
+    { note_type: "next", property_set: "audit" },
+  ]);
+  expect(data(root, ".typedmark/schemas/first.md").exclude_property_sets).toEqual(["rank"]);
+  expect(data(root, ".typedmark/schemas/next.md").exclude_property_sets).toEqual(["audit"]);
+  const shared = await collection(first);
+  add(shared, next, { applySets: ["audit"] });
+  expect(data(shared, ".typedmark/schemas/next.md")).not.toHaveProperty("exclude_property_sets");
+  // Without a source system, every default is the collection's own (SCE-62).
+  const own = await collection(first);
+  write(own, "typedmark.md", read(own, "typedmark.md").replace(/composition:\n(?: .*\n)+/u, ""));
+  add(own, next);
+  expect(data(own, ".typedmark/schemas/next.md")).not.toHaveProperty("exclude_property_sets");
+  expect(data(own, "typedmark.md").composition.sources).toEqual([{ name: "next", version: "1.0.0" }]);
+});
+
+test("what cannot be combined stops with a reason (SCE-56, SCE-58, SCE-154)", async () => {
+  const root = await collection(system("first", { files: { [PERSON]: type("person", [EMAIL]) } }), { "Notes/a.md": "Text.\n" });
+  expect(problems(plan(root, system("mine")))).toContain("CM-131 mine is the name of the collection");
+  const meta = system("other", {
+    config: "metadata_directory: meta\n",
+    files: { ".typedmark/schemas/other.md": null, "meta/schemas/other.md": type("other") },
+  });
+  expect(problems(plan(root, meta))).toContain("SCE-58");
+  expect(problems(plan(root, join(root, "none")))).toContain("SCE-42");
+  const template = system("next", { files: { [PERSON]: type("person", [PHONE]), ".typedmark/templates/person.md": "Next\n" } });
+  expect(problems(plan(root, template, { keep: [PERSON] }))).toContain("SCE-56 The type person comes from the collection");
+  const cased = system("next", {
+    scaffold: "{notes: [{path: notes/b.md, note_type: next, values: {title: b}}]}",
+    files: { ".typedmark/schemas/next.md": type("next").replace("nexts", "notes") },
+  });
+  expect(problems(plan(root, cased, { starters: true }))).toContain("Notes and notes differ only in case");
+  write(root, "firsts/Bad.md", note("first", "Other name"));
+  expect(problems(plan(root, system("next")))).toContain("SCE-119 The collection does not conform");
+});
+
+test("bytes that need no change stay, and a failed write puts them back (EXT-27)", async () => {
+  const root = await collection(system("first"), { "firsts/One.md": "---\r\nnote_type: first\r\ntitle: One # name\r\n---\r\nText  \r\n" });
+  const config = read(root, "typedmark.md").replace("name: mine\n", "# My notes\nname: mine\n");
+  write(root, "typedmark.md", config);
+  const next = system("next", { config: "mandatory_tags: [theirs]\n" });
+  const before = snapshot(root);
+  const result = plan(root, next);
+  write(root, "firsts/One.md", "changed");
+  expect(() => applyUpdate(root, result)).toThrow("changed after the update was planned");
+  write(root, "firsts/One.md", before["firsts/One.md"]!);
+  expect(snapshot(root)).toEqual(before);
+  add(root, next);
+  expect(read(root, "typedmark.md")).toContain("# My notes\nname: mine\n");
+  expect(read(root, "firsts/One.md")).toBe("---\r\nnote_type: first\r\ntags:\r\n  - theirs\r\ntitle: One # name\r\n---\r\nText  \r\n");
+  write(root, ".typedmark-update/x", "");
+  expect(problems(plan(root, next))).toContain("--recover");
+  recoverUpdate(root);
+});

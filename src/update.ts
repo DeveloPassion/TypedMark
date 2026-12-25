@@ -19,7 +19,7 @@ import { mandatoryTags } from "./templates";
 import { readCollectionModel } from "./validator";
 
 type Data = Record<string, any>;
-type Files = Map<string, Buffer>;
+export type Files = Map<string, Buffer>;
 type Prepared = ReturnType<typeof prepareSystem>;
 
 export interface UpdateOptions {
@@ -55,7 +55,7 @@ export interface UpdatePlan {
   removed: Array<{ path: string; before: string }>;
 }
 
-const CONFIG = "typedmark.md";
+export const CONFIG = "typedmark.md";
 /** Identity and publishing fields belong to each collection (SCE-67, SCE-151). */
 const OWN_KEYS = new Set(["name", "description", "version", "scaffold", "composition"]);
 /** Configuration mappings that merge entry by entry (SCE-66, SCE-153). */
@@ -66,12 +66,12 @@ const BLOCKS = new Set(["storage", "headings", "relationships", "template"]);
 /** Keys that change no structure, so a release can change them without an operation. */
 const DESCRIPTIVE = new Set(["label", "description", "icon", "guidance", "specification_version"]);
 /** Holds the new files, the old files, and the journal while an update is written. */
-const WORK = ".typedmark-update";
+export const WORK = ".typedmark-update";
 
 const digest = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 // A checkout can change line endings; that is not a local change.
 const text = (content: Buffer | undefined) => content?.toString("latin1").replace(/\r\n/gu, "\n");
-const frontmatter = (content: Buffer | undefined): Data => (content ? parseMarkdown(content).data : {});
+export const frontmatter = (content: Buffer | undefined): Data => (content ? parseMarkdown(content).data : {});
 const empty = (value: unknown) =>
   value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length) || (isMapping(value) && !Object.keys(value).length);
 const branch = (schema: Data | undefined, values: Data): StorageDefinition | undefined =>
@@ -122,17 +122,9 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
   return readStableCollection(
     collectionRoot,
     (stage, info) => {
-      const read = () =>
-        readCollectionModel(
-          { collectionRoot: stage, schemaDirectory, mode: "instantiated_collection", supportedExtensions: getCapabilities().extensions },
-          { blockedPaths: info.blockedPaths },
-        );
+      const read = stageReader(stage, schemaDirectory, info.blockedPaths);
       const before = read();
-      if (!before.report.valid || before.report.evaluation !== "complete") {
-        const first = before.report.results.find((result) => result.severity === "error");
-        unresolved("SCE-119", `The collection does not conform before the update${first ? `: ${first.path}: ${first.message}` : ""}`);
-        return plan;
-      }
+      if (!conformsBefore(before, unresolved)) return plan;
       checkLineage(before.config, old, next, unresolved);
       if (plan.unresolved.length) return plan;
       const changes = classifiedChanges(old, next, unresolved);
@@ -142,12 +134,7 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
       const kept = installArtifacts(stage, original, old, next, options, plan, unresolved);
       if (plan.unresolved.length) return plan;
       const after = read();
-      // A broken configuration or schema makes every later step meaningless.
-      if (after.configurationIssue || after.associationIssue || after.schemaIssues?.size) {
-        for (const result of after.report.results) if (result.severity === "error") unresolved(result.rule_id, `${result.path}: ${result.message}`);
-        if (!plan.unresolved.length) unresolved("SCE-119", "The updated configuration or schemas cannot be interpreted");
-        return plan;
-      }
+      if (!interpretable(after, plan, unresolved)) return plan;
 
       plan.operations = changes.map((change) => ({ ...change, notes: 0 }));
       const sources = new RegExp(`^${old.metadataDirectory.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}/(views|datasets)/`, "u");
@@ -175,26 +162,52 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
       refile(stage, schemaDirectory, before, read, plan, unresolved);
       if (plan.unresolved.length) return plan;
 
-      const report = read().report;
-      const known = new Set(before.report.results.map((result) => `${result.path}: ${result.message}`));
-      for (const result of report.results) {
-        const line = `${result.path}: ${result.message}`;
-        if (result.severity === "error") unresolved(result.rule_id, line);
-        else if (!known.has(line)) plan.warnings.push(`${result.rule_id} ${line}`);
-      }
-      if (report.evaluation !== "complete") unresolved("SCE-119", "The updated collection cannot be fully validated");
-      if (plan.unresolved.length) return plan;
-
-      const result = tree(stage);
-      for (const [path, content] of result) {
-        const previous = original.get(path);
-        if (!previous?.equals(content)) plan.files.push({ path, content, ...(previous ? { before: digest(previous) } : {}) });
-      }
-      for (const [path, content] of original) if (!result.has(path)) plan.removed.push({ path, before: digest(content) });
+      compareFindings(before, read(), plan, unresolved);
+      if (!plan.unresolved.length) collectChanges(original, tree(stage), plan);
       return plan;
     },
     { includePaths, rejectMetadataLinks: true },
   );
+}
+
+type Unresolved = (rule: string, message: string) => void;
+
+/** Reads the staged copy of a collection as it is at the time of the call. */
+export const stageReader = (stage: string, schemaDirectory: string, blockedPaths: ReadonlySet<string>) => () =>
+  readCollectionModel(
+    { collectionRoot: stage, schemaDirectory, mode: "instantiated_collection", supportedExtensions: getCapabilities().extensions },
+    { blockedPaths },
+  );
+export function conformsBefore({ report }: CollectionModel, unresolved: Unresolved): boolean {
+  if (report.valid && report.evaluation === "complete") return true;
+  const first = report.results.find((result) => result.severity === "error");
+  unresolved("SCE-119", `The collection does not conform before the update${first ? `: ${first.path}: ${first.message}` : ""}`);
+  return false;
+}
+/** A broken configuration or schema makes every later step meaningless. */
+export function interpretable(after: CollectionModel, plan: Pick<UpdatePlan, "unresolved">, unresolved: Unresolved): boolean {
+  if (!after.configurationIssue && !after.associationIssue && !after.schemaIssues?.size) return true;
+  for (const result of after.report.results) if (result.severity === "error") unresolved(result.rule_id, `${result.path}: ${result.message}`);
+  if (!plan.unresolved.length) unresolved("SCE-119", "The updated configuration or schemas cannot be interpreted");
+  return false;
+}
+/** Every error stops the change; a finding below error severity is reported when it is new. */
+export function compareFindings(before: CollectionModel, after: CollectionModel, plan: Pick<UpdatePlan, "warnings">, unresolved: Unresolved): void {
+  const known = new Set(before.report.results.map((result) => `${result.path}: ${result.message}`));
+  for (const result of after.report.results) {
+    const line = `${result.path}: ${result.message}`;
+    if (result.severity === "error") unresolved(result.rule_id, line);
+    else if (!known.has(line)) plan.warnings.push(`${result.rule_id} ${line}`);
+  }
+  if (after.report.evaluation !== "complete") unresolved("SCE-119", "The updated collection cannot be fully validated");
+}
+/** The files that differ between the collection and its changed copy. */
+export function collectChanges(original: Files, result: Files, plan: Pick<UpdatePlan, "files" | "removed">): void {
+  for (const [path, content] of result) {
+    const previous = original.get(path);
+    if (!previous?.equals(content)) plan.files.push({ path, content, ...(previous ? { before: digest(previous) } : {}) });
+  }
+  for (const [path, content] of original) if (!result.has(path)) plan.removed.push({ path, before: digest(content) });
 }
 
 interface Journal {
@@ -208,7 +221,7 @@ interface Journal {
  * and a journal go to a work folder first; a failure restores from it, and so
  * does `recoverUpdate` after an interrupted process.
  */
-export function applyUpdate(collectionRoot: string, plan: UpdatePlan): void {
+export function applyUpdate(collectionRoot: string, plan: Pick<UpdatePlan, "unresolved" | "files" | "removed">): void {
   if (plan.unresolved.length) throw new Error("The update plan has unresolved requirements");
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
@@ -614,6 +627,34 @@ function installArtifacts(
   return new Set([...kept].filter((path) => path.startsWith(schemas)).map((path) => basename(path, ".md")));
 }
 
+/** Set or remove one frontmatter field of a note. A note typed by its path can have no frontmatter yet. */
+export function setNoteField(content: string, field: string, value: unknown, order: string[]): string {
+  const text = /^\uFEFF?---(?:\r\n|\r|\n)/u.test(content) ? content : content.replace(/^(\uFEFF?)/u, "$1---\n---\n");
+  return editFrontmatter(text, { [field]: value }, order);
+}
+/** The tags of a note with the newly mandatory ones at the end; undefined when none is missing. `source` is the schema it had before, if any. */
+export function withMandatoryTags(
+  note: ManagedNote,
+  source: Data | undefined,
+  before: CollectionModel,
+  after: CollectionModel,
+  unresolved: Unresolved,
+): unknown[] | undefined {
+  const { stored, values } = note;
+  if (!empty(stored.tags) && !Array.isArray(stored.tags)) {
+    unresolved("ME-23", `${note.path}: tags is not a list, so the mandatory tags cannot be checked`);
+    return undefined;
+  }
+  const normal = (tag: unknown) => String(tag).normalize("NFC");
+  const previous = new Set(source ? mandatoryTags(source as never, before.config as never).map(normal) : []);
+  const tags: unknown[] = Array.isArray(stored.tags) ? stored.tags : Array.isArray(values.tags) ? values.tags : [];
+  const present = new Set(tags.map(normal));
+  const missing = mandatoryTags(after.schemas.get(note.noteType)! as never, after.config as never).filter(
+    (tag) => !previous.has(normal(tag)) && !present.has(normal(tag)),
+  );
+  return missing.length ? [...tags, ...missing] : undefined;
+}
+
 /** Apply the operations of one note's type to its stored frontmatter (ME-3 to ME-7, ME-20 to ME-23). */
 function migrateNote(
   stage: string,
@@ -642,9 +683,7 @@ function migrateNote(
   let content = readFileSync(join(stage, note.path), "utf8");
   const start = content;
   const assign = (field: string, value: unknown) => {
-    // A note typed by its path can have no frontmatter yet.
-    if (!/^\uFEFF?---(?:\r\n|\r|\n)/u.test(content)) content = content.replace(/^(\uFEFF?)/u, "$1---\n---\n");
-    content = editFrontmatter(content, { [field]: value }, Object.keys(fields));
+    content = setNoteField(content, field, value, Object.keys(fields));
     if (value === undefined) delete stored[field];
     else stored[field] = value;
   };
@@ -742,15 +781,8 @@ function migrateNote(
   }
 
   // Tags that the release makes mandatory are appended; stored tags stay (ME-20 to ME-22).
-  const normal = (tag: unknown) => String(tag).normalize("NFC");
-  const previous = new Set(mandatoryTags(before.schemas.get(type)! as never, before.config as never).map(normal));
-  if (!empty(stored.tags) && !Array.isArray(stored.tags)) unresolved("ME-23", `${note.path}: tags is not a list, so the mandatory tags cannot be checked`);
-  const tags: unknown[] = Array.isArray(stored.tags) ? stored.tags : Array.isArray(target.values.tags) ? target.values.tags : [];
-  const present = new Set(tags.map(normal));
-  const missing = mandatoryTags(after.schemas.get(type)! as never, after.config as never).filter(
-    (tag) => !previous.has(normal(tag)) && !present.has(normal(tag)),
-  );
-  if (missing.length && (empty(stored.tags) || Array.isArray(stored.tags))) assign("tags", [...tags, ...missing]);
+  const tags = withMandatoryTags({ ...target, stored }, before.schemas.get(type), before, after, unresolved);
+  if (tags) assign("tags", tags);
   if (content !== start) writeFileSync(join(stage, note.path), content);
 }
 
@@ -827,7 +859,8 @@ function refile(
   plan.leftBehind = edit.leftBehind;
 }
 
-function tree(root: string): Files {
+/** Every file below a folder, by its path with forward slashes. */
+export function tree(root: string): Files {
   const files: Files = new Map();
   const visit = (directory: string, prefix: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {

@@ -73,7 +73,7 @@ Generated values in starter notes, such as a UUID or the current time, differ
 between two runs. Governed files do not. Source names become folder names, so a name that
 Windows reserves, such as `nul`, fails there. The command creates a collection and
 does not change one: updating a collection with several sources is #52, and
-adding a system to a collection is #53.
+adding a system to a collection is [decision 060](060-add-a-system.md).
 
 ## Verification
 

@@ -47,14 +47,14 @@ export interface CompositionResult extends Omit<InstantiationResult, "source"> {
   settings: Array<{ setting: string; value: unknown; declared_by: string[] }>;
 }
 
-type Prepared = ReturnType<typeof prepareSystem>;
-type Unresolved = (rule: string, message: string) => void;
-interface Source extends Prepared {
+export type Prepared = ReturnType<typeof prepareSystem>;
+export type Unresolved = (rule: string, message: string) => void;
+export interface Source extends Prepared {
   name: string;
   config: Data;
 }
 /** One keyed artifact: its winning content, and the sources whose content equals it. */
-interface Entry {
+export interface Entry {
   path: string;
   content: Buffer;
   data?: Data;
@@ -64,14 +64,19 @@ interface Entry {
 }
 
 /** Publishing fields and identity are authored on the result (SCE-67); the others have their own step. */
-const NOT_INHERITED = new Set(["name", "label", "description", "keywords", "version", "scaffold", "audiences", "publisher", "license", "composition"]);
-const CONCATENATED = ["default_property_sets", "mandatory_tags", "note_type_mappings", "exclude_paths"];
-const KEYED = ["validation_defaults", "automation_defaults", "vocabularies"];
+export const NOT_INHERITED = new Set(["name", "label", "description", "keywords", "version", "scaffold", "audiences", "publisher", "license", "composition"]);
+export const CONCATENATED = ["default_property_sets", "mandatory_tags", "note_type_mappings", "exclude_paths"];
+export const KEYED = ["validation_defaults", "automation_defaults", "vocabularies"];
 const HANDLED = new Set([...NOT_INHERITED, ...CONCATENATED, ...KEYED, "extensions", "metadata_directory"]);
 const ARTIFACT_FOLDERS = new Set(["schemas", "property-sets", "automations", "datasets", "views"]);
 
-const nfc = (path: string) => path.normalize("NFC");
+export const nfc = (path: string) => path.normalize("NFC");
 const list = (names: string[]) => names.join(", ");
+/** The entries that a configuration brings to a concatenated list. Two of the lists have a default that applies when the key is absent (CM-67, CM-200). */
+export const listEntries = (key: string, config: Data): unknown[] =>
+  key === "exclude_paths"
+    ? exclusionPatterns(config[key])
+    : (config[key] ?? (key === "note_type_mappings" ? [{ kind: "frontmatter_field", field: "note_type" }] : []));
 
 /** Create one collection from several systems, whole or not at all (SCE-50 to SCE-73). */
 export async function composeSystems(input: ComposeInput): Promise<CompositionResult> {
@@ -173,11 +178,7 @@ function mergeConfiguration(
   for (const key of CONCATENATED) {
     const declared = declaring(key);
     if (!declared.length) continue;
-    // Both of these have a default that applies when the key is absent (CM-67, CM-200).
-    const brings = (source: Source): unknown[] =>
-      key === "exclude_paths"
-        ? exclusionPatterns(source.config[key])
-        : (source.config[key] ?? (key === "note_type_mappings" ? [{ kind: "frontmatter_field", field: "note_type" }] : []));
+    const brings = (source: Source) => listEntries(key, source.config);
     const values = sources.flatMap(brings);
     const seen = new Set<string>();
     config[key] = key === "note_type_mappings" ? values : values.filter((value) => !seen.has(nfc(String(value))) && seen.add(nfc(String(value))));
@@ -250,41 +251,60 @@ function mergeConfiguration(
   return config;
 }
 
+/** One file that a source brings to a composition. */
+export interface Contribution {
+  path: string;
+  content: Buffer;
+  /** The folder of a governed artifact, which is in canonical form; undefined for any other file. */
+  folder?: string;
+  data?: Data;
+  body: string;
+}
+/** The files of one source at their place in the composed collection. */
+export function contributedFiles(source: Source, metadataDirectory: string, unresolved: Unresolved): Contribution[] {
+  const contributions: Contribution[] = [];
+  const licenses = `${metadataDirectory}/licenses/${source.name}`;
+  for (const [original, content] of source.files) {
+    if (!original.startsWith(`${source.metadataDirectory}/`)) {
+      contributions.push({ path: `${licenses}/${nfc(original)}`, content, body: "" });
+      continue;
+    }
+    const inner = nfc(original.slice(source.metadataDirectory.length + 1));
+    // The change history of one source does not describe the composition (SCE-69).
+    if (inner === "history.md") continue;
+    // A composed source carries the licenses of its own sources; they must not pass for those of a source here.
+    const path = inner.startsWith("licenses/") ? `${licenses}/${inner}` : `${metadataDirectory}/${inner}`;
+    const folder = governedFolder(inner);
+    if (!folder) {
+      contributions.push({ path, content, body: "" });
+      continue;
+    }
+    try {
+      const { data, body } = readArtifact(content);
+      contributions.push({ path, content: serialize(folder, data, body), folder, data, body });
+    } catch (error) {
+      unresolved("SCE-77", `${source.name}: ${path} has no canonical form: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  // Publishing fields are never inherited (SCE-67), so the attribution of each source, notices in the body included, stays with its license (SCE-152).
+  const attribution: Data = Object.fromEntries(
+    ["name", "version", "publisher", "license"].flatMap((key) => (source.config[key] === undefined ? [] : [[key, source.config[key]]])),
+  );
+  contributions.push({ path: `${licenses}/source.md`, content: Buffer.from(canonicalArtifact(attribution, source.body)), body: "" });
+  return contributions;
+}
+
+/** The artifact folder of a path below the metadata directory; undefined when it holds no governed artifact. */
+export function governedFolder(inner: string): string | undefined {
+  const [folder, ...rest] = inner.split("/");
+  return inner.endsWith(".md") && ((ARTIFACT_FOLDERS.has(folder!) && rest.length === 1) || (folder === "templates" && rest.length > 0)) ? folder : undefined;
+}
+
 function mergeFiles(sources: Source[], metadataDirectory: string, collisions: Collision[], unresolved: Unresolved): Map<string, Entry> {
   const contributions = new Map<string, Entry[]>();
-  const add = (source: string, path: string, content: Buffer, data: Data | undefined, body: string) =>
-    void contributions.set(path, [...(contributions.get(path) ?? []), { path, content, data, body, winner: source, same: [] }]);
-  for (const source of sources) {
-    const licenses = `${metadataDirectory}/licenses/${source.name}`;
-    for (const [original, content] of source.files) {
-      if (!original.startsWith(`${source.metadataDirectory}/`)) {
-        add(source.name, `${licenses}/${nfc(original)}`, content, undefined, "");
-        continue;
-      }
-      const inner = nfc(original.slice(source.metadataDirectory.length + 1));
-      // The change history of one source does not describe the composition (SCE-69).
-      if (inner === "history.md") continue;
-      // A composed source carries the licenses of its own sources; they must not pass for those of a source here.
-      const path = inner.startsWith("licenses/") ? `${licenses}/${inner}` : `${metadataDirectory}/${inner}`;
-      const [folder, ...rest] = inner.split("/");
-      const governed = inner.endsWith(".md") && ((ARTIFACT_FOLDERS.has(folder!) && rest.length === 1) || (folder === "templates" && rest.length > 0));
-      if (!governed) {
-        add(source.name, path, content, undefined, "");
-        continue;
-      }
-      try {
-        const { data, body } = readArtifact(content);
-        add(source.name, path, serialize(folder!, data, body), data, body);
-      } catch (error) {
-        unresolved("SCE-77", `${source.name}: ${path} has no canonical form: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    // Publishing fields are never inherited (SCE-67), so the attribution of each source, notices in the body included, stays with its license (SCE-152).
-    const attribution: Data = Object.fromEntries(
-      ["name", "version", "publisher", "license"].flatMap((key) => (source.config[key] === undefined ? [] : [[key, source.config[key]]])),
-    );
-    add(source.name, `${licenses}/source.md`, Buffer.from(canonicalArtifact(attribution, source.body)), undefined, "");
-  }
+  for (const source of sources)
+    for (const { path, content, data, body } of contributedFiles(source, metadataDirectory, unresolved))
+      contributions.set(path, [...(contributions.get(path) ?? []), { path, content, data, body, winner: source.name, same: [] }]);
   const files = new Map<string, Entry>();
   for (const [path, entries] of contributions) {
     const winner = entries.at(-1)!;
@@ -310,10 +330,10 @@ function mergeFiles(sources: Source[], metadataDirectory: string, collisions: Co
   return files;
 }
 
-const serialize = (folder: string, data: Data | undefined, body: string) =>
+export const serialize = (folder: string, data: Data | undefined, body: string) =>
   Buffer.from(canonicalArtifact(data, body, folder === "schemas" || folder === "property-sets" ? "schema" : "other"));
 
-interface ScaffoldNote {
+export interface ScaffoldNote {
   source: string;
   entry: Data;
 }
@@ -338,7 +358,7 @@ function mergeScaffold(sources: Source[], collisions: Collision[]): { folders: s
 }
 
 /** The effective schemas of the sources by type name. */
-function schemasOf(files: Map<string, Entry>, metadataDirectory: string): Map<string, Entry> {
+export function schemasOf(files: Map<string, Entry>, metadataDirectory: string): Map<string, Entry> {
   const prefix = `${metadataDirectory}/schemas/`;
   return new Map([...files.values()].filter((entry) => entry.data && entry.path.startsWith(prefix)).map((entry) => [posix.basename(entry.path, ".md"), entry]));
 }
@@ -348,7 +368,7 @@ function schemasOf(files: Map<string, Entry>, metadataDirectory: string): Map<st
  * note must not end with a template that another source wrote for something else
  * (DeveloPassion/TypedMarkSpecification#207).
  */
-function checkTemplates(files: Map<string, Entry>, notes: ScaffoldNote[], metadataDirectory: string, unresolved: Unresolved): void {
+export function checkTemplates(files: Map<string, Entry>, notes: ScaffoldNote[], metadataDirectory: string, unresolved: Unresolved): void {
   const schemas = schemasOf(files, metadataDirectory);
   const template = (name: string) =>
     files.get(
@@ -380,13 +400,20 @@ function checkTemplates(files: Map<string, Entry>, notes: ScaffoldNote[], metada
 }
 
 /** Two paths that differ only in case are one file on Windows and macOS, so the result would depend on the disk. */
-function checkPathCase(paths: string[], unresolved: Unresolved): void {
+export function checkPathCase(paths: Iterable<string>, unresolved: Unresolved, existing: Iterable<string> = []): void {
   const known = new Map<string, string>();
+  const present = new Set<string>();
+  for (const path of existing)
+    for (let prefix = nfc(path); prefix && !present.has(prefix); prefix = prefix.slice(0, Math.max(prefix.lastIndexOf("/"), 0))) {
+      present.add(prefix);
+      known.set(prefix.toLowerCase(), prefix);
+    }
   const reported = new Set<string>();
   for (const path of paths) {
     const parts = nfc(path).replace(/\/+$/u, "").split("/");
     for (let length = 1; length <= parts.length; length++) {
       const prefix = parts.slice(0, length).join("/");
+      if (present.has(prefix)) continue;
       const key = prefix.toLowerCase();
       const other = known.get(key) ?? prefix;
       known.set(key, other);
