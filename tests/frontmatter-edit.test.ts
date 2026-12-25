@@ -37,3 +37,9 @@ test("an edit that would change another key is refused (ER-1)", () => {
   expect(() => editFrontmatter(page("{tags: [a]}"), { tags: ["b"] })).toThrow("ER-1");
   expect(() => editFrontmatter("---\n  tags: [a]\n---\n", { tags: ["b"] })).toThrow("ER-1");
 });
+
+test("a list that loses, gains, or moves items keeps the comments of the items that stay (ER-1, ER-2)", () => {
+  const block = '---\ntags:\n  - a\n  # why\n  - "b" # since 2024\n  - c\nx: 1\n---\n';
+  expect(editFrontmatter(block, { tags: ["z", "b"] })).toBe('---\ntags:\n  - z\n  # why\n  - "b" # since 2024\nx: 1\n---\n');
+  expect(editFrontmatter("---\ntags: [a, b] # mine\nx: 1\n---\n", { tags: ["b", "c"] })).toContain("# mine\nx: 1\n");
+});

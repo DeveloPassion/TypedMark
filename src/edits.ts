@@ -139,11 +139,17 @@ function joinNote(split: SplitNote): string {
 const rendered = (text: string) => text.replace(/\n$/u, "").split("\n");
 const serialize = (key: string, value: unknown): string[] => rendered(stringify({ [key]: value }, { version: "1.2", lineWidth: 0 }));
 
-/** A block list that gets items at its end, or a block mapping, changes in place, so its comments and quotes stay. Undefined for any other change. */
+/** A list, or a block mapping, changes in place: the items that stay keep their comments and quotes. Undefined for any other change, and for a list in flow style without a comment. */
 function grown(lines: readonly string[], key: string, value: unknown): string[] | undefined {
   const document: Document = parseDocument(lines.join("\n"), YAML);
   const node = document.get(key, true);
-  if (document.errors.length || !(isSeq(node) || isMap(node)) || node.flow || !node.items.length) return undefined;
+  if (
+    document.errors.length ||
+    !(isSeq(node) || isMap(node)) ||
+    (node.flow && !(isSeq(node) && lines.some((line) => line.includes("#")))) ||
+    !node.items.length
+  )
+    return undefined;
   let current: unknown;
   try {
     current = node.toJS(document);
@@ -152,8 +158,13 @@ function grown(lines: readonly string[], key: string, value: unknown): string[] 
     return undefined;
   }
   if (Array.isArray(current) && Array.isArray(value)) {
-    if (value.length < current.length || !sameData(value.slice(0, current.length), current)) return undefined;
-    for (const item of value.slice(current.length)) node.items.push(document.createNode(item) as never);
+    if (!value.length) return undefined;
+    const old = current.map((item, index) => ({ item, node: node.items[index] }));
+    const take = (item: unknown) => {
+      const index = old.findIndex((candidate) => sameData(candidate.item, item));
+      return index < 0 ? document.createNode(item) : old.splice(index, 1)[0]!.node;
+    };
+    node.items = value.map(take) as typeof node.items;
   } else if (isMap(node) && value !== null && typeof value === "object" && !Array.isArray(value)) {
     const [old, next] = [current as Data, value as Data];
     for (const name of Object.keys(old)) if (!Object.hasOwn(next, name)) node.delete(name);

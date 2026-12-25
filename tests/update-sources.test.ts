@@ -299,3 +299,106 @@ test("vendor values of two sources that begin to differ are a question (EXT-28)"
   update(root, second, next, [first], { take: [PERSON] });
   expect(data(root, PERSON).x_rank).toBe(2);
 });
+
+const LATE = { ".typedmark/property-sets/late.md": propertySet("late", "late: {type: text, nullable: true}") };
+const LISTS = ["{op: change_collection}"];
+
+test("a default that the collection declares itself still reaches every type (SCE-62)", async () => {
+  const [first, second] = [release("first", { extensions: REUSE, files: LATE }), release("second", { extensions: REUSE })];
+  const next = release("first", { extensions: REUSE, config: "default_property_sets: [late]\n", files: LATE }, LISTS);
+  const mine = note("second", "A", "late: null # ask Ann\n");
+  const root = await composed([first, second]);
+  write(root, "typedmark.md", read(root, "typedmark.md").replace("description:", "default_property_sets: [late]\ndescription:"));
+  write(root, "seconds/A.md", mine);
+  expect(update(root, first, next, [second]).exclusions).toEqual([]);
+  expect(read(root, "seconds/A.md")).toBe(mine);
+});
+
+test("exclusions follow the defaults: a set that ends leaves every schema, and a reviewed schema keeps the choice of the user (CM-166)", async () => {
+  const [first, second] = [
+    release("first", { extensions: REUSE }),
+    release("second", { extensions: REUSE, config: "default_property_sets: [late]\n", files: LATE }),
+  ];
+  // Without a canonical form, a file is still edited in place.
+  const own = type("own", [], "x_id: !!str 12\n");
+  const root = await instantiated(first, { ".typedmark/schemas/own.md": own });
+  add(root, second);
+  expect(data(root, ".typedmark/schemas/own.md").exclude_property_sets).toEqual(["late"]);
+  const less = release("second", { extensions: REUSE, files: LATE }, LISTS);
+  const more = release("second", { extensions: REUSE, config: "default_property_sets: [late]\n", files: LATE }, []);
+  const reviewed = Buffer.from(type("own", [EMAIL]));
+  const kept = plan(root, second, more, [first], { replace: { ".typedmark/schemas/own.md": reviewed } });
+  expect(problems(kept)).toBe("");
+  expect(kept.files.find(({ path }) => path.endsWith("own.md"))!.content.toString()).toContain("exclude_property_sets:\n  - late");
+  const result = update(root, second, less, [first]);
+  expect(actions(result)[".typedmark/schemas/own.md"]).toBe("replace");
+  expect(read(root, ".typedmark/schemas/own.md")).toBe(own);
+});
+
+test("an identical type from another source changes nothing, and lost vendor values are named (EXT-27)", async () => {
+  const [first, second] = [
+    release("first", { extensions: REUSE, config: "default_property_sets: [late]\n", files: { ...LATE, [PERSON]: type("person", [], "x_rank: 1\n") } }),
+    release("second", { extensions: REUSE }),
+  ];
+  const joined = (extra: string) => release("second", { extensions: REUSE, files: { [PERSON]: type("person", [], extra) } }, []);
+  const person = "      - {op: add_note_type, note_type: person}\n      - {op: add_field, note_type: person, field: title}\n";
+  const next = joined("x_rank: 1\n");
+  const history = read(next, ".typedmark/history.md");
+  write(next, ".typedmark/history.md", history.replace(person, "").replace("changes: []\n", `changes:\n${person}`));
+  const ann = note("person", "Ann", "late: precious\n");
+  const root = await composed([first, second], { "persons/Ann.md": ann });
+  const result = update(root, second, next, [first]);
+  expect(result.exclusions).toEqual([]);
+  expect(read(root, "persons/Ann.md")).toBe(ann);
+  const gone = joined("");
+  write(gone, "typedmark.md", read(gone, "typedmark.md").replace("version: 1.1.0", "version: 1.2.0"));
+  write(
+    gone,
+    ".typedmark/history.md",
+    read(next, ".typedmark/history.md")
+      .replace("\n---\n", "\n---\n")
+      .replace(/---\n$/u, "  - version: 1.2.0\n    changes: []\n---\n"),
+  );
+  expect(plan(root, next, gone, [first], { drop: ["person.late"] }).artifacts).toContainEqual({
+    path: PERSON,
+    action: "replace",
+    lost_vendor_keys: ["x_rank"],
+  });
+});
+
+test("a list change can be declined, and an entry that both sides replaced is a question", async () => {
+  const rule = (to: string) =>
+    `mandatory_tags: [${to}]\nnote_type_mappings:\n  - {kind: frontmatter_field, field: note_type}\n  - {kind: tag, tag: x, note_type: ${to}}\n`;
+  const files = { ".typedmark/schemas/other.md": type("other"), ".typedmark/schemas/third.md": type("third") };
+  const first = release("first", { config: rule("first"), files }),
+    next = release("first", { config: rule("other"), files }, LISTS);
+  const root = await instantiated(first);
+  const [tags, rules] = ["typedmark.md#mandatory_tags", "typedmark.md#note_type_mappings"];
+  write(
+    root,
+    "typedmark.md",
+    read(root, "typedmark.md")
+      .replace("note_type: first }", "note_type: third }")
+      .replace("mandatory_tags: [ first ]", "mandatory_tags:\n  - first\n  # For the tax office\n  - mine # since 2024"),
+  );
+  expect(problems(plan(root, first, next, []))).toContain(`${rules}: Both the collection and the release replaced an entry`);
+  const declined = plan(root, first, next, [], { keep: [rules, tags] });
+  expect(problems(declined)).toBe("");
+  expect(actions(declined)).toMatchObject({ [rules]: "keep", [tags]: "keep" });
+  update(root, first, next, [], { keep: [rules] });
+  expect(data(root, "typedmark.md").note_type_mappings[1].note_type).toBe("third");
+  expect(read(root, "typedmark.md")).toContain("  # For the tax office\n  - mine # since 2024\n  - other\n");
+});
+
+test("the defaults of a collection that no source created stay its own (CM-67, CM-200)", async () => {
+  const first = release("first"),
+    next = release("first", { config: 'exclude_paths: ["Drafts/**"]\nnote_type_mappings: [{kind: tag, tag: x, note_type: first}]\n' }, LISTS);
+  const root = folder();
+  write(root, "typedmark.md", "---\nspecification_version: 0.1.0\nname: mine\ndescription: Mine.\n---\n");
+  write(root, ".typedmark/schemas/own.md", type("own"));
+  write(root, "owns/A.md", note("own", "A"));
+  add(root, first);
+  update(root, first, next, []);
+  expect(data(root, "typedmark.md").exclude_paths).toEqual([".git/**", "Drafts/**"]);
+  expect(data(root, "typedmark.md").note_type_mappings).toHaveLength(2);
+});

@@ -33,7 +33,8 @@ release, because it only adds.
   apart, so a system that joined a collection with `add` also updates correctly.
 - A file that would come from another source than before is a question, because no
   history connects the two (`SCE-156`). So is a vendor key to which two sources
-  begin to give different values (`EXT-28`).
+  begin to give different values (`EXT-28`). When that key belongs to a version that has
+  no effect, the plan names it (`EXT-27`).
 
 History operations reach only the notes of types whose schema comes from the updated
 source (`SCE-116`).
@@ -43,8 +44,12 @@ source (`SCE-116`).
 - `mandatory_tags`, `note_type_mappings`, `exclude_paths`, and
   `default_property_sets` merge entry by entry, also with one source. An entry that
   another source brings stays. A new entry goes beside its neighbor in the release.
-  When the collection changed the list and the release only changes its order, the
-  user chooses.
+  When the collection changed the list, `--keep` and `--take` decide for the whole list.
+  The choice is required when the release changes the order, when both sides
+  replaced an entry, or when both have a mapping rule for the same notes. An item that
+  stays keeps its comments.
+- The defaults of `note_type_mappings` and `exclude_paths` belong to a collection that no
+  source created, so a release does not remove them.
 - Entries of keyed settings follow the last source that declares them (`SCE-66`).
 - A setting without a merge rule, such as `timezone`, is a question when the new
   value differs from that of another source.
@@ -55,11 +60,16 @@ source (`SCE-116`).
 The scoping of `SCE-61` is merged apart from the rest of a schema. A set that the
 user gave to a type, or kept away from it, stays so, and does not count as a change
 to the schema. A default that the release adds stays away from the types of the other
-sources and of the collection, and the plan lists each exclusion (`SCE-63`).
+sources and of the collection, and the plan lists each exclusion (`SCE-63`). A default
+that the collection declares itself still applies to every type (`SCE-62`). When two
+sources bring the same schema, the defaults of both apply to it. When a set is no
+longer a default, its exclusions go, because an exclusion must name a default
+(`CM-166`).
 
 ## Limits
 
-One source moves at a time. The limits of `update` apply, such as changes to property
+One source moves at a time. A list entry that the collection had before a source brought
+the same one goes when the source drops it, because nothing records who had it first. The limits of `update` apply, such as changes to property
 sets and renamed note types. An old release that is no longer available makes the
 update impossible, so a system needs a tag for each release.
 

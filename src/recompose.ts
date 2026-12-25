@@ -16,6 +16,8 @@ export interface StateFile {
   same: string[];
   /** Vendor keys to which the sources give different values (EXT-28). */
   vendor: string[];
+  /** Vendor keys that only a version without effect has (EXT-27). */
+  lost: string[];
   /** Default property sets kept away from this type (SCE-61). */
   scoped: string[];
 }
@@ -45,14 +47,18 @@ export function composeState(sources: Source[], rooted: string | undefined, meta
     const vendor = Object.keys(winner.data ?? {}).filter(
       (key) => key.startsWith("x_") && all.some((file) => Object.hasOwn(file.data ?? {}, key) && !sameData(file.data![key], winner.data![key])),
     );
-    files.set(path, { ...winner, forms: equal.flatMap((file) => file.forms), same: equal.map((file) => file.winner), vendor });
+    const lost = [...new Set(all.flatMap((file) => Object.keys(file.data ?? {})))].filter(
+      (key) => key.startsWith("x_") && !Object.hasOwn(winner.data ?? {}, key),
+    );
+    files.set(path, { ...winner, forms: equal.flatMap((file) => file.forms), same: equal.map((file) => file.winner), vendor, lost });
   }
   const own = (source: Source): string[] => source.config.default_property_sets ?? [];
   const defaults = [...new Set(sources.flatMap(own))];
   for (const [path, all] of versions)
     for (const file of [...all, files.get(path)!]) {
       if (typeOf(path, metadataDirectory) === undefined || !file.data || file.data.abstract === true) continue;
-      const theirs = own(sources.find((source) => source.name === file.winner)!);
+      // Sources that bring the same schema all contribute it, so the defaults of each apply.
+      const theirs = sources.filter(({ name }) => name === file.winner || file.same.includes(name)).flatMap(own);
       const excluded = excludedSets(file.data);
       file.scoped = defaults.filter((set) => !theirs.includes(set) && !excluded.includes(set));
     }
@@ -73,7 +79,7 @@ function instantiatedFiles(source: Source, metadataDirectory: string): StateFile
   return [...source.files].map(([original, content]) => {
     const path = nfc(original);
     const folder = path.startsWith(`${metadataDirectory}/`) ? governedFolder(path.slice(metadataDirectory.length + 1)) : undefined;
-    const file: StateFile = { path, content, forms: [content], body: "", winner: source.name, same: [], vendor: [], scoped: [] };
+    const file: StateFile = { path, content, forms: [content], body: "", winner: source.name, same: [], vendor: [], lost: [], scoped: [] };
     if (!folder) return file;
     try {
       const { data, body } = readArtifact(content);
@@ -88,7 +94,7 @@ function composedFiles(source: Source, metadataDirectory: string, unresolved: Un
   const originals = new Map([...source.files].map(([path, content]) => [nfc(path), content]));
   return contributedFiles(source, metadataDirectory, unresolved).map(({ path, content, folder, data, body }) => {
     const original = folder && originals.get(path);
-    return { path, content, forms: original ? [content, original] : [content], data, body, winner: source.name, same: [], vendor: [], scoped: [] };
+    return { path, content, forms: original ? [content, original] : [content], data, body, winner: source.name, same: [], vendor: [], lost: [], scoped: [] };
   });
 }
 

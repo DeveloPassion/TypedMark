@@ -64,9 +64,13 @@ export interface UpdatePlan {
     /** The entries of a list that change; the others stay. */
     added?: unknown[];
     removed?: unknown[];
+    /** Vendor keys of another source that have no effect after the update (EXT-27). */
+    lost_vendor_keys?: string[];
   }>;
   /** Default property sets that the update newly keeps away from a type (SCE-61, SCE-63). */
   exclusions: Array<{ note_type: string; property_set: string; default_of: string[] }>;
+  /** Default property sets that a type gets, because it no longer excludes them. */
+  inclusions: Array<{ note_type: string; property_set: string }>;
   /** History operations between the releases, in order, with the notes each one changes (SCE-114). */
   operations: Array<Data & { version: string; notes: number }>;
   moves: Array<{ from: string; to: string }>;
@@ -125,6 +129,7 @@ export function planUpdate(input: {
     to: "",
     artifacts: [],
     exclusions: [],
+    inclusions: [],
     operations: [],
     moves: [],
     leftBehind: [],
@@ -433,8 +438,8 @@ interface States {
   base: State;
   target: State;
   metadataDirectory: string;
-  /** The updated source is the one from which the collection was instantiated. */
-  rooted: boolean;
+  /** The source from which the collection was instantiated, if any. */
+  root: string | undefined;
 }
 /** The state that the sources give with the old release and with the new one (SCE-111). */
 function recompose(local: Data, original: Files, old: Source, next: Source, others: Source[], unresolved: Unresolved): States {
@@ -442,7 +447,8 @@ function recompose(local: Data, original: Files, old: Source, next: Source, othe
   const names: string[] = local.composition.sources.map(({ name }: Data) => name);
   const present = new Set([...original.keys()].map(nfc));
   // `compose` and `add` give each source a license folder; instantiation keeps the files of the first one in place.
-  const root = present.has(`${metadataDirectory}/licenses/${nfc(names[0]!)}/source.md`) ? undefined : names[0];
+  const licenses = `${metadataDirectory}/licenses/${nfc(names[0]!)}/`;
+  const root = [...present].some((path) => path.startsWith(licenses)) ? undefined : names[0];
   const state = (updated: Source) =>
     composeState(
       names.map((name) => (name === old.name ? updated : others.find((source) => source.name === name)!)),
@@ -453,7 +459,7 @@ function recompose(local: Data, original: Files, old: Source, next: Source, othe
   const [base, target] = [state(old), state(next)];
   const history = `${metadataDirectory}/history.md`;
   if (!present.has(history)) for (const { files } of [base, target]) files.delete(history);
-  return { base, target, metadataDirectory, rooted: root === old.name };
+  return { base, target, metadataDirectory, root };
 }
 
 /** The physically declared definitions of each note type, and the other keyed artifacts (SCE-106, SCE-147). */
@@ -623,7 +629,7 @@ function installArtifacts(
   stage: string,
   original: Files,
   local: Data,
-  { base, target, metadataDirectory, rooted }: States,
+  { base, target, metadataDirectory, root }: States,
   old: Source,
   next: Source,
   options: UpdateOptions,
@@ -688,7 +694,16 @@ function installArtifacts(
 
   const present = new Map([...original].map(([path, content]) => [nfc(path), { path, content }]));
   const place = onDisk(original.keys());
+  // The configuration comes first, because the default property sets decide what a type leaves out.
+  const changes = mergeConfiguration(local, base, target, old, next, root, { settle: values, keep, take, used }, plan, unresolved);
+  const configured = plan.artifacts.splice(0);
   const localDefaults: string[] = local.default_property_sets ?? [];
+  const defaults: string[] = (Object.hasOwn(changes, "default_property_sets") ? (changes.default_property_sets as string[] | undefined) : localDefaults) ?? [];
+  /** Defaults that the collection declares itself; they apply to every type (SCE-62). */
+  const ownDefaults = without(localDefaults, base.defaults);
+  const dropped = without(localDefaults, defaults);
+  /** Defaults that the release brings; they stay away from the types of the collection (SCE-61). */
+  const arriving = without(without(defaults, localDefaults), base.defaults) as string[];
   const writes: Array<[string, Buffer]> = [];
   const removals = new Set<string>();
   /** The files that decide which template a type gets; a choice of the user answers for every source. */
@@ -730,7 +745,7 @@ function installArtifacts(
       }
       plan.artifacts.push({ path, action: "reviewed" });
       if (to) entries.get(path)!.same = everyone;
-      const content = type ? scope(path, type, reviewed, scopedSets(reviewed, from, to, true)) : reviewed;
+      const content = type ? scope(path, type, reviewed, scopedSets(reviewed, from, to, mine && mineSets, true)) : reviewed;
       writes.push([mine?.path ?? place(path), content]);
       continue;
     }
@@ -740,6 +755,8 @@ function installArtifacts(
         ? `It comes from ${from.winner}, and after the update from ${to.winner}, and no history connects the two`
         : undefined;
     const disputed = to?.vendor.find((key) => !from?.vendor.includes(key));
+    const lost = without(to?.lost ?? [], from?.lost ?? []) as string[];
+    if (lost.length && equal) plan.warnings.push(`EXT-27 ${path}: ${lost.join(", ")} of the release has no effect, because the version of ${to!.winner} wins`);
     if (disputed && equal) plan.warnings.push(`EXT-28 ${path}: two sources now give ${disputed} different values; the collection keeps that of ${to!.winner}`);
     const wins = settle(path, {
       present: mine !== undefined,
@@ -748,7 +765,7 @@ function installArtifacts(
       localIsTarget: compared(to),
       baseIsTarget: equal,
       question: changedHands ?? (disputed && !equal ? `Two sources give ${disputed} different values` : undefined),
-      detail: to && to.winner !== next.name ? { source: to.winner } : undefined,
+      detail: { ...(to && to.winner !== next.name ? { source: to.winner } : {}), ...(lost.length ? { lost_vendor_keys: lost } : {}) },
     });
     if (wins && !to) {
       removals.add(mine!.path);
@@ -758,42 +775,54 @@ function installArtifacts(
     const content = wins ? to!.content : mine?.content;
     if (!content) continue;
     const settled =
-      type && readData(content) ? scope(path, type, content, scopedSets(wins ? content : mine!.content, from, to, false, mine && mineSets)) : content;
-    if (wins || !settled.equals(content)) writes.push([mine?.path ?? place(path), settled]);
+      type && readData(content) ? scope(path, type, content, scopedSets(content, from, wins || from ? to : undefined, mine && mineSets, false)) : content;
+    if (!wins && settled.equals(content)) continue;
+    if (!plan.artifacts.some((artifact) => artifact.path === path)) plan.artifacts.push({ path, action: "replace" });
+    writes.push([mine?.path ?? place(path), settled]);
   }
-  // The types of the collection itself do not get a default that a source adds (SCE-61).
-  const arriving = without(without(target.defaults, base.defaults), localDefaults) as string[];
-  if (arriving.length)
+  // The types that only the collection has.
+  if (arriving.length || dropped.length)
     for (const [path, file] of present) {
       const type = typeOf(path, metadataDirectory);
-      if (!type || base.files.has(path) || target.files.has(path) || replace.has(path)) continue;
-      const data = readData(file.content);
-      if (!data || data.abstract === true) continue;
-      const content = scope(path, type, file.content, [...excludedSets(data), ...(without(arriving, excludedSets(data)) as string[])]);
-      if (!content.equals(file.content)) writes.push([file.path, content]);
+      if (!type || base.files.has(path) || target.files.has(path) || replace.has(path) || !readData(file.content)) continue;
+      const content = scope(path, type, file.content, scopedSets(file.content, undefined, undefined, excludedSets(readData(file.content)), false));
+      if (content.equals(file.content)) continue;
+      plan.artifacts.push({ path, action: "replace" });
+      writes.push([file.path, content]);
     }
 
-  /** The exclusions of a schema after the update: those in the file, with the changes that the user and the sources made to them. */
-  function scopedSets(content: Buffer, from: StateFile | undefined, to: StateFile | undefined, reviewed: boolean, mine?: string[]): string[] {
-    const written = excludedSets(readData(content));
-    if (!to) return written;
-    if (reviewed) return [...written, ...(without(to.scoped, written) as string[])];
-    const [before, after] = [from, to].map((file) => (file ? [...excludedSets(file.data), ...file.scoped] : [])) as [string[], string[]];
-    if (!mine || !from) return after;
-    const result = [...(without(mine, without(before, after)) as string[])];
-    return [...result, ...(without(without(after, before), result) as string[])];
+  /**
+   * The exclusions of a schema after the update: those of the collection, with what the sources changed.
+   * Without a version of the new release, the type belongs to the collection.
+   */
+  function scopedSets(content: Buffer, from: StateFile | undefined, to: StateFile | undefined, mine: string[] | undefined, reviewed: boolean): string[] {
+    const data = readData(content);
+    const written = excludedSets(data);
+    const lasting = (sets: unknown[]) => without(sets, dropped) as string[];
+    if (data?.abstract === true) return lasting(written);
+    const all = (file: StateFile) => [...excludedSets(file.data), ...(without(file.scoped, ownDefaults) as string[])];
+    let sets: string[];
+    if (mine && from && to) {
+      const [before, after] = [all(from), all(to)];
+      sets = [...(without(mine, without(before, after)) as string[]), ...(without(after, before) as string[])];
+    } else if (to) sets = all(to);
+    else sets = mine ? [...mine, ...arriving] : written;
+    // An exclusion must name a default (CM-166).
+    sets = distinct(sets).filter((set) => defaults.includes(set as string)) as string[];
+    return reviewed ? (distinct([...lasting(written), ...sets]) as string[]) : sets;
   }
   function scope(path: string, type: string, content: Buffer, sets: string[]): Buffer {
     const written = excludedSets(readData(content));
     const known = present.get(path);
-    const previous = [...written, ...(known ? excludedSets(readData(known.content)) : [])];
-    for (const set of without(sets, previous) as string[])
+    const previous = known ? excludedSets(readData(known.content)) : [];
+    for (const set of without(sets, [...previous, ...written]) as string[])
       plan.exclusions.push({
         note_type: type,
         property_set: set,
         default_of: target.sources.filter(({ config }) => (config.default_property_sets ?? []).includes(set)).map(({ name }) => name),
       });
-    if (sameData(new Set(sets).size, new Set(written).size) && !without(sets, written).length) return content;
+    for (const set of without(previous, sets) as string[]) if (defaults.includes(set)) plan.inclusions.push({ note_type: type, property_set: set });
+    if (!without(sets, written).length && !without(written, sets).length) return content;
     let result = content;
     editing(path, unresolved, () => void (result = withSets(content, sets)));
     return result;
@@ -822,7 +851,6 @@ function installArtifacts(
   for (const path of removals) rmSync(join(stage, path), { force: true });
   for (const [path, content] of writes) write(path, content);
 
-  const changes = mergeConfiguration(local, base, target, old, next, rooted, values, plan, unresolved);
   changes.composition = {
     ...local.composition,
     sources: local.composition.sources.map((source: Data) => (source.name === next.name ? { ...source, version: next.source.version } : source)),
@@ -832,11 +860,12 @@ function installArtifacts(
   editing(CONFIG, unresolved, () => void (content = editFrontmatter(content, changes, [...Object.keys(next.config), "composition"])));
   // Only instantiation copies the body.
   const normal = (value: string) => value.replace(/\r\n?/gu, "\n").trimEnd();
-  if (rooted && values("body", normal(parseMarkdown(bytes).body), normal(old.body), normal(next.body))) {
+  if (root === next.name && values("body", normal(parseMarkdown(bytes).body), normal(old.body), normal(next.body))) {
     const parts = /^(\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)(?:---|\.\.\.)(?:\r\n|\r|\n|$))/u.exec(content)!;
     content = parts[1]! + next.body;
   }
   write(CONFIG, Buffer.from(content, "utf8"));
+  plan.artifacts.push(...configured);
 
   for (const choice of new Set([...keep, ...take])) if (!used.has(choice)) unresolved("SCE-113", `${choice} is not a conflict; remove its --keep or --take`);
   return new Set([...kept].flatMap((path) => typeOf(path, metadataDirectory) ?? []));
@@ -854,20 +883,37 @@ function readData(content: Buffer): Data | undefined {
 function withSets(content: Buffer, sets: string[]): Buffer {
   if (sameData(excludedSets(readData(content)), sets)) return content;
   const value = sets.length ? sets : undefined;
-  const { data, body } = readArtifact(content);
-  if (data && serialize("schemas", data, body).equals(content)) {
-    const { exclude_property_sets: _, ...rest } = data;
-    return serialize("schemas", value ? { ...rest, exclude_property_sets: value } : rest, body);
+  try {
+    const { data, body } = readArtifact(content);
+    if (data && serialize("schemas", data, body).equals(content)) {
+      const { exclude_property_sets: _, ...rest } = data;
+      return serialize("schemas", value ? { ...rest, exclude_property_sets: value } : rest, body);
+    }
+  } catch {
+    // Without a canonical form, the file is not canonical.
   }
   return Buffer.from(editFrontmatter(content.toString("utf8"), { exclude_property_sets: value }));
 }
-/** The text of a schema apart from its excluded property sets, wherever that key is. */
+/** The text of a schema apart from its excluded property sets, wherever that key is. Comments at that key still count. */
 function withoutSets(content: Buffer): Buffer {
   try {
-    return Buffer.from(editFrontmatter(content.toString("utf8"), { exclude_property_sets: undefined }));
+    const text = content.toString("utf8").replace(/\r\n/gu, "\n");
+    const rest = editFrontmatter(text, { exclude_property_sets: undefined });
+    const lines = rest.split("\n");
+    const comments = text.split("\n").filter((line) => {
+      const index = lines.indexOf(line);
+      if (index >= 0) lines.splice(index, 1);
+      return index < 0 && line.includes("#");
+    });
+    return Buffer.from([rest, ...comments].join("\n"));
   } catch {
     return content;
   }
+}
+
+function listChange(mine: unknown[], next: unknown[]): { added?: unknown[]; removed?: unknown[] } {
+  const [added, removed] = [without(next, mine), without(mine, next)];
+  return { ...(added.length ? { added } : {}), ...(removed.length ? { removed } : {}) };
 }
 
 type SettleValue = (
@@ -884,8 +930,8 @@ function mergeConfiguration(
   target: State,
   old: Source,
   next: Source,
-  rooted: boolean,
-  settle: SettleValue,
+  root: string | undefined,
+  { settle, keep, take, used }: { settle: SettleValue; keep: ReadonlySet<string>; take: ReadonlySet<string>; used: Set<string> },
   plan: UpdatePlan,
   unresolved: Unresolved,
 ): Data {
@@ -895,24 +941,46 @@ function mergeConfiguration(
   for (const key of CONCATENATED) {
     const [before, after] = [mergedList(key, from), mergedList(key, to)];
     if (!before && !after) continue;
-    const [old, next] = [before ?? distinct(listEntries(key, {})), after ?? distinct(listEntries(key, {}))];
+    const implied = distinct(listEntries(key, {}));
+    // A collection that no source created relied on the default itself, so the default is its own.
+    const [was, becomes] = [before ?? (root === undefined ? [] : implied), after ?? implied];
     const mine = distinct(listEntries(key, local));
-    const merged = mergeList(mine, old, next);
-    if (!merged) {
-      if (settle(key, mine, old, next, { question: "The release changes the order of a list that the collection changed" })) changes[key] = next;
+    const path = `${CONFIG}#${key}`;
+    if (sameData(was, becomes)) {
+      if (!sameData(mine, was)) plan.artifacts.push({ path, action: "keep" });
       continue;
     }
-    if (sameData(merged, mine)) {
-      if (!sameData(mine, old) && sameData(old, next)) plan.artifacts.push({ path: `${CONFIG}#${key}`, action: "keep" });
-      continue;
+    if (sameData(mine, becomes)) continue;
+    let merged = mergeList(mine, was, becomes);
+    if (!sameData(mine, was)) {
+      const [arrives, goes] = [without(becomes, was), without(was, becomes)];
+      const matcher = (rule: unknown) => ({ ...(rule as Data), note_type: undefined });
+      const question = !merged
+        ? "The release changes the order of a list that the collection changed"
+        : arrives.length && without(goes, mine).length
+          ? "Both the collection and the release replaced an entry"
+          : key === "note_type_mappings" && arrives.some((rule) => without(mine, was).some((own) => sameData(matcher(own), matcher(rule))))
+            ? "The collection and the release have different rules for the same notes"
+            : undefined;
+      const [stays, goesIn] = [keep.has(path), take.has(path)];
+      used.add(path);
+      if ((question && stays === goesIn) || (stays && goesIn)) {
+        plan.artifacts.push({ path, action: "conflict", ...listChange(mine, becomes) });
+        unresolved("SCE-112", `${path}: ${question ?? "both --keep and --take name it"}; choose --keep or --take`);
+        continue;
+      }
+      if (stays) {
+        plan.artifacts.push({ path, action: "keep" });
+        continue;
+      }
+      if (goesIn) merged = becomes;
     }
-    const [added, removed] = [without(merged, mine), without(mine, merged)];
-    changes[key] = !after && sameData(merged, listEntries(key, {})) ? undefined : merged;
+    if (sameData(merged, mine)) continue;
+    changes[key] = !after && sameData(merged, implied) ? undefined : merged;
     plan.artifacts.push({
-      path: `${CONFIG}#${key}`,
+      path,
       action: changes[key] === undefined ? "remove" : Object.hasOwn(local, key) ? "replace" : "add",
-      ...(added.length ? { added } : {}),
-      ...(removed.length ? { removed } : {}),
+      ...listChange(mine, merged!),
     });
   }
 
@@ -941,7 +1009,7 @@ function mergeConfiguration(
   }
 
   // The rest has no merge rule, so only a change of the updated source counts, and another source that disagrees makes it a question.
-  const handled = new Set([...OWN_KEYS, ...CONCATENATED, ...KEYED, "extensions", ...(rooted ? [] : PUBLISHING)]);
+  const handled = new Set([...OWN_KEYS, ...CONCATENATED, ...KEYED, "extensions", ...(root === next.name ? [] : PUBLISHING)]);
   const others = target.sources.filter((source) => source !== next);
   for (const key of new Set([...Object.keys(old.config), ...Object.keys(next.config)])) {
     if (handled.has(key)) continue;
