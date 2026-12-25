@@ -106,6 +106,7 @@ export function canonicalArtifact(data: Data | undefined, body: string, kind: "s
   if (!data !== !written.data || !isDeepStrictEqual(comparable(written.data), comparable(data))) throw new Error("text that changes its meaning when written");
   return result;
 }
+export const sameData = (left: unknown, right: unknown): boolean => isDeepStrictEqual(comparable(left), comparable(right));
 /** One representation per number, whatever its spelling was; undefined and null write the same. */
 function comparable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(comparable);

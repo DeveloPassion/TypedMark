@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
-import { parse, parseDocument, stringify } from "yaml";
+import { isDeepStrictEqual } from "node:util";
+import { isMap, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
+import { sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { inspectBodyLinks, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
@@ -20,6 +22,8 @@ export class EditError extends Error {
 
 interface Entry {
   key: string;
+  /** The end of the key in its first line. */
+  width: number;
   /** Comment lines directly above the key (ER-1, ER-4). */
   comments: string[];
   lines: string[];
@@ -36,11 +40,40 @@ interface SplitNote {
   body: string;
 }
 
-const KEY = /^("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^\s#'"\-?:,[\]{}][^:#]*?)[ \t]*:(?=[ \t]|$)/u;
-const unquote = (key: string) => (/^["']/u.test(key) ? Object.keys(parse(`${key}: 0`) as Data)[0]! : key);
+const YAML = { version: "1.2", schema: "core" } as const;
+interface KeyLine {
+  key: string;
+  width: number;
+  /** Blank lines at the end of a value that keeps them, such as `|+`. */
+  blanks: number;
+}
+/** The top-level keys by line. The YAML parser finds them, because a key can contain or start with most signs. */
+function keyLines(lines: readonly string[]): Map<number, KeyLine> {
+  const document = parseDocument(lines.map((line) => `${line}\n`).join(""), YAML);
+  if (document.errors.length) throw new EditError("ER-1", `The frontmatter is not valid YAML: ${document.errors[0]!.message.split("\n")[0]}`);
+  const keys = new Map<number, KeyLine>();
+  if (document.contents === null) return keys;
+  if (!isMap(document.contents) || document.contents.flow) throw new EditError("ER-1", "The frontmatter is not a block mapping");
+  const starts: number[] = [];
+  for (let offset = 0, index = 0; index < lines.length; offset += lines[index++]!.length + 1) starts.push(offset);
+  for (const { key, value } of document.contents.items) {
+    if (!isScalar(key) || !key.range) throw new EditError("ER-1", "The frontmatter has a key that is not a single value");
+    const line = starts.findLastIndex((start) => start <= key.range![0]);
+    if (/^\s/u.test(lines[line]!)) throw new EditError("ER-1", "The frontmatter is indented");
+    let last: unknown = value;
+    while ((isMap(last) || isSeq(last)) && last.items.length) last = isMap(last) ? last.items.at(-1)!.value : last.items.at(-1);
+    const text = isScalar(last) && /^BLOCK_/u.test(String(last.type)) ? String(last.value) : "";
+    keys.set(line, {
+      key: typeof key.value === "string" ? key.value : (key.source ?? String(key.value)),
+      width: key.range[1] - starts[line]!,
+      blanks: Math.max(/\n*$/u.exec(text)![0].length - (/[^\n]/u.test(text) ? 1 : 0), 0),
+    });
+  }
+  return keys;
+}
 
-// Split a note into its frontmatter entries and exact body, keeping every byte (ER-5).
-function splitNote(text: string): SplitNote | undefined {
+/** The frontmatter block of a note, as lines that are not interpreted yet. */
+function locate(text: string): { split: SplitNote; lines: Array<{ text: string; end: number }> } | undefined {
   const bom = text.startsWith("﻿") ? "﻿" : "";
   const rest = text.slice(bom.length);
   const opening = /^---(\r\n|\r|\n)/u.exec(rest);
@@ -60,31 +93,41 @@ function splitNote(text: string): SplitNote | undefined {
     if (match[0] === "") break;
   }
   if (!close) return undefined;
-  const split: SplitNote = { bom, eol, head: [], entries: [], tail: [], close: close.text, body: rest.slice(close.end) };
+  return { split: { bom, eol, head: [], entries: [], tail: [], close: close.text, body: rest.slice(close.end) }, lines };
+}
+
+// Split a note into its frontmatter entries and exact body, keeping every byte (ER-5).
+function splitNote(text: string): SplitNote | undefined {
+  const located = locate(text);
+  if (!located) return undefined;
+  const { split, lines } = located;
   // Comment and blank lines wait until the next line shows where they belong.
   let loose: string[] = [];
-  for (const { text: line } of lines) {
+  const keys = keyLines(lines.map((line) => line.text));
+  for (const [index, { text: line }] of lines.entries()) {
     const current = split.entries.at(-1);
     if (line.trim() === "" || line.startsWith("#")) {
       loose.push(line);
       continue;
     }
-    const key = KEY.exec(line);
+    const key = keys.get(index);
     if (key) {
       // Only the comment lines directly above a key are attached to it.
       let attached = loose.length;
       while (attached > 0 && loose[attached - 1]!.startsWith("#")) attached--;
       (current ? current.after : split.head).push(...loose.slice(0, attached));
-      split.entries.push({ key: unquote(key[1]!), comments: loose.slice(attached), lines: [line], after: [] });
+      split.entries.push({ key: key.key, width: key.width, comments: loose.slice(attached), lines: [line], after: [] });
       loose = [];
       continue;
     }
     // A continuation: indented content or a block sequence item under the current key.
-    if (!current) throw new EditError("ER-1", "Frontmatter is not a block mapping");
+    if (!current) throw new EditError("ER-1", "The frontmatter is not a block mapping");
     current.lines.push(...current.after.splice(0), ...loose, line);
     loose = [];
   }
   split.tail.push(...loose);
+  const blanks = [...keys.values()].map((key) => key.blanks);
+  split.entries.forEach((entry, index) => entry.lines.push(...(entry === split.entries.at(-1) ? split.tail : entry.after).splice(0, blanks[index])));
   return split;
 }
 
@@ -93,11 +136,57 @@ function joinNote(split: SplitNote): string {
   return `${split.bom}---${split.eol}${lines.map((line) => line + split.eol).join("")}${split.close}${split.body}`;
 }
 
-function serialize(key: string, value: unknown): string[] {
-  return stringify({ [key]: value }, { version: "1.2", lineWidth: 0 })
-    .replace(/\n$/u, "")
-    .split("\n");
+const rendered = (text: string) => text.replace(/\n$/u, "").split("\n");
+const serialize = (key: string, value: unknown): string[] => rendered(stringify({ [key]: value }, { version: "1.2", lineWidth: 0 }));
+
+/** A block list that gets items at its end, or a block mapping, changes in place, so its comments and quotes stay. Undefined for any other change. */
+function grown(lines: readonly string[], key: string, value: unknown): string[] | undefined {
+  const document: Document = parseDocument(lines.join("\n"), YAML);
+  const node = document.get(key, true);
+  if (document.errors.length || !(isSeq(node) || isMap(node)) || node.flow || !node.items.length) return undefined;
+  let current: unknown;
+  try {
+    current = node.toJS(document);
+  } catch {
+    // An alias of another entry.
+    return undefined;
+  }
+  if (Array.isArray(current) && Array.isArray(value)) {
+    if (value.length < current.length || !sameData(value.slice(0, current.length), current)) return undefined;
+    for (const item of value.slice(current.length)) node.items.push(document.createNode(item) as never);
+  } else if (isMap(node) && value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const [old, next] = [current as Data, value as Data];
+    for (const name of Object.keys(old)) if (!Object.hasOwn(next, name)) node.delete(name);
+    for (const [name, item] of Object.entries(next)) {
+      if (sameData(old[name], item)) continue;
+      const present = node.get(name, true);
+      if (isScalar(present) && (item === null || typeof item !== "object")) present.value = item;
+      else node.set(name, document.createNode(item));
+    }
+    if (!node.items.length) return undefined;
+  } else return undefined;
+  return rendered(document.toString({ lineWidth: 0 }));
 }
+
+/** The values of frontmatter lines, with exact integers; undefined when they cannot be read. */
+function valuesOfLines(lines: readonly string[]): Data | undefined {
+  try {
+    const document = parseDocument(lines.map((line) => `${line}\n`).join(""), { ...YAML, intAsBigInt: true });
+    return document.errors.length ? undefined : ((document.toJS({ maxAliasCount: -1 }) ?? {}) as Data);
+  } catch {
+    return undefined;
+  }
+}
+const valuesByKey = (split: SplitNote) =>
+  valuesOfLines([...split.head, ...split.entries.flatMap((entry) => [...entry.comments, ...entry.lines, ...entry.after]), ...split.tail]);
+/** The frontmatter of a file with exact integers; undefined when there is none, or when it cannot be read. */
+export const exactFrontmatter = (text: string): Data | undefined => {
+  const located = locate(text);
+  return located && valuesOfLines(located.lines.map((line) => line.text));
+};
+
+/** Whether a note has a frontmatter block; a thematic break at its start is not one. */
+export const hasFrontmatter = (text: string): boolean => locate(text) !== undefined;
 
 /**
  * Assign (a value) or remove (undefined) top-level frontmatter keys, leaving
@@ -107,6 +196,7 @@ function serialize(key: string, value: unknown): string[] {
 export function editFrontmatter(text: string, changes: Record<string, unknown>, order: string[] = []): string {
   const split = splitNote(text);
   if (!split) throw new EditError("ER-5", "The note has no frontmatter block");
+  const original = valuesByKey(split);
   for (const [key, value] of Object.entries(changes)) {
     const index = split.entries.findIndex((entry) => entry.key === key);
     if (value === undefined) {
@@ -118,6 +208,11 @@ export function editFrontmatter(text: string, changes: Record<string, unknown>, 
     const lines = serialize(key, value);
     if (index >= 0) {
       const entry = split.entries[index]!;
+      const larger = grown(entry.lines, key, value);
+      if (larger) {
+        entry.lines = larger;
+        continue;
+      }
       // A trailing comment on a single-line entry survives a single-line value (ER-2).
       const comment =
         entry.lines.length === 1
@@ -129,13 +224,18 @@ export function editFrontmatter(text: string, changes: Record<string, unknown>, 
     const position = order.indexOf(key);
     const anchor = position < 0 ? -1 : split.entries.findLastIndex((entry) => order.indexOf(entry.key) >= 0 && order.indexOf(entry.key) < position);
     const target = anchor >= 0 ? anchor : split.entries.length - 1;
-    const added: Entry = { key, comments: [], lines, after: [] };
+    const added: Entry = { key, width: 0, comments: [], lines, after: [] };
     if (target >= 0) {
       added.after = split.entries[target]!.after;
       split.entries[target]!.after = [];
     }
     split.entries.splice(target + 1, 0, added);
   }
+  // An anchor, or a form this editor does not know, can tie one entry to another. Prove that only the assigned keys changed.
+  const result = valuesByKey(split);
+  const untouched = (values: Data | undefined) => values && Object.fromEntries(Object.entries(values).filter(([key]) => !Object.hasOwn(changes, key)));
+  if (!result || !isDeepStrictEqual(untouched(original), untouched(result)))
+    throw new EditError("ER-1", `Changing ${Object.keys(changes).join(", ")} would also change another key of the frontmatter`);
   return joinNote(split);
 }
 
@@ -144,7 +244,7 @@ export function renameFrontmatterKey(text: string, from: string, to: string): st
   const split = splitNote(text);
   const entry = split?.entries.find((candidate) => candidate.key === from);
   if (!split || !entry) throw new EditError("ER-5", `The note stores no ${from}`);
-  entry.lines[0] = to + entry.lines[0]!.slice(KEY.exec(entry.lines[0]!)![1]!.length);
+  entry.lines[0] = to + entry.lines[0]!.slice(entry.width);
   return joinNote(split);
 }
 

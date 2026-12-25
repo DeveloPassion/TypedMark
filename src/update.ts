@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getCapabilities } from "./adapter";
 import type { CollectionModel, ManagedNote } from "./collection-model";
-import { applyEdit, editFrontmatter, planEdit, renameFrontmatterKey, type EditIssue } from "./edits";
+import { applyEdit, EditError, editFrontmatter, hasFrontmatter, planEdit, renameFrontmatterKey, type EditIssue } from "./edits";
 import { parseExpansions } from "./expansion-markers";
 import { classifyConversion, isMapping, validateManagedFieldConstraints, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
@@ -156,7 +156,8 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
           unresolved("SCE-113", `${name} names no field of a note in the collection`);
       }
       const migrated = new Map(after.notes.map((note) => [note.path, note]));
-      for (const note of before.notes) migrateNote(stage, note, migrated.get(note.path), before, after, kept, options, plan, unresolved);
+      for (const note of before.notes)
+        editing(note.path, unresolved, () => migrateNote(stage, note, migrated.get(note.path), before, after, kept, options, plan, unresolved));
       if (plan.unresolved.length) return plan;
 
       refile(stage, schemaDirectory, before, read, plan, unresolved);
@@ -172,6 +173,15 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
 
 type Unresolved = (rule: string, message: string) => void;
 
+/** Run an edit; a file that the editor cannot change safely is a point to settle by hand, with its name. */
+export function editing(path: string, unresolved: Unresolved, action: () => void): void {
+  try {
+    action();
+  } catch (error) {
+    if (!(error instanceof EditError)) throw error;
+    unresolved(error.rule_id, `${path}: ${error.message.slice(error.rule_id.length + 2)}`);
+  }
+}
 /** Reads the staged copy of a collection as it is at the time of the call. */
 export const stageReader = (stage: string, schemaDirectory: string, blockedPaths: ReadonlySet<string>) => () =>
   readCollectionModel(
@@ -613,7 +623,8 @@ function installArtifacts(
   }
   const [source0] = local.composition.sources as Data[];
   changes.composition = { ...local.composition, sources: [{ ...source0, version: next.source.version }] };
-  let content = editFrontmatter(source, changes, [...Object.keys(target), "composition"]);
+  let content = source;
+  editing(CONFIG, unresolved, () => void (content = editFrontmatter(source, changes, [...Object.keys(target), "composition"])));
   const body = parseMarkdown(bytes).body;
   const normal = (value: string) => value.replace(/\r\n?/gu, "\n").trimEnd();
   if (settle(`${CONFIG}#body`, normal(body), normal(old.body), normal(next.body), true)) {
@@ -629,7 +640,8 @@ function installArtifacts(
 
 /** Set or remove one frontmatter field of a note. A note typed by its path can have no frontmatter yet. */
 export function setNoteField(content: string, field: string, value: unknown, order: string[]): string {
-  const text = /^\uFEFF?---(?:\r\n|\r|\n)/u.test(content) ? content : content.replace(/^(\uFEFF?)/u, "$1---\n---\n");
+  const eol = /\r\n|\r|\n/u.exec(content)?.[0] ?? "\n";
+  const text = hasFrontmatter(content) ? content : content.replace(/^(\uFEFF?)/u, `$1---${eol}---${eol}`);
   return editFrontmatter(text, { [field]: value }, order);
 }
 /** The tags of a note with the newly mandatory ones at the end; undefined when none is missing. `source` is the schema it had before, if any. */

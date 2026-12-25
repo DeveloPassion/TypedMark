@@ -81,8 +81,7 @@ collection whose notes contain content expansions. It also stops when the releas
 excludes fewer paths, or changes only the case of a note's path, or gives two notes names that differ only
 in case. On Windows, a swap of two such names also stops. A file that
 `exclude_paths` hides stays behind when its note folder moves, and is not listed.
-Removing a key removes the comment lines above it (`ER-4`), and adding a mandatory
-tag rewrites the `tags` value without its inner comments. A field that notes inherit
+Removing a key removes the comment lines above it (`ER-4`). A field that notes inherit
 from an abstract type is not migrated either: `ME-1` limits an operation to notes
 of the named type.
 

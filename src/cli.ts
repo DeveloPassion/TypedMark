@@ -18,7 +18,7 @@ import { parse } from "yaml";
 const [command, target, ...rest] = Bun.argv.slice(2);
 
 if (command === "capabilities") {
-  console.log(JSON.stringify(getCapabilities(), null, 2));
+  console.log(json(getCapabilities()));
 } else if (command === "query" && target) {
   const schemaDirectory = option(rest, "--schemas");
   const queryPath = option(rest, "--query");
@@ -31,7 +31,7 @@ if (command === "capabilities") {
       queryVersion,
       query: JSON.parse(decodeUtf8(readFileSync(queryPath), queryPath)),
     });
-    console.log(JSON.stringify(result, null, 2));
+    console.log(json(result));
   } catch (error) {
     if (!(error instanceof QueryError)) throw error;
     console.error(JSON.stringify({ rule_id: error.rule_id, message: error.message }));
@@ -47,7 +47,7 @@ if (command === "capabilities") {
     mode: (option(rest, "--mode") as "system_definition" | "instantiated_collection" | "both" | undefined) ?? "instantiated_collection",
     supportedExtensions: scope === "core" ? {} : getCapabilities().extensions,
   });
-  console.log(JSON.stringify(report, null, 2));
+  console.log(json(report));
   process.exitCode = report.valid ? 0 : 1;
 } else if (command === "run-vector" && target) {
   const schemaDirectory = option(rest, "--schemas");
@@ -57,7 +57,7 @@ if (command === "capabilities") {
     schemaDirectory: resolve(schemaDirectory),
     supportedExtensions: getCapabilities().extensions,
   });
-  console.log(JSON.stringify(result, null, 2));
+  console.log(json(result));
   process.exitCode = result.differences.length === 0 && !result.collectionChanged ? 0 : 1;
 } else if (command === "instantiate" && target) {
   const destination = rest[0];
@@ -71,7 +71,7 @@ if (command === "capabilities") {
     description: option(rest, "--description"),
     schemaDirectory: resolve(schemaDirectory),
   });
-  console.log(JSON.stringify({ source: result.source, created_paths: result.createdPaths, report: result.report }, null, 2));
+  console.log(json({ source: result.source, created_paths: result.createdPaths, report: result.report }));
 } else if (command === "compose" && target) {
   const schemaDirectory = option(rest, "--schemas");
   const name = option(rest, "--name");
@@ -88,10 +88,10 @@ if (command === "capabilities") {
       schemaDirectory: resolve(schemaDirectory),
     });
     const { createdPaths, validateOffline, ...summary } = result;
-    console.log(JSON.stringify({ ...summary, created_paths: createdPaths }, null, 2));
+    console.log(json({ ...summary, created_paths: createdPaths }));
   } catch (error) {
     if (!(error instanceof CompositionError)) throw error;
-    console.error(JSON.stringify({ unresolved: error.issues }, null, 2));
+    console.error(JSON.stringify({ unresolved: error.issues }));
     process.exitCode = 1;
   }
 } else if (command === "migration-readiness" && target) {
@@ -99,11 +99,11 @@ if (command === "capabilities") {
   const fromVersion = option(rest, "--from");
   if (!schemaDirectory || !fromVersion) fail("migration-readiness requires <system> --from <version> --schemas <directory>");
   const readiness = checkMigrationReadiness({ systemRoot: resolve(target), fromVersion, schemaDirectory: resolve(schemaDirectory) });
-  console.log(JSON.stringify(readiness, null, 2));
+  console.log(json(readiness));
   process.exitCode = readiness.status === "ready" ? 0 : 1;
 } else if (command === "update" && target && rest.includes("--recover")) {
   recoverUpdate(resolve(target));
-  console.log(JSON.stringify({ recovered: true }, null, 2));
+  console.log(json({ recovered: true }));
 } else if (command === "update" && target) {
   // Dry run unless --write; prints the ordered plan and exits non-zero while anything is unresolved (SCE-114, SCE-120).
   const schemaDirectory = option(rest, "--schemas");
@@ -129,7 +129,7 @@ if (command === "capabilities") {
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applyUpdate(resolve(target), plan);
   const { files: contents, removed, ...summary } = plan;
-  console.log(JSON.stringify({ ...summary, files: contents.map((file) => file.path), removed: removed.map((file) => file.path), written: write }, null, 2));
+  console.log(json({ ...summary, files: contents.map((file) => file.path), removed: removed.map((file) => file.path), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if (command === "add" && target) {
   // Dry run unless --write, as for update; an interrupted write is put back with update --recover.
@@ -155,7 +155,7 @@ if (command === "capabilities") {
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applyUpdate(resolve(target), plan);
   const { files, removed, ...summary } = plan;
-  console.log(JSON.stringify({ ...summary, files: files.map((file) => file.path), written: write }, null, 2));
+  console.log(json({ ...summary, files: files.map((file) => file.path), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if (command === "effective-schema" && target) {
   // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).
@@ -163,7 +163,7 @@ if (command === "capabilities") {
   const schemaDirectory = option(rest, "--schemas");
   if (!type || !schemaDirectory) fail("effective-schema requires <collection> <note-type> --schemas <directory>");
   try {
-    console.log(JSON.stringify(exportCollectionEffectiveSchema({ collectionRoot: resolve(target), schemaDirectory: resolve(schemaDirectory) }, type), null, 2));
+    console.log(json(exportCollectionEffectiveSchema({ collectionRoot: resolve(target), schemaDirectory: resolve(schemaDirectory) }, type)));
   } catch (error) {
     if (!(error instanceof EffectiveSchemaError)) throw error;
     fail(error.message);
@@ -174,7 +174,7 @@ if (command === "capabilities") {
   if (!schemaDirectory) fail("suggest-types requires <collection> --schemas <directory> [--write]");
   const suggestions = suggestTypes(resolve(target), resolve(schemaDirectory));
   const applied = rest.includes("--write") ? applySuggestions(resolve(target), resolve(schemaDirectory), suggestions) : [];
-  console.log(JSON.stringify({ suggestions, applied }, null, 2));
+  console.log(json({ suggestions, applied }));
 } else if (command === "view" && target) {
   // Read-only: evaluates and arranges one saved view, as text or as the JSON presentation.
   const viewId = rest[0];
@@ -208,7 +208,7 @@ if (command === "capabilities") {
   const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values });
   const { content, edit, ...summary } = plan;
   if (rest.includes("--write") && !plan.unresolved.length) applyRetype(resolve(target), plan);
-  console.log(JSON.stringify({ ...summary, written: rest.includes("--write") && !plan.unresolved.length }, null, 2));
+  console.log(json({ ...summary, written: rest.includes("--write") && !plan.unresolved.length }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if ((command === "edit" || command === "rename") && target) {
   // Dry run unless --write: the plan lists moves and link rewrites first (ER-15), and nothing is written when unresolved (ER-14).
@@ -232,7 +232,7 @@ if (command === "capabilities") {
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applyEdit(resolve(target), plan);
   const { files, ...summary } = plan;
-  console.log(JSON.stringify({ ...summary, written: write }, null, 2));
+  console.log(json({ ...summary, written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
@@ -240,6 +240,10 @@ if (command === "capabilities") {
   );
 }
 
+/** Integers of a source are exact, and JSON has no type for the large ones. */
+function json(value: unknown): string {
+  return JSON.stringify(value, (_, item) => (typeof item !== "bigint" ? item : Number.isSafeInteger(Number(item)) ? Number(item) : String(item)), 2);
+}
 /** Every value of an option that can be given more than once. */
 function all(name: string): string[] {
   return rest.flatMap((argument, index) => (argument === name && rest[index + 1] ? [rest[index + 1]!] : []));

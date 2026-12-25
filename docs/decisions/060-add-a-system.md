@@ -12,7 +12,7 @@ the journal of [`update`](058-collection-updates.md), so `update <collection>
 --recover` puts the files back after an interruption.
 
 The old releases of the other sources are not needed. The files of the collection
-stay as they are, byte for byte, and count as the collection's own. Its local
+keep their form, comments included, and count as the collection's own. Its local
 artifacts win over every source (`SCE-57`), and a user cannot see which of them
 are unchanged copies, so a difference is always a question.
 
@@ -28,8 +28,9 @@ governed files in canonical form, licenses and attribution in
   collection, `--take <path>` takes that of the system, and
   `--replace <path>=<reviewed-file>` supplies a merge by hand.
 
-`--keep` also leaves out a part that only the system has. The plan names the
-vendor keys that the version left out had.
+`--keep` also leaves out a part that only the system has, except its licenses and
+attribution (`SCE-152`). The plan names each vendor key whose value is lost
+(`EXT-27`).
 
 ### Configuration
 
@@ -52,31 +53,49 @@ The defaults of the system stay away from the types of the collection, through
 with sources does not record which defaults came from them (`SCE-60`) and which
 are its own (`SCE-62`). The plan stops and asks: `--apply-set <set>` gives a default
 to the new types, `--exclude-set <set>` keeps it away. Without sources, every
-default is the collection's own and applies.
+default is the collection's own and applies. One order serves all types (`SCE-59`), so
+the plan warns when the system has another one.
 
 ### Notes
 
-- No note changes type, loses its type, or becomes excluded. The plan stops.
+- No note changes type or loses its type, and no file becomes excluded. The plan
+  stops.
+- A link of an existing note keeps its target. A new identifier or a new note can
+  win over the old one, and then the plan stops (`ER-10`).
+- The plan lists each field whose effective value changes without an edit, for
+  example through another default, with the number of notes.
 - A note without a type that the new mapping rules match is listed as managed. It
   must conform.
 - Existing notes get the newly mandatory tags at the end of `tags` (`SCE-144`), and
   the plan lists them.
 - A taken schema must fit the notes as they are. There is no history between
-  the types of two systems, so nothing is migrated (`SCE-156`). A stored field that
-  the new schema does not declare stops the plan.
+  the types of two systems, so nothing is migrated (`SCE-156`). A stored field, at any
+  depth, that the new schema does not declare stops the plan.
 - Starter notes are listed and not created, because they are samples. `--starters`
-  creates them, except where the collection has a file.
+  creates them, except where the disk has a file. A path that the collection
+  excludes, or that leads through a link or into another collection, stops the plan.
 
 The plan also stops on a finding of error severity in the result, and when a
 type or a starter note would use a template that the other side wrote
 (DeveloPassion/TypedMarkSpecification#207).
+
+## Editing frontmatter
+
+A review of this command showed that the frontmatter editor, which `edit`,
+`rename`, `retype`, and `update` share, did not recognize a key such as `dc:creator` or
+`C#`. It took the line as part of the entry above, so an edit of that entry
+deleted it. The YAML parser now finds the keys. A list that grows, or a mapping
+that changes, keeps its comments. After each edit, the editor reads the result again and
+refuses it when another key changed (`ER-1`). `add` and `update` name the file
+that they cannot edit safely, such as one in flow style.
 
 ## Limits
 
 `update` supports one source system, so a collection with two cannot be updated
 until #52. The plan warns about it. Starter folders without notes are not created.
 A replaced view or dataset stops the plan when notes contain content expansions,
-which this tool does not refresh.
+which this tool does not refresh. A new tag or note that makes generated content
+stale stops it too.
 
 ## Verification
 

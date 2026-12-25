@@ -244,3 +244,30 @@ test("a folder that cannot be made leaves no parents behind", async () => {
   await expect(compose([system("a"), system("b")], join(parent, "new", "x".repeat(300), "mine"))).rejects.not.toBeInstanceOf(CompositionError);
   expect(readdirSync(parent)).toEqual([]);
 });
+
+test("the command prints an integer of a source, whatever its size", async () => {
+  const target = join(folder(), "mine");
+  const [a, b] = [system("a", { config: "x_account: 12345678901234567891\nx_level: 5\n" }), system("b")];
+  const cli = resolve(import.meta.dir, "../src/cli.ts");
+  const run = Bun.spawnSync([
+    process.execPath,
+    cli,
+    "compose",
+    target,
+    "--name",
+    "mine",
+    "--description",
+    "d",
+    "--source",
+    a,
+    "--source",
+    b,
+    "--schemas",
+    schemaDirectory,
+  ]);
+  expect(run.exitCode).toBe(0);
+  expect(JSON.parse(run.stdout.toString()).settings).toEqual([
+    { setting: "x_account", value: "12345678901234567891", declared_by: ["a"] },
+    { setting: "x_level", value: 5, declared_by: ["a"] },
+  ]);
+});

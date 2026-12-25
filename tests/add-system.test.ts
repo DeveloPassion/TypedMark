@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type AddOptions, planAddition } from "../src/add-system";
 import { parseMarkdown } from "../src/frontmatter";
@@ -140,7 +140,7 @@ test("a note never changes type or leaves the collection in silence (CM-73)", as
   expect(data(root, "typedmark.md").note_type_mappings).toHaveLength(4);
   const hiding = next({ config: 'exclude_paths: ["Drafts/**"]\n' });
   const second = await collection(first, { "Drafts/x.md": "Draft.\n" });
-  expect(problems(plan(second, hiding))).toContain("Drafts/x.md: the system excludes it from the collection");
+  expect(problems(plan(second, hiding))).toContain("Drafts/x.md: the system excludes what the collection has");
   add(second, hiding, { keep: ["typedmark.md#exclude_paths"] });
 });
 
@@ -172,8 +172,8 @@ test("default property sets stay with their own types, and an unclear one is ask
   expect(problems(plan(root, next))).toContain("audit");
   const result = add(root, next, { excludeSets: ["audit"] });
   expect(result.exclusions).toEqual([
-    { note_type: "first", property_set: "rank" },
-    { note_type: "next", property_set: "audit" },
+    { note_type: "first", property_set: "rank", default_of: "next" },
+    { note_type: "next", property_set: "audit", default_of: "the collection" },
   ]);
   expect(data(root, ".typedmark/schemas/first.md").exclude_property_sets).toEqual(["rank"]);
   expect(data(root, ".typedmark/schemas/next.md").exclude_property_sets).toEqual(["audit"]);
@@ -225,4 +225,112 @@ test("bytes that need no change stay, and a failed write puts them back (EXT-27)
   write(root, ".typedmark-update/x", "");
   expect(problems(plan(root, next))).toContain("--recover");
   recoverUpdate(root);
+});
+
+test("a tag that is added keeps every other key and comment of a file (ER-1)", async () => {
+  const next = system("next", { config: "mandatory_tags: [theirs]\nexclude_paths: [Old/**]\n" });
+  const root = await collection(system("first", { config: "mandatory_tags: [own]\n" }), {
+    "firsts/One.md": "---\nnote_type: first\ntitle: One\ntags:\n  - own # mine\ndc:creator: Bob\nC#: expert\n---\nText.\n",
+    "firsts/Two.md": "---\nnote_type: first\ntitle: Two\ntags: &t [own]\nkeywords: *t\n---\n",
+    "firsts/Three.md": "---\n{note_type: first, title: Three, tags: [own]}\n---\n",
+  });
+  write(root, "typedmark.md", read(root, "typedmark.md").replace(/mandatory_tags:.*\n(?: {2}- .*\n)*/u, "mandatory_tags:\n  # for search\n  - own\n"));
+  // What the editor cannot change safely is named, not guessed.
+  expect(
+    problems(plan(root, next))
+      .split("\n")
+      .map((line) => line.split(":")[0]),
+  ).toEqual(["ER-1 firsts/Three.md", "ER-1 firsts/Two.md"]);
+  for (const name of ["Two", "Three"]) write(root, `firsts/${name}.md`, note("first", name, "tags: [own]\n"));
+  add(root, next);
+  expect(read(root, "firsts/One.md")).toBe("---\nnote_type: first\ntitle: One\ntags:\n  - own # mine\n  - theirs\ndc:creator: Bob\nC#: expert\n---\nText.\n");
+  expect(read(root, "typedmark.md")).toContain("mandatory_tags:\n  # for search\n  - own\n  - theirs\n");
+});
+
+test("a starter note never lands outside the collection, and its type must be there (SCE-44)", async () => {
+  const next = system("next", { scaffold: "{notes: [{path: nexts/Bob.md, note_type: next, values: {title: Bob}}]}" });
+  const stop = async (change: (root: string) => void, options: AddOptions = {}) => {
+    const root = await collection(system("first"));
+    change(root);
+    return problems(plan(root, next, { starters: true, ...options }));
+  };
+  expect(await stop((root) => symlinkSync(folder(), join(root, "nexts"), "junction"))).toContain("nexts is a link to another folder; run without --starters");
+  expect(await stop((root) => write(root, "nexts/typedmark.md", "---\nname: other\n---\n"))).toContain("nexts is a collection of its own");
+  const hide = (root: string) => write(root, "typedmark.md", read(root, "typedmark.md").replace("name: mine\n", "name: mine\nexclude_paths: [nexts/**]\n"));
+  expect(await stop(hide)).toContain("the collection excludes its path");
+  expect(await stop(() => undefined, { keep: [".typedmark/schemas/next.md"] })).toContain("the type next is left out");
+});
+
+test("a link of an existing note keeps its target, or the plan stops (ER-10)", async () => {
+  const next = system("next", {
+    config: "note_type_mappings: [{kind: folder, folder: nexts/, note_type: next}]\n",
+    scaffold: "{notes: [{path: nexts/Ann.md, note_type: next, values: {title: Ann}}]}",
+  });
+  const root = await collection(system("first"), {
+    "firsts/One.md": note("first", "One").replace("Text.", "See [[bob]] and [[Ann]]."),
+    "Notes/bob.md": "Bob.\n",
+    "Old/People/Ann.md": "Ann.\n",
+    "nexts/Robert.md": "---\ntitle: Robert\nid: bob\n---\n",
+  });
+  const lines = problems(plan(root, next, { starters: true }));
+  expect(lines).toContain("firsts/One.md: the link to Notes/bob.md would go to nexts/Robert.md");
+  expect(lines).toContain("firsts/One.md: the link to Old/People/Ann.md would go to nexts/Ann.md");
+});
+
+test("a taken schema shows each value that it changes, at every depth (SCE-68, ME-15)", async () => {
+  const person = (state: string, fields: string) =>
+    type(
+      "person",
+      [`state: {type: text, default_value: ${state}}`, `address: {type: object, nullable: true, fields: {${fields}}}`],
+      "x_owner: " + state + "\n",
+    );
+  const street = "street: {type: text, nullable: true}";
+  const first = system("first", { files: { [PERSON]: person("active", `${street}, city: {type: text, nullable: true}`) } });
+  const next = system("next", { files: { [PERSON]: person("retired", street) } });
+  const root = await collection(first, {
+    "persons/Ann.md": note("person", "Ann", "address: {street: A}\n"),
+    "persons/Bob.md": note("person", "Bob", "state: active\n"),
+  });
+  const result = add(root, next, { take: [PERSON] });
+  expect(result.values).toEqual([{ note_type: "person", field: "state", notes: 1 }]);
+  expect(result.artifacts).toContainEqual({ path: PERSON, action: "replace", lost_vendor_keys: ["x_owner"] });
+  const nested = await collection(first, { "persons/Ann.md": note("person", "Ann", "address: {street: A, city: B}\n") });
+  expect(problems(plan(nested, next, { take: [PERSON] }))).toBe("ME-15 persons/Ann.md: address.city is no longer declared for person");
+});
+
+test("a reviewed file of a new type stays a type of the system (SCE-60, SCE-62)", async () => {
+  const set = (name: string) => ({ [`.typedmark/property-sets/${name}.md`]: propertySet(name, `${name}: {type: text, nullable: true}`) });
+  const next = system("next", { extensions: REUSE, config: "default_property_sets: [rank]\n", files: set("rank") });
+  const root = await collection(system("first", { extensions: REUSE, config: "default_property_sets: [audit]\n", files: set("audit") }));
+  const path = ".typedmark/schemas/next.md";
+  const replace = { [path]: Buffer.from(`${type("next")}Reviewed.\n`) };
+  expect(problems(plan(root, next, { replace }))).toContain("--exclude-set audit");
+  add(root, next, { replace, excludeSets: ["audit"] });
+  expect(data(root, path).exclude_property_sets).toEqual(["audit"]);
+  expect(read(root, path)).toEndWith("Reviewed.\n");
+});
+
+test("exact integers, hidden attachments, unusual files, and Unicode names are safe (EXT-27, EXT-28)", async () => {
+  const big = (value: string) => ({ config: `x_account: ${value}\n` });
+  const first = system("first", big("12345678901234567891"));
+  expect(problems(plan(await collection(first), system("next", big("12345678901234567892"))))).toContain(
+    "typedmark.md#x_account: the collection and next differ",
+  );
+  const root = await collection(system("first"), {
+    "firsts/One.md": note("first", "One").replace("Text.", "![[pic.png]]"),
+    "firsts/pic.png": "x",
+    // No type uses this template, and its frontmatter is not YAML.
+    ".typedmark/templates/draft.md": '---\ntitle: "{{title}}" by {{author}}\n---\n',
+    [".typedmark/templates/\u00e9/a.md".normalize("NFD")]: "Mine.\n",
+  });
+  const hiding = system("next", {
+    config: 'x_account: 12345678901234567891\nexclude_paths: ["**/*.png"]\n',
+    files: { ".typedmark/templates/\u00e9/b.md": "New.\n" },
+  });
+  expect(problems(plan(root, hiding))).toContain("firsts/pic.png: the system excludes what the collection has");
+  const result = add(root, hiding, { keep: ["typedmark.md#exclude_paths"] });
+  expect(read(root, "typedmark.md")).toContain("x_account: 12345678901234567891\n");
+  expect(result.files.map(({ path }) => path)).toContain(".typedmark/templates/\u00e9/b.md".normalize("NFD"));
+  // The attribution of a source cannot be left out (SCE-152).
+  expect(problems(plan(await collection(system("first")), hiding, { keep: [".typedmark/licenses/next/source.md"] }))).toContain("SCE-113");
 });
