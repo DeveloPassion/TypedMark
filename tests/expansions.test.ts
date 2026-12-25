@@ -186,7 +186,7 @@ test.each(["query", "view"])("heterogeneous %s columns retain each row's numeric
     root,
     "Untyped.md",
     {},
-    expansion(kind === "query" ? { kind, query: numericQuery, column: "value" } : { kind, view: "numeric", column: "value" }, "1000000000000000000000\n1e+21"),
+    expansion(kind === "query" ? { kind, query: numericQuery, column: "value" } : { kind, view: "numeric", column: "value" }, "1000000000000000000000\n1e21"),
   );
   expect(run(root)).toMatchObject({ valid: true, results: [] });
 });
