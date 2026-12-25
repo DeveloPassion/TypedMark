@@ -252,6 +252,8 @@ re-file notes whose storage reads an edited value. See the
 `edit` also keeps the other side of an `inverse` field in step: notes that a link
 leaves lose their back-link, notes that it reaches gain one, and the plan lists both.
 See the [inverse-link decision](docs/decisions/062-inverse-links-on-edit.md).
+The tooling implements one specification line, `0.1`. How a second line will be
+supported is in the [specification-lines decision](docs/decisions/063-specification-lines.md).
 Relationships now have four kinds (`belongs_to`, `related_to`, `contains`,
 `depends_on`), one field per kind and target type, optional `inverse` fields
 whose one-sided links are `inverse_mismatch` warnings, and acyclic dependencies.

@@ -1195,8 +1195,8 @@ function refile(
   const model = read();
   const previous = new Map(before.notes.map((note) => [note.path, note]));
   const targets = new Map<string, string>();
-  const linked = (path: string) => {
-    const resolve = linkedNotePath(model, path);
+  const linked = (note: ManagedNote) => {
+    const resolve = linkedNotePath(model, note.path, note.fields);
     return (field: string, value: unknown) => {
       const target = resolve(field, value);
       return target === undefined ? undefined : (targets.get(target) ?? target);
@@ -1207,7 +1207,7 @@ function refile(
     const filedBy = source && branch(before.schemas.get(source.noteType), source.values);
     const storage = branch(model.schemas.get(note.noteType), note.values);
     if (!source || !filedBy || !storage) return [];
-    const link = linkedNotePath(before, source.path);
+    const link = linkedNotePath(before, source.path, source.fields);
     const current = checkStoragePath(filedBy, source.path, source.values, source.fields, timezone, link);
     if (!("path" in current) || current.path !== source.path) return [];
     // The free name is judged under the old contract, so an old affix does not stay in it (NTS-183).
@@ -1224,7 +1224,7 @@ function refile(
     if (rounds > contracts.length + 1) return unresolved("ME-9", "The notes do not settle under the new storage rules");
     changed = false;
     for (const { note, storage, name, carried } of contracts) {
-      const resolution = resolveStoragePath(storage, note.values, note.fields, model.config.timezone ?? "UTC", name, linked(note.path), carried);
+      const resolution = resolveStoragePath(storage, note.values, note.fields, model.config.timezone ?? "UTC", name, linked(note), carried);
       if ("failure" in resolution) return unresolved(resolution.failure.rule, `${note.path}: ${resolution.failure.message}`);
       if (resolution.path === (targets.get(note.path) ?? note.path)) continue;
       targets.set(note.path, resolution.path);

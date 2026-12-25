@@ -101,6 +101,14 @@ test("scalars have one spelling (SCE-83 to SCE-88)", () => {
   expect(parseMarkdown(`---\n${written}---\n`).data.a).toEqual(strings);
 });
 
+test("only text that plain style would change gets quotes (SCE-88)", () => {
+  const plain = ["...x", "\u00a0x", "x\u00a0", "x\u00a0# y", "a:\u00a0b", "a\\b", 'say "hello"'];
+  const quoted = ["...", "... x", "a: b", "a #b", "a:", " x", "x "];
+  const written = canonicalArtifact({ a: [...plain, ...quoted] }, "");
+  expect(written.split("\n").slice(2, -2)).toEqual([...plain.map((text) => `  - ${text}`), ...quoted.map((text) => `  - ${JSON.stringify(text)}`)]);
+  expect(parseMarkdown(written).data.a).toEqual([...plain, ...quoted]);
+});
+
 test("nested sequences, empty collections, and aliases stay plain blocks (SCE-77, SCE-78)", () => {
   expect(block("a: &x [{b: 1, a: []}, [1, {}]]\nc: *x")).toBe(["a", "c"].map((key) => `${key}:\n  - a: []\n    b: 1\n  - - 1\n    - {}\n`).join(""));
   expect(() => block("a: !!set {x}")).toThrow("explicit tag");

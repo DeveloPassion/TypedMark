@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import { Lexer, Marked, type Token, type TokenizerExtension } from "marked";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import type { FieldDefinition } from "./field-values";
-import type { SchemaIssue } from "./reuse";
+import { matchesNoteType, type SchemaIssue } from "./reuse";
 import { markdownBlockSources, type MarkdownBlockSource } from "./markdown-block-sources";
 import { markdownLinkDestination } from "./markdown-link-destination";
 import { hasUriScheme, isUriReference } from "./uri-syntax";
@@ -462,13 +462,17 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
 /**
  * Resolve a note-link field value to the current path of a managed note, for
  * `{field:name}` and `{field:folder}` storage placeholders (NTS-184, NTS-186).
+ * `fields` are the definitions that the storage reads: a name in a field with
+ * `targets` reaches a note of an admitted type (FDR-163).
  */
-export function linkedNotePath(model: CollectionModel, source: string) {
-  return (_field: string, value: unknown): string | undefined => {
+export function linkedNotePath(model: CollectionModel, source: string, fields: Record<string, FieldDefinition>) {
+  return (field: string, value: unknown): string | undefined => {
     const link = typeof value === "string" ? parseNoteLink(value) : undefined;
     if (!link) return undefined;
+    const types = Object.hasOwn(fields, field) ? fields[field]!.targets : undefined;
+    const admitted = types && ((note: ManagedNote) => types.some((type) => matchesNoteType(model.schemas, note.noteType, type)));
     try {
-      const resolution = resolveNoteLink(link, source, model);
+      const resolution = resolveNoteLink(link, source, model, admitted);
       return resolution.kind === "note" && model.notes.some((note) => note.path === resolution.path) ? resolution.path : undefined;
     } catch {
       return undefined;

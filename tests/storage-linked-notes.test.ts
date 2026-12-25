@@ -117,3 +117,14 @@ test("link placeholders need a single note-link field, not a list", () => {
   );
   expect(run(root).results).toContainEqual(expect.objectContaining({ code: "invalid_note_type_schema", rule_id: "NTS-132" }));
 });
+
+test("a placeholder resolves a shared name among the types that its field admits (FDR-163, NTS-184)", () => {
+  const notes = {
+    "Projects/Launch.md": { note_type: "project", title: "Launch" },
+    "Launch.md": { note_type: "root-project", title: "Launch" },
+    "Projects/Launch/Decisions.md": { note_type: "decision", title: "Decisions", project: "[[Launch]]" },
+  };
+  expect(paths(collection(beside, notes))).toEqual([]);
+  // A field that admits both types reaches the note with the shorter path.
+  expect(paths(collection(beside, notes, { project: rootLink }))).toEqual([["Projects/Launch/Decisions.md", "NTS-146"]]);
+});

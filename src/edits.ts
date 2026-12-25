@@ -416,7 +416,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const schema = model.schemas.get(managed.noteType);
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     if (!storage) return undefined;
-    const before = linkedNotePath(model, managed.path);
+    const before = linkedNotePath(model, managed.path, managed.fields);
     const linked = (field: string, value: unknown) => {
       const target = before(field, value);
       return target === undefined ? undefined : mapped(target);
@@ -455,7 +455,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const schema = model.schemas.get(managed.noteType);
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     if (!storage?.note_folder) return false;
-    return inNoteFolder(path, namePart(storage, path, values, managed.fields, timezone, linkedNotePath(model, managed.path)).name);
+    return inNoteFolder(path, namePart(storage, path, values, managed.fields, timezone, linkedNotePath(model, managed.path, managed.fields)).name);
   };
   const documentPaths = new Set(model.documents.map((candidate) => candidate.path));
   const everyFile = [...documentPaths, ...model.assets];

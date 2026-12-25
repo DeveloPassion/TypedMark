@@ -597,7 +597,7 @@ export function readCollectionModel(
   for (const note of effectiveNotes) {
     const schema = schemas.get(note.noteType);
     if (!schema || schemaIssues.has(note.noteType) || !usesLinkedNotes(schema.storage)) continue;
-    validateStorage(note.path, note.values, note.fields, schema, note.noteType, config, results, linkedNotePath(linkedModel, note.path));
+    validateStorage(note.path, note.values, note.fields, schema, note.noteType, config, results, linkedNotePath(linkedModel, note.path, note.fields));
   }
 
   const concreteSchemas = new Map([...schemas].filter(([name, schema]) => !schemaIssues.has(name) && !schema.abstract));

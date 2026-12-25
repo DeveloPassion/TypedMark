@@ -217,7 +217,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   const storage = effective.archived === true && target.storage?.archive ? target.storage.archive : target.storage;
   const sourceSchema = model.schemas.get(note.noteType)!;
   const sourceStorage = note.values.archived === true && sourceSchema.storage?.archive ? sourceSchema.storage.archive : sourceSchema.storage;
-  const linked = linkedNotePath(model, path);
+  const linked = linkedNotePath(model, path, note.fields);
   const source = namePart(sourceStorage, path, note.values, note.fields, timezone, linked);
   // A decoration the note carried stays when the target also makes it optional (NTS-191).
   const carried = {
@@ -226,7 +226,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     // A note in its own folder keeps it when the target folder is optional (NTS-191).
     folder: sourceStorage?.note_folder !== undefined && inNoteFolder(path, source.name),
   };
-  const resolved = resolveStoragePath(storage, effective, targetFields, timezone, source.name, linked, carried);
+  const resolved = resolveStoragePath(storage, effective, targetFields, timezone, source.name, linkedNotePath(model, path, targetFields), carried);
   if ("failure" in resolved) {
     unresolved(resolved.failure.rule, `Target path: ${resolved.failure.message}`);
     return plan;
