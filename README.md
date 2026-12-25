@@ -450,13 +450,18 @@ are reported on the system definition and refused on import (`SCE-160`). Plain
 root `x_*` metadata is preserved exactly. This supersedes the earlier
 [root-preservation decision](docs/decisions/014-root-yaml-preservation.md); see
 the [plain system YAML decision](docs/decisions/023-plain-system-yaml.md).
-`bun src/cli.ts retype <collection> <note> --to <type> --schemas <dir> [--write]`
+`bun src/cli.ts retype <collection> <note> --to <type> --schemas <dir>
+[--accept <other-note>]... [--write]`
 re-types a note without losing information: incompatible fields and forbidden
 sections go to a `typedmark-preserved` block, and converting back restores
 them. See the [re-typing decision](docs/decisions/024-note-retyping.md).
 A re-typing that changes the note's path renames it through the edit planner,
 rewriting every link to it. See the
 [re-typing renames decision](docs/decisions/042-retype-renames.md).
+Links of other notes keep their note. The plan stops, and names each other note that
+would get an error or lose its link, until you change that note or pass
+`--accept <note>`. See the
+[other-notes decision](docs/decisions/064-retype-other-notes.md).
 `bun src/cli.ts update <collection> --from <old-system> --to <new-system>
 [--source <other-system>]... --schemas <dir> [--write]` moves a collection to a newer
 release of one source system; `--source` names each other one. It keeps local changes, migrates the notes from `history.md`, and prints

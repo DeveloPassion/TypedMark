@@ -304,6 +304,8 @@ export interface EditRequest {
   alsoRename?: Array<{ from: string; to: string }>;
   /** Move only the note, not the rest of its note folder (ER-16). */
   onlyNote?: boolean;
+  /** The collection before the note got the type that it has now. The links of the other notes keep the notes that they reach there (ER-10). */
+  before?: CollectionModel;
 }
 
 const stem = (path: string) => path.replace(/\.md$/u, "");
@@ -380,6 +382,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   const timezone = model.config.timezone ?? "UTC";
   const note = model.notes.find((candidate) => candidate.path === request.path);
+  // What a link reaches before the change. A new type can take a note from a field with `targets`, or bring it there.
+  const linking = (path: string) => (path === request.path ? model : (request.before ?? model));
   const document = model.documents.find((candidate) => candidate.path === request.path);
   if (!document) {
     unresolved("ER-7", `${request.path} is not a note in the collection`);
@@ -423,8 +427,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const schema = model.schemas.get(managed.noteType);
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     if (!storage) return undefined;
-    const before = linkedNotePath(model, managed);
-    const after = values === managed.values ? before : linkedNotePath(model, { ...managed, stored: storedOf(managed) });
+    const before = linkedNotePath(linking(managed.path), managed);
+    const after = values === managed.values ? before : linkedNotePath(linking(managed.path), { ...managed, stored: storedOf(managed) });
     const linked = (field: string, value: unknown) => {
       const target = after(field, value);
       return target === undefined ? undefined : follow(target);
@@ -471,7 +475,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
         values,
         managed.fields,
         timezone,
-        linkedNotePath(model, { ...managed, stored: values === managed.values ? managed.stored : storedOf(managed) }),
+        linkedNotePath(linking(managed.path), { ...managed, stored: values === managed.values ? managed.stored : storedOf(managed) }),
       ).name,
     );
   };
@@ -558,7 +562,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     };
     const relink = (raw: string, admitted?: Admitted): string => {
       const link = parseNoteLink(raw);
-      const before = link && resolved(link, candidate.path, model, admitted);
+      const before = link && resolved(link, candidate.path, linking(candidate.path), admitted);
       if (!link || before === undefined) return raw;
       const kept = keep(link, raw, candidate.path, mapped(before), admitted);
       if (kept === undefined) {

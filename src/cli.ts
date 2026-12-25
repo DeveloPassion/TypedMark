@@ -202,11 +202,13 @@ if (command === "capabilities") {
   const schemaDirectory = option(rest, "--schemas");
   const to = option(rest, "--to");
   if (!notePath || !schemaDirectory || !to)
-    fail("retype requires <collection> <note-path> --to <note-type> --schemas <directory> [--map source=target]... [--set field=yaml]... [--write]");
+    fail(
+      "retype requires <collection> <note-path> --to <note-type> --schemas <directory> [--map source=target]... [--set field=yaml]... [--accept other-note]... [--write]",
+    );
   const pairs = (name: string) => rest.flatMap((argument, index) => (argument === name && rest[index + 1] ? [rest[index + 1]!.split(/=(.*)/su)] : []));
   const map = Object.fromEntries(pairs("--map").map(([source, field]) => [source, field ?? ""]));
   const values = Object.fromEntries(pairs("--set").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })]));
-  const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values });
+  const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values, accept: paths("--accept") });
   const { content, edit, ...summary } = plan;
   if (rest.includes("--write") && !plan.unresolved.length) applyRetype(resolve(target), plan);
   console.log(json({ ...summary, written: rest.includes("--write") && !plan.unresolved.length }));
@@ -237,7 +239,7 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
-    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
+    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
   );
 }
 

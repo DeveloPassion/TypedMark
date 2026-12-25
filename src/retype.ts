@@ -1,14 +1,16 @@
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { parse, stringify } from "yaml";
-import { noteFieldDefinitions, type ManagedNote } from "./collection-model";
+import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { applyEdit, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { locateBodyBlocks } from "./markdown-headings";
-import { linkedNotePath, redirectedLinks } from "./note-links";
+import { admittedBy, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
+import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
+import type { Severity, ValidationResult } from "./types";
 import { readCollectionModel, validateCollection } from "./validator";
 
 type Data = Record<string, unknown>;
@@ -32,6 +34,17 @@ export interface RetypeOptions {
   map?: Record<string, string>;
   /** Values supplied by the caller for requirements the conversion cannot satisfy. */
   values?: Data;
+  /** Paths of other notes that may stop conforming. */
+  accept?: string[];
+}
+/** What a re-typing changes for the worse on another note: a new finding, or a link that its field no longer admits. */
+export interface AffectedNote {
+  /** The path before the re-typing. */
+  path: string;
+  severity: Severity;
+  rule: string;
+  field?: string;
+  message: string;
 }
 export interface RetypePlan {
   path: string;
@@ -48,11 +61,13 @@ export interface RetypePlan {
   unresolved: RetypeIssue[];
   /** Notes that move with a path change, the re-typed note first (RT-9, ER-13). */
   moves: Array<{ from: string; to: string }>;
-  /** Links rewritten per written note when the path changes (RT-9, ER-7 to ER-10). */
+  /** Links rewritten per written note, because the path or the type changes (RT-9, ER-7 to ER-10). */
   rewrites: Array<{ path: string; links: number }>;
   /** The note as it would be written; absent when the plan cannot be applied. */
   content?: string;
-  /** The atomic write of a path change: every move and link rewrite (RT-12, ER-14). */
+  /** What gets worse on other notes. Each error needs a decision: change that note first, or accept it. */
+  affected: AffectedNote[];
+  /** The atomic write: the note, every move, and every link rewrite (RT-12, ER-14). */
   edit?: EditPlan;
 }
 
@@ -80,6 +95,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     unresolved: [],
     moves: [],
     rewrites: [],
+    affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   const target = model.schemas.get(to);
@@ -238,21 +254,15 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   plan.targetPath = resolved.path;
 
   plan.content = `---\n${stringify(frontmatter, { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
-  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, unresolved);
+  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, options.accept ?? [], unresolved);
   if (plan.unresolved.length) delete plan.content;
   return plan;
 }
 
-/** Apply a plan with no unresolved requirements; the old file is replaced in one rename (RT-12). */
+/** Apply a plan with no unresolved requirements, all or nothing (RT-12). */
 export function applyRetype(collectionRoot: string, plan: RetypePlan): void {
-  if (plan.unresolved.length || plan.content === undefined) throw new Error("The re-typing plan has unresolved requirements");
-  if (plan.edit) return applyEdit(collectionRoot, plan.edit);
-  const target = join(collectionRoot, plan.targetPath);
-  mkdirSync(dirname(target), { recursive: true });
-  const temporary = `${target}.typedmark-retype`;
-  writeFileSync(temporary, plan.content);
-  renameSync(temporary, target);
-  if (plan.targetPath !== plan.path) rmSync(join(collectionRoot, plan.path));
+  if (plan.unresolved.length || !plan.edit) throw new Error("The re-typing plan has unresolved requirements");
+  applyEdit(collectionRoot, plan.edit);
 }
 
 function preservationBlock(entries: PreservedEntry[]): string {
@@ -262,27 +272,100 @@ function preservationBlock(entries: PreservedEntry[]): string {
   return `${fence}${BLOCK_INFO}\n${yaml}${fence}\n`;
 }
 
-function stageAndValidate(root: string, schemaDirectory: string, plan: RetypePlan, unresolved: (rule: string, message: string) => void) {
+function stageAndValidate(
+  root: string,
+  schemaDirectory: string,
+  plan: RetypePlan,
+  before: CollectionModel,
+  accept: string[],
+  unresolved: (rule: string, message: string) => void,
+) {
   const stage = mkdtempSync(join(tmpdir(), "typedmark-retype-"));
   try {
     cpSync(root, stage, { recursive: true, filter: (source) => !source.split(/[\\/]/u).includes(".git") });
     writeFileSync(join(stage, plan.path), plan.content!);
     // A path change is an edit-planner rename of the re-typed note: dependents move and links are rewritten (RT-9, ER-7 to ER-14).
-    if (plan.targetPath !== plan.path) {
-      const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath });
-      for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
-      if (edit.unresolved.length) return;
-      applyEdit(stage, edit);
-      Object.assign(plan, { edit, moves: edit.moves, rewrites: edit.rewrites });
-      plan.content = edit.files.find((file) => file.path === plan.targetPath)?.content ?? plan.content;
-    }
-    const report = validateCollection({ collectionRoot: stage, schemaDirectory, mode: "instantiated_collection" });
-    for (const result of report.results) {
-      if (result.severity === "error" && result.path === plan.targetPath) unresolved(result.rule_id, `${result.code}: ${result.message}`);
-    }
+    // Without one, a link of another note can still need its full path, because the note has another type now (ER-10).
+    const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before });
+    for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
+    if (edit.unresolved.length) return;
+    const written = edit.files.find((file) => file.path === plan.targetPath);
+    if (written) plan.content = written.content;
+    else edit.files.push({ path: plan.targetPath, content: plan.content! });
+    applyEdit(stage, edit);
+    Object.assign(plan, { edit, moves: edit.moves, rewrites: edit.rewrites });
+    const validate = (collectionRoot: string) => validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results;
+    const results = validate(stage);
+    for (const { path, severity, rule_id, code, message } of results)
+      if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);
+    const others = results.filter(({ path, severity }) => path !== plan.targetPath && severity !== "info");
+    if (others.length) plan.affected = addedFindings(validate(root), others, edit.moves);
+    // A name that its field no longer admits stops resolving, and the note still conforms (FDR-162, FDR-163).
+    const reported = new Set(plan.affected.map(({ path, field }) => JSON.stringify([path, field?.split(/[.[]/u)[0]])));
+    plan.affected.push(...lostLinks(before, plan).filter(({ path, field }) => !reported.has(JSON.stringify([path, field]))));
+    const accepted = new Set(accept.map((path) => path.normalize("NFC")));
+    for (const { path, severity, rule, field, message } of plan.affected)
+      if (severity === "error" && !accepted.has(path.normalize("NFC")))
+        unresolved(rule, `${path}${field ? `, ${field}` : ""}: ${message}. Change that note first, or accept this`);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
+}
+
+/** The findings of `after` without a counterpart in `before`, on the path that each note has before the moves. */
+function addedFindings(before: ValidationResult[], after: ValidationResult[], moves: RetypePlan["moves"]): AffectedNote[] {
+  const origin = new Map(moves.map(({ from, to }) => [to, from]));
+  // A message can name a path that changes, so it does not make a finding new.
+  const key = ({ message: _, fix: __, ...rest }: ValidationResult) => JSON.stringify(Object.entries(rest).sort());
+  const known = new Map<string, string[]>();
+  for (const result of before) {
+    const messages = known.get(key(result));
+    if (messages) messages.push(result.message);
+    else known.set(key(result), [result.message]);
+  }
+  const without = (results: ValidationResult[], same: (known: string, message: string) => boolean) =>
+    results.filter((result) => {
+      const messages = known.get(key(result)) ?? [];
+      const index = messages.findIndex((message) => same(message, result.message));
+      if (index >= 0) messages.splice(index, 1);
+      return index < 0;
+    });
+  // Equal messages pair up first, so that the finding that is left is the new one.
+  const changed = without(
+    after.map((result) => ({ ...result, path: origin.get(result.path) ?? result.path })),
+    (message, other) => message === other,
+  );
+  return without(changed, () => true).map(({ path, severity, rule_id, field, code, message }) => ({
+    path,
+    severity,
+    rule: rule_id,
+    ...(field === undefined ? {} : { field }),
+    message: `${code}: ${message}`,
+  }));
+}
+
+/** Links of other notes that reach the note now, in fields that do not admit its new type. */
+function lostLinks(model: CollectionModel, plan: RetypePlan): AffectedNote[] {
+  const reaches = (source: string, { link, targets }: FieldLink) => {
+    try {
+      const resolution = resolveNoteLink(link, source, model, admittedBy(model, targets));
+      return resolution.kind === "note" && resolution.path === plan.path;
+    } catch {
+      return false;
+    }
+  };
+  return model.notes.flatMap((note) =>
+    note.path === plan.path
+      ? []
+      : Object.entries(note.stored).flatMap(([field, value]): AffectedNote[] => {
+          const lost = storedLinks({ [field]: value }, note.fields).find(
+            (entry) => entry.targets && !entry.targets.some((type) => matchesNoteType(model.schemas, plan.to, type)) && reaches(note.path, entry),
+          );
+          if (!lost) return [];
+          const message = `the link to ${lost.link.target} would no longer reach ${plan.path}, because the field admits ${lost.targets!.join(", ")} and not ${plan.to}`;
+          return [{ path: note.path, severity: "error", rule: "ER-10", field, message }];
+        }),
+  );
 }
 
 function range(start: number, end: number): number[] {
