@@ -504,4 +504,6 @@ The checked-in [0.1.0 evidence](evidence/0.1.0/README.md) records the exact
 specification and adapter revisions used for the current conformance run.
 Each rule that the validator can report has a golden vector in the specification, or a
 reason in `tests/rule-coverage.test.ts`. See the
-[rule coverage decision](docs/decisions/065-rule-coverage.md).
+[rule coverage decision](docs/decisions/065-rule-coverage.md). Where a finding and the text
+did not agree, the text decided: see the
+[findings decision](docs/decisions/066-findings-cite-the-text.md).

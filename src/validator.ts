@@ -13,7 +13,7 @@ import {
   expandObjectDefaults,
   fullPattern,
   validateFieldValue,
-  validateManagedFieldConstraints,
+  managedFieldFailures,
   type FieldDefinition,
 } from "./field-values";
 import { aliasValueFailure, noteFieldDefinitions, type CollectionModel, type CollectionNote, type ManagedNote } from "./collection-model";
@@ -280,6 +280,10 @@ export function readCollectionModel(
   }
 
   const schemaArtifacts = loadArtifacts(join(root, metadataDirectory, "schemas"), root, "invalid_note_type_schema", "CM-538", results, config);
+  // The rule is for a Core Profile collection, which requires no optional contract (CR-19). A collection that requires one
+  // can hold reusable parts only.
+  if (mode !== "system_definition" && !schemaArtifacts.length && !Object.keys(requiredExtensions).length)
+    add(results, config, "invalid_collection_configuration", "typedmark.md", "FND-76", "The collection declares no concrete note-type schema");
   const propertySets = new Map<string, Data>();
   const propertySetIssues = new Map<string, SchemaIssue>();
   const checkVersion = (data: Data, path: string): SchemaIssue | undefined => {
@@ -605,7 +609,8 @@ export function readCollectionModel(
   // CR-14: a definition declares cardinality; its scaffold is not live notes.
   // Declaration validity is checked above, and imports validate actual counts
   // against the materialized target in instantiated_collection mode.
-  if (mode !== "system_definition" && (!associationIssue || notes.length === 0)) validateCounts(effectiveNotes, concreteSchemas, config, results);
+  if (mode !== "system_definition" && (!associationIssue || notes.length === 0))
+    validateCounts(effectiveNotes, concreteSchemas, metadataDirectory, config, results);
   for (const finding of validateRelationships(model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results)))) {
     add(results, config, finding.code, finding.path, finding.rule_id, finding.message, {
       note_type: finding.note_type,
@@ -818,11 +823,17 @@ function validateTemplate(
   blockedPaths?: ReadonlySet<string>,
 ) {
   const selected = resolveTemplate(root, metadataDirectory, noteType, schema, overrideFile, blockedPaths);
+  const misplaced = selected.kind === "invalid" && ["NTS-45", "NTS-47"].includes(selected.rule);
+  // The scaffold names its own path, so it has its own finding, also when the schema names the same one.
+  if (misplaced && overrideFile !== undefined) add(results, config, "invalid_system", "typedmark.md", "SCE-16", selected.message, { note_type: noteType });
   if (selected.kind === "derived" || templates.some((template) => template.path === selected.path && template.noteType === noteType)) return;
   const context = { path: selected.path, version: schema.specification_version, noteType, canonical: overrideFile === undefined };
   if (selected.kind === "invalid") {
     templates.push({ ...context, stored: {}, body: "", available: false });
-    add(results, config, "invalid_template", selected.path, selected.rule, selected.message);
+    // A path that breaks the rules for template.file is an error of the schema or scaffold that uses it (CM-538, SCE-16).
+    if (!misplaced) add(results, config, "invalid_template", selected.path, selected.rule, selected.message);
+    else if (overrideFile === undefined)
+      add(results, config, "invalid_note_type_schema", `${metadataDirectory}/schemas/${noteType}.md`, selected.rule, selected.message);
     return;
   }
   const template = selected.document;
@@ -894,8 +905,11 @@ function validateNote(
         );
       continue;
     }
-    const failure = validateManagedFieldConstraints(value, definition, config.timezone ?? "UTC", config.vocabularies);
-    if (failure) add(results, config, "invalid_field_value", path, failure.rule, `${name} ${failure.message}`, { note_type: noteType, field: name }, schema);
+    for (const failure of managedFieldFailures(value, definition, config.timezone ?? "UTC", config.vocabularies)) {
+      const field = [name, ...failure.path].join(".");
+      const code = failure.rule === "MN-98" ? "missing_declared_field" : failure.rule === "MN-99" ? "missing_required_field" : "invalid_field_value";
+      add(results, config, code, path, failure.rule, `${field} ${failure.message}`, { note_type: noteType, field }, schema);
+    }
     const aliasFailure = name === "aliases" ? aliasValueFailure(value) : undefined;
     if (aliasFailure) add(results, config, "invalid_field_value", path, aliasFailure.rule, aliasFailure.message, { note_type: noteType, field: name }, schema);
   }
@@ -1059,12 +1073,14 @@ function validateUniqueness(notes: ManagedNote[], schemas: Map<string, Data>, co
   }
 }
 
-function validateCounts(notes: Array<{ noteType: string }>, schemas: Map<string, Data>, config: Data, results: ValidationResult[]) {
+function validateCounts(notes: Array<{ noteType: string }>, schemas: Map<string, Data>, metadataDirectory: string, config: Data, results: ValidationResult[]) {
   for (const [noteType, schema] of schemas) {
     if (!schema.count) continue;
     const count = notes.filter((note) => note.noteType === noteType).length;
     if ((schema.count.min !== undefined && count < schema.count.min) || (schema.count.max !== undefined && count > schema.count.max)) {
-      add(results, config, "invalid_note_count", ".", "NTS-71", `${noteType} has ${count} managed notes`, { note_type: noteType });
+      add(results, config, "invalid_note_count", `${metadataDirectory}/schemas/${noteType}.md`, "NTS-71", `${noteType} has ${count} managed notes`, {
+        note_type: noteType,
+      });
     }
   }
 }

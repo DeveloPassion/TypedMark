@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { CollectionModel, ManagedNote } from "./collection-model";
-import { validateFieldValue, type FieldDefinition } from "./field-values";
+import { boundRule, validateFieldValue, type FieldDefinition } from "./field-values";
 import { parseNoteLink, resolveNoteLink } from "./note-links";
 import { validateRelationships, type RelationshipFinding } from "./relationships";
 import { matchesNoteType } from "./reuse";
@@ -160,9 +160,13 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
       }
       const failure = lowered(model, "invalid_field_value") ? undefined : validateFieldValue(value, definition, timezone, model.config.vocabularies);
       if (!failure) continue;
+      // The bound can be the one of the list or of its links.
+      const [below, above] = (["min", "max"] as const).map(
+        (bound) => new Set([definition, definition.items ?? definition].map(({ type }) => boundRule(type, bound))),
+      ) as [Set<string>, Set<string>];
       // A bound that the note already missed stops only an edit that moves further away from it.
       const grows = listed(value).length - listed(owner.values[field]).length;
-      const worse = (failure.rule === "FDR-193" && grows > 0) || (failure.rule === "FDR-187" && grows < 0);
+      const worse = (above.has(failure.rule) && grows > 0) || (below.has(failure.rule) && grows < 0);
       if (worse || validateFieldValue(owner.values[field], definition, timezone, model.config.vocabularies)?.rule !== failure.rule)
         refuse(failure.rule, `${path}: ${field} ${failure.message}`);
     }

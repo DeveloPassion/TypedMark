@@ -9,23 +9,13 @@ const golden = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/fix
 const NOT_SHOWN: Record<string, string[]> = {
   "the fixture gate of the specification rejects the artifact, so its shape is tested there": [
     ...["CM-1", "CM-146", "CM-150", "CM-152", "CM-153", "CM-242", "CM-243", "CM-279", "CM-410", "CM-413", "CM-496", "CM-499"],
-    ...["CM-534", "CM-537", "CM-538", "EXT-2", "EXT-4", "EXT-6", "FND-5", "NTS-4", "RHT-67"],
+    ...["CM-534", "CM-537", "CM-538", "EXT-2", "EXT-4", "EXT-6", "FND-5", "FND-76", "NTS-4", "QRY-2", "RHT-67"],
     ...["SCE-95", "SCE-96", "SCE-97", "SCE-98", "SCE-101", "SCE-102"],
   ],
   "another check reports the case first": ["CM-301", "FDR-7", "FDR-29", "FDR-142", "FND-71", "NTS-47"],
   "it needs a collection that changes during the read": ["CM-305"],
   "it needs two folder names that some file systems cannot keep apart": ["CM-24"],
-  "the text and the validator do not agree yet (issues 63 to 66 and TypedMarkSpecification 216)": [
-    "CM-307",
-    "FND-76",
-    "NTS-45",
-    "NTS-71",
-    "QRY-2",
-    "RHT-163",
-    "RHT-185",
-    "RHT-190",
-    "RHT-213",
-  ],
+  "the text and the validator do not agree yet (TypedMarkSpecification 216)": ["FDR-22", "FDR-24", "RHT-163", "RHT-185", "RHT-190"],
 };
 
 /** The rule identifiers in the modules that validation and queries load. Comments do not count. */

@@ -26,6 +26,8 @@ export interface ExtractedNoteLink extends ParsedNoteLink {
 }
 export class NoteLinkError extends Error {
   field?: string;
+  /** The relationship that the link could be, when the schema of its target cannot be resolved. */
+  relationship?: { kind: RelationshipKind; type: string };
   constructor(
     readonly rule_id: string,
     message: string,
@@ -358,6 +360,10 @@ export interface RelationshipGraph {
   fieldTargets: Map<string, Map<string, Set<string>>>;
   failures: Map<string, NoteLinkError[]>;
 }
+/** Whether a note of a type whose schema cannot be resolved may satisfy one of the types: its ancestors are then not certain. */
+export const mayMatch = (model: CollectionModel, actual: string, types: string[]) =>
+  types.some((type) => matchesNoteType(model.schemas, actual, type) || model.schemas.get(type)?.abstract === true);
+
 export function buildRelationshipGraph(model: CollectionModel, matchesType: (actual: string, requested: string) => boolean): RelationshipGraph {
   const graph: RelationshipGraph = { targets: new Map(), fieldTargets: new Map(), failures: new Map() };
   const managed = new Map(model.notes.map((note) => [note.path, note]));
@@ -385,7 +391,11 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
       }
       const target = managed.get(resolved.path);
       const targetIssue = target && model.schemaIssues?.get(target.noteType);
-      if (targetIssue) throw new NoteLinkError("CM-308", targetIssue.message, targetIssue);
+      if (targetIssue) {
+        // A type that the note does not declare gives no relationship (RHT-27).
+        const possible = !!kind && mayMatch(model, target.noteType, Object.keys(schema.relationships?.[kind]?.allowed_note_types ?? {}));
+        throw Object.assign(new NoteLinkError("CM-308", targetIssue.message, targetIssue), possible ? { relationship: { kind, type: target.noteType } } : {});
+      }
       if (allowed && (!target || !allowed(target))) throw new NoteLinkError("FDR-160", "Link target does not satisfy its field targets");
       if (!target || !kind || target.values.deleted === true) return;
       if (fieldName) fieldEdges.set(fieldName, (fieldEdges.get(fieldName) ?? new Set()).add(target.path));

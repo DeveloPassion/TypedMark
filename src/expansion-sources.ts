@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { CollectionModel, CollectionNote, ManagedNote } from "./collection-model";
-import { parseNoteLink, resolveNoteLink, buildRelationshipGraph, type RelationshipGraph } from "./note-links";
+import { mayMatch, parseNoteLink, resolveNoteLink, buildRelationshipGraph, type RelationshipGraph } from "./note-links";
 import { analyzeQuery, evaluateQueryWithColumns, parseQuery, QueryError, requireSchemaModel, usesContextNote } from "./query-engine";
 import { matchesNoteType } from "./reuse";
 import { compareUnicodeCodePoints } from "./order";
@@ -124,17 +124,24 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
         requireSchemaModel(model, type);
       }
       graph ??= buildRelationshipGraph(model, (actual, requested) => matchesNoteType(model.schemas, actual, requested));
-      const failures = source.direction === "inbound" ? [...graph.failures.values()].flat() : (graph.failures.get(note.path) ?? []);
-      if (failures.length) {
-        const failure = failures.find((failure) => failure.schemaIssue?.kind === "unavailable") ?? failures[0]!;
-        const issue = failure.schemaIssue;
-        if (issue?.kind === "unavailable")
+      // A link that resolves to nothing gives no relationship (RHT-34), so it leaves the other targets in place.
+      // Only a schema that cannot be resolved hides one: the schema of a linked note, or of a note that might link here.
+      const wanted = (type: string) => !source.target_note_types || mayMatch(model, type, source.target_note_types);
+      const issues =
+        source.direction === "inbound"
+          ? model.notes.flatMap((candidate) => (wanted(candidate.noteType) && model.schemaIssues?.get(candidate.noteType)) || [])
+          : (graph.failures.get(note.path) ?? []).flatMap(({ schemaIssue, relationship }) =>
+              schemaIssue && relationship && relationship.kind === source.relationship && wanted(relationship.type) ? [schemaIssue] : [],
+            );
+      if (issues.length) {
+        const issue = issues.find((issue) => issue.kind === "unavailable") ?? issues[0]!;
+        if (issue.kind === "unavailable")
           throw new QueryError(
             "RHT-163",
             issue.message,
             issue.extension ? { extension: issue.extension } : { specificationVersion: issue.specificationVersion!, path: issue.path },
           );
-        throw new ExpansionError("RHT-163", failure.message);
+        throw new ExpansionError("RHT-163", issue.message);
       }
       let selected: ManagedNote[] =
         source.direction === "inbound"

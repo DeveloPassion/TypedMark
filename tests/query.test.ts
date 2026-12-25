@@ -169,6 +169,9 @@ test("requires an explicit supported operation contract and leaves collection fi
   const before = readFileSync(join(root, "typedmark.md"));
   expect(() =>
     queryCollection({ collectionRoot: root, schemaDirectory, queryVersion: "0.2.0", query: { specification_version: "0.1.0", select: [pathColumn] } }),
+  ).toThrow("EXT-19");
+  expect(() =>
+    queryCollection({ collectionRoot: root, schemaDirectory, queryVersion: "latest", query: { specification_version: "0.1.0", select: [pathColumn] } }),
   ).toThrow("QRY-2");
   run(root);
   expect(readFileSync(join(root, "typedmark.md"))).toEqual(before);

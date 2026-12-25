@@ -224,7 +224,7 @@ test("nothing is written when the other side cannot take the change (ER-14)", ()
   const full = collection(notes, { projectRelations: { contains: { allowed_note_types: { task: { max: 1 } } } } });
   expect(plan(full, "Tasks/B.md", { project: "[[P]]" })).toMatchObject({ unresolved: [{ rule: "RHT-31" }], files: [] });
   const short = collection(notes, { project: { tasks: list(["task"], { relationship_kind: "contains", inverse: "project", max: 1 }) } });
-  expect(plan(short, "Tasks/B.md", { project: "[[P]]" })).toMatchObject({ unresolved: [{ rule: "FDR-193" }], files: [] });
+  expect(plan(short, "Tasks/B.md", { project: "[[P]]" })).toMatchObject({ unresolved: [{ rule: "FDR-192" }], files: [] });
   expect(plan(short, "Projects/P.md", { tasks: ["[[A]]", "[[C]]"] }).unresolved[0]).toMatchObject({ rule: "RHT-299" });
   // The collection lowered the finding, so it does not stop the edit.
   const relaxed = collection(notes, {

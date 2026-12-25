@@ -244,6 +244,8 @@ export function analyzeQuery(model: CollectionModel, query: Descriptor): QueryAn
     (result) =>
       result.severity === "error" &&
       result.path === "typedmark.md" &&
+      // The configuration is resolved when only a concrete type is absent; no type is then admitted.
+      result.rule_id !== "FND-76" &&
       ["invalid_collection_configuration", "unsupported_specification_version"].includes(result.code),
   );
   if (invalid)
@@ -299,7 +301,8 @@ export function analyzeQuery(model: CollectionModel, query: Descriptor): QueryAn
         try {
           fullPattern(String(predicate.value));
         } catch {
-          fail("CM-339", "Invalid Unicode regular expression");
+          // CM-339 covers field predicates; a path pattern follows the common rule for patterns.
+          fail(predicate.kind === "path" ? "FND-31" : "CM-339", "Invalid Unicode regular expression");
         }
       }
     }
@@ -360,6 +363,17 @@ export function analyzeQuery(model: CollectionModel, query: Descriptor): QueryAn
   return { columns: columnDefinitions, admittedTypes: concreteTypes, usedTypes, evaluation: queryCompleteness(model, query, usedTypes) };
 }
 
+/** The code and rule that explain a link failure; an uninterpreted schema is not an invalid link. */
+function linkRule(failure: NoteLinkError, model: CollectionModel): { code: string; rule_id: string } {
+  if (failure.schemaIssue?.kind === "unavailable")
+    return failure.schemaIssue.extension
+      ? model.report.required_extensions[failure.schemaIssue.extension]
+        ? { code: "unsupported_extension", rule_id: "EXT-19" }
+        : { code: "invalid_extension_declaration", rule_id: "EXT-16" }
+      : { code: "unsupported_specification_version", rule_id: "FND-92" };
+  return { code: failure.rule_id.startsWith("FDR-") ? "invalid_field_value" : "invalid_note_link", rule_id: failure.rule_id };
+}
+
 function queryCompleteness(model: CollectionModel, query: Descriptor, usedTypes: ReadonlySet<string>): "complete" | "incomplete" {
   return query.specification_version === "0.1.0" &&
     model.config.specification_version === "0.1.0" &&
@@ -417,8 +431,7 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
     message: result.message,
   });
   const linkReason = (failure: NoteLinkError): LeftOutReason => ({
-    code: failure.rule_id.startsWith("FDR-") ? "invalid_field_value" : "invalid_note_link",
-    rule_id: failure.rule_id,
+    ...linkRule(failure, model),
     ...(failure.field ? { field: failure.field } : {}),
     // The error message starts with its rule ID; the reason carries the rule separately.
     message: failure.message.replace(`${failure.rule_id}: `, ""),
@@ -474,26 +487,13 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
 
   let graph = graphs.get(model);
   if (!graph) graphs.set(model, (graph = buildRelationshipGraph(model, matchesType)));
-  const graphFailure = (failure: NoteLinkError): never => {
-    const issue = failure.schemaIssue;
-    fail(
-      "CM-307",
-      failure.message,
-      issue?.kind !== "unavailable"
-        ? undefined
-        : issue.extension
-          ? { extension: issue.extension }
-          : { specificationVersion: issue.specificationVersion!, path: issue.path },
-    );
-  };
   const byPath = new Map(model.notes.map((note) => [note.path, note]));
-  // An unresolvable schema still fails the query (CM-308); a note's own values or links only leave it out (CM-619).
+  // An unresolvable schema of an admitted type still fails the query (CM-308). A note's own values or links only leave it
+  // out (CM-619), also when a link reaches a note whose schema this tool cannot interpret.
   const usable = (note: ManagedNote): boolean => {
     usedTypes.add(note.noteType);
     requireSchemaModel(model, note.noteType);
     const failures = graph.failures.get(note.path) ?? [];
-    const unavailable = failures.find((failure) => failure.schemaIssue?.kind === "unavailable");
-    if (unavailable) graphFailure(unavailable);
     const problems = note.problems.filter((problem) => ["invalid_field_value", "missing_required_field", "missing_declared_field"].includes(problem.code));
     if (failures.length || problems.length) {
       leaveOut(note.path, [...problems.map(reasonOf), ...failures.map(linkReason)]);
@@ -534,11 +534,7 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
       let related: ManagedNote[];
       if (predicate.direction === "inbound") {
         // Notes whose links cannot be resolved might point here; they are left out of the traversal (CM-619).
-        for (const [path, failures] of graph.failures) {
-          const unavailable = failures.find((failure) => failure.schemaIssue?.kind === "unavailable");
-          if (unavailable) graphFailure(unavailable);
-          leaveOut(path, failures.map(linkReason));
-        }
+        for (const [path, failures] of graph.failures) leaveOut(path, failures.map(linkReason));
         related = model.notes.filter((source) => graph.targets.get(source.path)?.[predicate.relationship].has(note.path));
       } else related = [...(graph.targets.get(note.path)?.[predicate.relationship] ?? [])].map((path) => byPath.get(path)!);
       if (predicate.context_note === true) related = related.filter((target) => target.path === contextNote);

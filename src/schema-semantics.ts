@@ -71,11 +71,14 @@ export function validateReusableBlocks(schema: Data, schemas: Map<string, Data>,
       }
     }
   }
-  const required = (schema.headings?.required_h2 ?? []).map((heading: string) => heading.normalize("NFC"));
-  const optional = (schema.headings?.optional_h2 ?? []).map((heading: string) => heading.normalize("NFC"));
+  // A property set keeps its authored entries, which are texts or mappings with a text (RHT-301).
+  const headingTexts = (entries: Array<string | { text: string }> = []) =>
+    entries.map((entry) => (typeof entry === "string" ? entry : entry.text).normalize("NFC"));
+  const required = headingTexts(schema.headings?.required_h2);
+  const optional = headingTexts(schema.headings?.optional_h2);
   if (new Set(required).size !== required.length || new Set(optional).size !== optional.length)
     fail("RHT-285", "Heading entries are not unique under string equality");
-  if (required.some((heading: string) => optional.includes(heading))) fail("RHT-286", "Required and optional headings overlap");
+  if (required.some((heading) => optional.includes(heading))) fail("RHT-286", "Required and optional headings overlap");
   const capture = schema.headings?.capture_h2;
   if (typeof capture === "string" && ![...required, ...optional].includes(capture.normalize("NFC")))
     fail("RHT-302", `capture_h2 ${capture} is not a declared H2 heading`);

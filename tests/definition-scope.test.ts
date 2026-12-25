@@ -165,7 +165,7 @@ test.each([{ declared: false }, { declared: true }])("note-only tracking receipt
 
   expectInstanceFindings(root, [
     declared
-      ? { code: "invalid_template_region", path: "Notes/Existing.md", rule_id: "RHT-213" }
+      ? { code: "invalid_template_region", path: "Notes/Existing.md", rule_id: "MN-290" }
       : { code: "invalid_extension_declaration", path: "Notes/Existing.md", extension: "typedmark:template-tracking" },
   ]);
   expectDefinition(root, extensions);

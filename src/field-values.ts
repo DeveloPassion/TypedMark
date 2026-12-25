@@ -42,6 +42,18 @@ export interface ValueFailure {
   message: string;
 }
 
+/** A failure inside a value; `path` names the declared children that lead to it, without list positions (CR-38). */
+export interface FieldFailure extends ValueFailure {
+  path: string[];
+}
+
+const isSized = (type: FieldType) => ["text", "link", "list", "tags"].includes(type);
+/** The rule that a bound breaks: string lengths, item counts, and values have their own ones. */
+export function boundRule(type: FieldType, bound: "min" | "max"): string {
+  const [length, count, stored] = bound === "min" ? ["FDR-185", "FDR-186", "FDR-187"] : ["FDR-191", "FDR-192", "FDR-193"];
+  return type === "text" || type === "link" ? length : isSized(type) ? count : stored;
+}
+
 export function isMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) && [null, Object.prototype].includes(Object.getPrototypeOf(value));
 }
@@ -144,7 +156,7 @@ export function classifyConversion(source: FieldDefinition, target: FieldDefinit
 }
 
 export function validateFieldValue(value: unknown, definition: FieldDefinition, timezone: string, vocabularies: Vocabularies = {}): ValueFailure | undefined {
-  return validateValue(value, definition, timezone, vocabularies, "standalone");
+  return first(valueFailures(value, definition, timezone, vocabularies, "standalone"));
 }
 
 /** CM-54: the managed-note graph owns note-link syntax and resolution findings. */
@@ -154,34 +166,59 @@ export function validateManagedFieldConstraints(
   timezone: string,
   vocabularies: Vocabularies = {},
 ): ValueFailure | undefined {
-  return validateValue(value, definition, timezone, vocabularies, "managed_note");
+  return first(managedFieldFailures(value, definition, timezone, vocabularies));
+}
+
+/** At most one failure for the field itself and for each declared child, so each one is reported on its own field (CR-38). */
+export function managedFieldFailures(value: unknown, definition: FieldDefinition, timezone: string, vocabularies: Vocabularies = {}): FieldFailure[] {
+  return valueFailures(value, definition, timezone, vocabularies, "managed_note");
 }
 
 /** RHT-77/78: unresolved starter placeholders are not persisted note values. */
+export function templateValueFailures(value: unknown, definition: FieldDefinition, timezone: string, vocabularies: Vocabularies = {}): FieldFailure[] {
+  return valueFailures(expandObjectDefaults(value, definition), definition, timezone, vocabularies, "template");
+}
+
 export function validateTemplateValue(
   value: unknown,
   definition: FieldDefinition,
   timezone: string,
   vocabularies: Vocabularies = {},
 ): ValueFailure | undefined {
-  return validateValue(expandObjectDefaults(value, definition), definition, timezone, vocabularies, "template");
+  return first(templateValueFailures(value, definition, timezone, vocabularies));
+}
+
+function first([failure]: FieldFailure[]): ValueFailure | undefined {
+  return failure && { rule: failure.rule, message: failure.path.length ? `${failure.path.join(".")} ${failure.message}` : failure.message };
 }
 
 export function isTemplatePlaceholder(value: unknown, definition: FieldDefinition): boolean {
   return value === null || (value === "" && ["text", "link"].includes(definition.type));
 }
 
-function validateValue(
+const TAG = fullPattern("[\\p{L}\\p{N}_][\\p{L}\\p{N}_-]*(?:/[\\p{L}\\p{N}_][\\p{L}\\p{N}_-]*)*");
+function tagsFailure(value: unknown): ValueFailure | undefined {
+  if (!Array.isArray(value) || value.some((tag) => typeof tag !== "string")) return { rule: "FDR-21", message: "must be a sequence of tag strings" };
+  const tags = value.map((tag: string) => tag.normalize("NFC"));
+  for (const tag of tags) {
+    if (tag === "") return { rule: "FDR-22", message: "must not contain an empty tag" };
+    if (tag.startsWith("#")) return { rule: "FDR-24", message: `must not contain a leading # in ${tag}` };
+    if (!TAG.test(tag)) return { rule: "FDR-23", message: `contains ${tag}, which does not follow the tag grammar` };
+  }
+  if (new Set(tags).size !== tags.length) return { rule: "FDR-26", message: "must not contain a tag twice" };
+}
+
+function valueFailures(
   value: unknown,
   definition: FieldDefinition,
   timezone: string,
   vocabularies: Vocabularies,
   context: "standalone" | "template" | "managed_note",
-): ValueFailure | undefined {
-  const fail = (rule: string, message: string): ValueFailure => ({ rule, message });
+): FieldFailure[] {
+  const fail = (rule: string, message: string): FieldFailure[] => [{ rule, message, path: [] }];
   const template = context === "template";
-  if (template && isTemplatePlaceholder(value, definition)) return;
-  if (value === null) return definition.nullable === true ? undefined : fail("MN-99", "is not nullable");
+  if (template && isTemplatePlaceholder(value, definition)) return [];
+  if (value === null) return definition.nullable === true ? [] : fail("MN-99", "is not nullable");
   const type = definition.type;
   const rules: Record<FieldType, string> = {
     text: "FDR-8",
@@ -215,14 +252,12 @@ function validateValue(
     case "list":
       valid = Array.isArray(value);
       break;
-    case "tags":
-      valid =
-        Array.isArray(value) &&
-        value.every(
-          (tag) => typeof tag === "string" && fullPattern("[\\p{L}\\p{N}_][\\p{L}\\p{N}_-]*(?:/[\\p{L}\\p{N}_][\\p{L}\\p{N}_-]*)*").test(tag.normalize("NFC")),
-        ) &&
-        new Set(value.map((tag: string) => tag.normalize("NFC"))).size === value.length;
+    case "tags": {
+      const failure = tagsFailure(value);
+      if (failure) return fail(failure.rule, failure.message);
+      valid = true;
       break;
+    }
     case "object":
       valid = isMapping(value);
       break;
@@ -235,6 +270,12 @@ function validateValue(
           valid = valid && fullPattern("\\d{4}-\\d{2}-\\d{2}").test(String(value)) && Temporal.PlainDate.from(String(value)).toString() === value;
         else if (type === "datetime") {
           valid = valid && fullPattern("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:\\d{2})?").test(String(value));
+          if (valid && !/(?:Z|[+-]\d{2}:\d{2})$/u.test(String(value))) {
+            // A real date and time that the timezone skips or repeats breaks its own rule.
+            const floating = Temporal.PlainDateTime.from(String(value));
+            const [earlier, later] = (["earlier", "later"] as const).map((disambiguation) => floating.toZonedDateTime(timezone, { disambiguation }));
+            if (!earlier!.equals(later!)) return fail("FDR-283", "is in a daylight-saving gap or overlap and needs an offset");
+          }
           datetimeInstant(String(value), timezone);
         } else {
           const patterns: Record<string, string> = {
@@ -257,12 +298,16 @@ function validateValue(
   }
   if (!valid) return fail(rules[type], `must satisfy the ${type} value contract`);
   if (type === "list" && definition.items) {
-    for (const item of value as unknown[]) {
-      const failure = validateValue(item, definition.items, timezone, vocabularies, context);
-      if (failure) return failure;
-    }
+    const failures = new Map<string, FieldFailure>();
+    for (const item of value as unknown[])
+      for (const failure of valueFailures(item, definition.items, timezone, vocabularies, context)) {
+        const field = failure.path.join(".");
+        if (!failures.has(field)) failures.set(field, failure);
+      }
+    if (failures.size) return [...failures.values()];
   }
   if (type === "object") {
+    const failures: FieldFailure[] = [];
     for (const [name, child] of Object.entries(definition.fields ?? {})) {
       const object = value as Record<string, unknown>;
       if (template && !Object.hasOwn(object, name)) continue;
@@ -273,10 +318,10 @@ function validateValue(
           : child.nullable
             ? null
             : undefined;
-      if (effective === undefined) return fail("MN-98", `has no conforming value for ${name}`);
-      const failure = validateValue(effective, child, timezone, vocabularies, context);
-      if (failure) return failure;
+      if (effective === undefined) failures.push({ rule: "MN-98", message: "has no conforming effective value", path: [name] });
+      else for (const failure of valueFailures(effective, child, timezone, vocabularies, context)) failures.push({ ...failure, path: [name, ...failure.path] });
     }
+    if (failures.length) return failures;
     if (definition.not_empty && Object.keys(value as object).length === 0) return fail("FDR-171", "must not be empty");
   }
   if (definition.not_blank && !/\S/u.test(String(value))) return fail("FDR-176", "must not be blank");
@@ -298,12 +343,12 @@ function validateValue(
     definition.min !== undefined &&
     (temporal ? compareFieldValues(value, definition.min, definition, timezone) < 0 : Number(measured) < Number(definition.min))
   )
-    return fail("FDR-187", "is below the minimum");
+    return fail(boundRule(type, "min"), "is below the minimum");
   if (
     definition.max !== undefined &&
     (temporal ? compareFieldValues(value, definition.max, definition, timezone) > 0 : Number(measured) > Number(definition.max))
   )
-    return fail("FDR-193", "exceeds the maximum");
+    return fail(boundRule(type, "max"), "exceeds the maximum");
   const vocabulary = definition.allowed_values_from ? vocabularies[definition.allowed_values_from]?.values : undefined;
   if (definition.allowed_values_from && !vocabulary) return fail("FDR-205", "references an unknown vocabulary");
   const allowed = definition.allowed_values ?? vocabulary;
@@ -323,8 +368,9 @@ function validateValue(
           ),
       )
     )
-      return fail("FDR-198", "is not in the allowed values");
+      return fail(type === "list" ? "FDR-200" : type === "tags" ? "FDR-209" : "FDR-198", "is not in the allowed values");
   }
   if (Object.hasOwn(definition, "const_value") && !equalFieldValues(value, definition.const_value, definition, timezone))
     return fail("FDR-213", "does not equal const_value");
+  return [];
 }

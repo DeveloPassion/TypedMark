@@ -5,7 +5,7 @@ import { expansionSources, ExpansionError, validatePendingSource, validateSource
 import { NoteLinkError } from "./note-links";
 import { QueryError } from "./query-engine";
 import type { SchemaRegistry } from "./schema-registry";
-import type { TabularSource } from "./views";
+import { newerQuery, type TabularSource } from "./views";
 import type { ValidationResult } from "./types";
 
 type Data = Record<string, any>;
@@ -60,6 +60,7 @@ export function validateExpansions(model: CollectionModel, registry: SchemaRegis
     for (const marker of parsed.expansions) {
       const descriptor = structuredClone(marker.descriptor) as Data;
       const context = typeof descriptor.id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(descriptor.id) ? { expansion: descriptor.id } : {};
+      if (descriptor.source?.kind === "query" && newerQuery(descriptor.source.query)) incomplete = true;
       try {
         if (version !== "0.1.0") {
           const known = (value: unknown, keys: string[], prefix: string) => {

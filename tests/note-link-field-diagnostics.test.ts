@@ -171,7 +171,7 @@ test("note-link diagnostic routing retains independent regex, blank, length, and
     expect.objectContaining({ code: "invalid_field_value", field: "score", rule_id: "FDR-11" }),
     expect.objectContaining({ code: "invalid_field_value", field: "nonblank", rule_id: "FDR-176" }),
     expect.objectContaining({ code: "invalid_field_value", field: "restricted", rule_id: "FDR-181" }),
-    expect.objectContaining({ code: "invalid_field_value", field: "short", rule_id: "FDR-187" }),
+    expect.objectContaining({ code: "invalid_field_value", field: "short", rule_id: "FDR-185" }),
   ]);
   expect(report.valid).toBe(false);
 });

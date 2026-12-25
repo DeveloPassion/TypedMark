@@ -240,9 +240,11 @@ export const stageReader = (stage: string, schemaDirectory: string, blockedPaths
     { collectionRoot: stage, schemaDirectory, mode: "instantiated_collection", supportedExtensions: getCapabilities().extensions },
     { blockedPaths },
   );
-export function conformsBefore({ report }: CollectionModel, unresolved: Unresolved): boolean {
-  if (report.valid && report.evaluation === "complete") return true;
-  const first = report.results.find((result) => result.severity === "error");
+export function conformsBefore({ report, configurationIssue }: CollectionModel, unresolved: Unresolved): boolean {
+  // A collection that still has no concrete type can get its first one from the system (FND-76).
+  const errors = report.results.filter((result) => result.severity === "error" && (configurationIssue || result.rule_id !== "FND-76"));
+  if (!errors.length && report.evaluation === "complete") return true;
+  const first = errors[0];
   unresolved("SCE-119", `The collection does not conform before the update${first ? `: ${first.path}: ${first.message}` : ""}`);
   return false;
 }

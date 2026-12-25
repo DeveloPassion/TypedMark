@@ -1,4 +1,5 @@
 import {
+  boundRule,
   compareFieldValues,
   equalFieldValues,
   expandObjectDefaults,
@@ -28,7 +29,7 @@ export function validateFieldDefinition(definition: FieldDefinition, timezone: s
     const valueType: FieldDefinition = { type: item.type, format: item.format, nullable: item.nullable };
     for (const value of allowed) {
       const invalid = definition.type === "tags" ? validateFieldValue([value], { type: "tags" }, timezone) : validateFieldValue(value, valueType, timezone);
-      if (invalid) return fail("FDR-198", "Allowed value is incompatible with the declared field type");
+      if (invalid) return fail(definition.type === "list" ? "FDR-199" : "FDR-198", "Allowed value is incompatible with the declared field type");
     }
     if (
       allowed.some((value, index) =>
@@ -46,7 +47,7 @@ export function validateFieldDefinition(definition: FieldDefinition, timezone: s
   for (const bound of ["min", "max"] as const) {
     const value = definition[bound];
     if (value !== undefined && validateFieldValue(value, sized ? { type: "integer", min: 0 } : { type: definition.type, format: definition.format }, timezone))
-      return fail(bound === "min" ? "FDR-187" : "FDR-193", "Field bound does not conform to its type");
+      return fail(boundRule(definition.type, bound), "Field bound does not conform to its type");
   }
   if (definition.min !== undefined && definition.max !== undefined) {
     const compared = sized ? Number(definition.min) - Number(definition.max) : compareFieldValues(definition.min, definition.max, definition, timezone);

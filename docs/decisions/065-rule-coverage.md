@@ -23,7 +23,8 @@ A new rule in the validator thus asks for a vector in the specification, in the 
   repository, as in [decision 040](040-edits-and-renames.md).
 - An identifier that code builds from parts is not seen. The validator has none.
 - Rules on which the text and the validator do not agree yet have their own reason in the
-  list, and their own issues (#63 to #66 and DeveloPassion/TypedMarkSpecification#216).
+  list, and their own issue (DeveloPassion/TypedMarkSpecification#216). The first ones
+  (#63 to #66) are corrected in [decision 066](066-findings-cite-the-text.md).
 
 Two vectors need a tool without support for Views. This adapter does not run them and
 does not switch the support off to make them pass; see the

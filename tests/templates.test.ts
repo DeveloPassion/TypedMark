@@ -95,7 +95,9 @@ test("template placeholders are allowed recursively without excusing concrete ba
     },
   };
   expect(validateTemplateFields({ details: { title: "" }, links: [""] }, schema, {}, "note")).toEqual([]);
-  expect(validateTemplateFields({ details: { priority: "bad" } }, schema, {}, "note")).toEqual([expect.objectContaining({ rule: "RHT-80", field: "details" })]);
+  expect(validateTemplateFields({ details: { priority: "bad" } }, schema, {}, "note")).toEqual([
+    expect.objectContaining({ rule: "RHT-80", field: "details.priority" }),
+  ]);
 });
 
 test("template fields check Core identity, aliases, and undeclared nested properties", () => {

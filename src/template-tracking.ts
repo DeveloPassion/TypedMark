@@ -2,6 +2,7 @@ import { parseBodyRegions, type RegionRange } from "./body-regions";
 import { regionDigest, classifyRegion } from "./template-drift";
 import type { CollectionModel, CollectionNote } from "./collection-model";
 import type { ExpansionTemplate } from "./expansions";
+import type { ValueFailure } from "./field-values";
 import type { SchemaRegistry } from "./schema-registry";
 import type { ValidationResult } from "./types";
 
@@ -24,6 +25,17 @@ function crossingIndex(ranges: RegionRange[]) {
     if ((ends[low - 1] ?? -1) > region.line) return "RHT-192";
     if (sorted[low] && sorted[low]!.line < region.endLine) return "RHT-191";
   };
+}
+
+/** The rule that a stored receipt breaks (MN-288 to MN-291). */
+function receiptFailure(id: string, receipt: unknown): ValueFailure | undefined {
+  if (!slug(id)) return { rule: "MN-288", message: "A tracking receipt key must be a slug" };
+  const keys = isObject(receipt) ? Object.keys(receipt) : [];
+  if (!isObject(receipt) || keys.length !== 1 || !["baseline", "detached"].includes(keys[0]!))
+    return { rule: "MN-289", message: "A tracking receipt must have exactly either baseline or detached" };
+  if (keys[0] === "detached") return receipt.detached === true ? undefined : { rule: "MN-291", message: "detached must be true" };
+  if (typeof receipt.baseline !== "string" || !/^sha256:[0-9a-f]{64}(?![\s\S])/u.test(receipt.baseline))
+    return { rule: "MN-290", message: "baseline must be a lowercase SHA-256 digest" };
 }
 
 export function validateTemplateTracking(model: CollectionModel, registry: SchemaRegistry, templates: ExpansionTemplate[]) {
@@ -156,8 +168,9 @@ export function validateTemplateTracking(model: CollectionModel, registry: Schem
             });
             delete receipt[key];
           }
-      if (!slug(id) || registry.validate("template-tracking.schema.json", { [id]: receipt }).length) {
-        finding(document.path, "RHT-213", "Invalid tracking receipt", id);
+      const failure = receiptFailure(id, receipt);
+      if (failure) {
+        finding(document.path, failure.rule, failure.message, id);
         invalid.add(id);
       }
     }

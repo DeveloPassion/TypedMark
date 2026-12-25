@@ -164,17 +164,20 @@ test("abstract target expansion exposes overlapping relationship kinds", () => {
   );
 });
 
-test("inbound relationship queries retain unavailability from an unmodeled source type", () => {
+test("inbound relationship queries leave out a source whose type cannot be interpreted (CM-619)", () => {
   const root = collection();
   write(root, ".typedmark/schemas/future.md", { ...version, specification_version: "0.2.0", future_key: true });
   write(root, "Notes/Future.md", { note_type: "future" }, "[[A]]");
   const loaded = model(root);
-  try {
-    evaluateQuery(loaded, { ...query, note_types: ["note"], where: { kind: "relationship", relationship: "related_to", direction: "inbound" } });
-    throw new Error("Expected unavailable relationship model");
-  } catch (error) {
-    expect(error).toMatchObject({ unavailable: { specificationVersion: "0.2.0", path: ".typedmark/schemas/future.md" } });
-  }
+  const result = evaluateQuery(loaded, {
+    ...query,
+    note_types: ["note"],
+    where: { kind: "relationship", relationship: "related_to", direction: "inbound" },
+  });
+  expect(result).toMatchObject({
+    rows: [],
+    skipped_details: [{ path: "Notes/Future.md", results: [{ code: "unsupported_specification_version", rule_id: "FND-92" }] }],
+  });
 });
 
 test("disabled Reuse does not validate malformed extension-owned constructs", () => {

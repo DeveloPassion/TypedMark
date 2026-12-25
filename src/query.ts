@@ -13,7 +13,15 @@ export interface QueryInput {
 }
 
 export function queryCollection(input: QueryInput): QueryResult {
-  if (input.queryVersion !== QUERY_VERSION) throw new QueryError("QRY-2", "An explicit supported exact query-contract version is required");
+  if (
+    typeof input.queryVersion !== "string" ||
+    !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?![\s\S])/u.test(
+      input.queryVersion,
+    )
+  )
+    throw new QueryError("QRY-2", "An explicit exact query-contract version is required");
+  if (input.queryVersion !== QUERY_VERSION)
+    throw new QueryError("EXT-19", `Query-contract version ${input.queryVersion} is not supported`, { extension: "typedmark:queries" });
   const query = parseQuery(input.query, new SchemaRegistry(input.schemaDirectory));
   try {
     const model = readStableCollection(input.collectionRoot, (snapshotRoot, info) =>

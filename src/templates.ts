@@ -2,7 +2,7 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { frontmatterFailureRule, parseMarkdownWithNodes, type MarkdownDocument } from "./frontmatter";
 import type { Document } from "yaml";
-import { isTemplatePlaceholder, validateTemplateValue, type FieldDefinition, type ValueFailure, type Vocabularies } from "./field-values";
+import { isTemplatePlaceholder, templateValueFailures, type FieldDefinition, type ValueFailure, type Vocabularies } from "./field-values";
 import { aliasValueFailure, noteFieldDefinitions } from "./collection-model";
 import type { StorageDefinition } from "./storage";
 
@@ -109,8 +109,7 @@ export function validateTemplateFields(
   const failures: Array<ValueFailure & { field: string }> = [];
   const unknown = (field: string) => failures.push({ rule: "RHT-76", field, message: `Template field ${field} is undeclared` });
   const nested = (value: unknown, definition: FieldDefinition, path: string) => {
-    if (definition.type === "list" && definition.items && Array.isArray(value))
-      value.forEach((item, index) => nested(item, definition.items!, `${path}.${index}`));
+    if (definition.type === "list" && definition.items && Array.isArray(value)) value.forEach((item) => nested(item, definition.items!, path));
     if (definition.type !== "object" || !value || typeof value !== "object" || Array.isArray(value)) return;
     for (const [name, child] of Object.entries(value)) {
       if (!Object.hasOwn(definition.fields ?? {}, name)) unknown(`${path}.${name}`);
@@ -125,12 +124,15 @@ export function validateTemplateFields(
     }
     const definition = definitions[field]!;
     if (isTemplatePlaceholder(value, definition)) continue;
+    const invalid = templateValueFailures(value, definition, config.timezone ?? "UTC", config.vocabularies);
+    for (const { path, message } of invalid) failures.push({ rule: "RHT-80", field: [field, ...path].join("."), message });
     const failure =
-      validateTemplateValue(value, definition, config.timezone ?? "UTC", config.vocabularies) ??
-      (field === "aliases" && Array.isArray(value)
+      (!invalid.length && field === "aliases" && Array.isArray(value)
         ? aliasValueFailure(value.filter((alias) => !isTemplatePlaceholder(alias, definition.items!)))
         : undefined) ??
-      (field === "note_type" && value !== noteType ? { message: "Template note_type differs from its referencing concrete type" } : undefined);
+      (!invalid.length && field === "note_type" && value !== noteType
+        ? { message: "Template note_type differs from its referencing concrete type" }
+        : undefined);
     if (failure) failures.push({ rule: "RHT-80", field, message: failure.message });
     nested(value, definition, field);
   }

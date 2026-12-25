@@ -41,6 +41,12 @@ export interface ViewValidation {
   sources: Map<string, TabularSource>;
 }
 
+/** A query of another version than this tool implements is not interpreted, also when its holder or its shape is invalid (CR-102, CM-405). */
+export function newerQuery(query: unknown): boolean {
+  const version = (query as Data | undefined)?.specification_version;
+  return typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?![\s\S])/u.test(version) && version !== "0.1.0";
+}
+
 export function validateViews(root: string, metadata: string, model: CollectionModel, registry: SchemaRegistry): ViewValidation {
   const outcome: ViewValidation = { results: [], blocked: new Map(), incomplete: false, sources: new Map() };
   const required = model.report.required_extensions;
@@ -75,6 +81,7 @@ export function validateViews(root: string, metadata: string, model: CollectionM
         source.version = String(version);
         const validVersion = typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?![\s\S])/u.test(version);
         if (validVersion && version.startsWith("0.1.") && version !== "0.1.0") outcome.incomplete = true;
+        if (newerQuery(data.query)) outcome.incomplete = true;
         if (Object.hasOwn(data, "query") && !required["typedmark:queries"])
           finding("invalid_extension_declaration", path, "EXT-16", "An embedded query requires typedmark:queries", { extension: "typedmark:queries" });
         if ((data.query as Data | undefined)?.rows === "items" && !required["typedmark:items"])
