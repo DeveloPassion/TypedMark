@@ -3,8 +3,10 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getCapabilities } from "./adapter";
+import { plainData, readArtifact, sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
-import { applyEdit, EditError, editFrontmatter, hasFrontmatter, planEdit, renameFrontmatterKey, type EditIssue } from "./edits";
+import { checkPathCase, checkTemplates, CONCATENATED, KEYED, listEntries, nfc, serialize, type Entry, type Source } from "./compose";
+import { applyEdit, EditError, editFrontmatter, exactFrontmatter, hasFrontmatter, planEdit, renameFrontmatterKey, type EditIssue } from "./edits";
 import { parseExpansions } from "./expansion-markers";
 import { classifyConversion, isMapping, validateManagedFieldConstraints, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
@@ -12,6 +14,20 @@ import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
 import { linkedNotePath } from "./note-links";
 import { exclusionPatterns } from "./paths";
+import {
+  composeState,
+  distinct,
+  excludedSets,
+  mergedEntries,
+  mergedList,
+  mergeList,
+  onDisk,
+  sameText,
+  typeOf,
+  without,
+  type State,
+  type StateFile,
+} from "./recompose";
 import { readStableCollection } from "./snapshot";
 import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type StorageDefinition } from "./storage";
 import { prepareSystem } from "./system-import";
@@ -40,7 +56,17 @@ export interface UpdatePlan {
   from: string;
   to: string;
   /** Governed files and configuration keys that the release or the collection changed (SCE-112). */
-  artifacts: Array<{ path: string; action: ArtifactAction }>;
+  artifacts: Array<{
+    path: string;
+    action: ArtifactAction;
+    /** The source that wins, when it is not the updated one (SCE-68). */
+    source?: string;
+    /** The entries of a list that change; the others stay. */
+    added?: unknown[];
+    removed?: unknown[];
+  }>;
+  /** Default property sets that the update newly keeps away from a type (SCE-61, SCE-63). */
+  exclusions: Array<{ note_type: string; property_set: string; default_of: string[] }>;
   /** History operations between the releases, in order, with the notes each one changes (SCE-114). */
   operations: Array<Data & { version: string; notes: number }>;
   moves: Array<{ from: string; to: string }>;
@@ -58,8 +84,8 @@ export interface UpdatePlan {
 export const CONFIG = "typedmark.md";
 /** Identity and publishing fields belong to each collection (SCE-67, SCE-151). */
 const OWN_KEYS = new Set(["name", "description", "version", "scaffold", "composition"]);
-/** Configuration mappings that merge entry by entry (SCE-66, SCE-153). */
-const KEYED = new Set(["validation_defaults", "automation_defaults", "vocabularies", "extensions"]);
+/** Publishing fields that only instantiation copies; a composition authors its own (SCE-67). */
+const PUBLISHING = new Set(["label", "keywords", "audiences", "publisher", "license"]);
 const UNSUPPORTED = new Set(["rename_note_type", "add_property_set", "remove_property_set", "rename_property_set"]);
 /** Schema blocks with an operation of their own; `change_note_type` records every other key. */
 const BLOCKS = new Set(["storage", "headings", "relationships", "template"]);
@@ -78,17 +104,27 @@ const branch = (schema: Data | undefined, values: Data): StorageDefinition | und
   values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
 
 /**
- * Plan moving a collection to a newer release of its one source system
- * (SCE-109 to SCE-120). The old release tells local changes from source changes.
+ * Plan moving a collection to a newer release of one of its source systems
+ * (SCE-109 to SCE-120). All sources are composed twice, with the old and with the
+ * new release, which tells local changes from source changes (SCE-73, SCE-111).
  * Everything runs on a snapshot; the collection itself is only read.
  */
-export function planUpdate(input: { collectionRoot: string; fromRoot: string; toRoot: string; schemaDirectory: string; options?: UpdateOptions }): UpdatePlan {
+export function planUpdate(input: {
+  collectionRoot: string;
+  fromRoot: string;
+  toRoot: string;
+  /** The other source systems of the collection, at their recorded versions. */
+  sourceRoots?: string[];
+  schemaDirectory: string;
+  options?: UpdateOptions;
+}): UpdatePlan {
   const { collectionRoot, schemaDirectory, options = {} } = input;
   const plan: UpdatePlan = {
     source: "",
     from: "",
     to: "",
     artifacts: [],
+    exclusions: [],
     operations: [],
     moves: [],
     leftBehind: [],
@@ -98,40 +134,51 @@ export function planUpdate(input: { collectionRoot: string; fromRoot: string; to
     files: [],
     removed: [],
   };
-  const unresolved = (rule: string, message: string) => void plan.unresolved.push({ rule, message });
+  // Both states read the other sources, so one problem can come up twice.
+  const unresolved = (rule: string, message: string) => {
+    if (!plan.unresolved.some((issue) => issue.rule === rule && issue.message === message)) plan.unresolved.push({ rule, message });
+  };
   if (existsSync(join(collectionRoot, WORK))) {
     unresolved("SCE-115", `An earlier update was interrupted; put the old files back with update <collection> --recover`);
     return plan;
   }
-  const release = (root: string, name: string): Prepared | undefined => {
+  const release = (root: string, name: string): Source | undefined => {
     try {
-      return prepareSystem(root, schemaDirectory);
+      const prepared = prepareSystem(root, schemaDirectory);
+      return { ...prepared, name: prepared.source.name, config: plainData(prepared.configuration) };
     } catch (error) {
-      unresolved("SCE-42", `The ${name} release cannot be used: ${error instanceof Error ? error.message : String(error)}`);
+      unresolved("SCE-42", `The ${name} cannot be used: ${message(error)}`);
       return undefined;
     }
   };
-  const old = release(input.fromRoot, "old"),
-    next = release(input.toRoot, "new");
-  if (!old || !next) return plan;
+  const old = release(input.fromRoot, "old release"),
+    next = release(input.toRoot, "new release"),
+    others = (input.sourceRoots ?? []).flatMap((root) => release(root, `source ${root}`) ?? []);
+  if (!old || !next || plan.unresolved.length) return plan;
   Object.assign(plan, { source: next.source.name, from: old.source.version, to: next.source.version });
   const starters = new Set(old.notes.map((note) => note.path));
   plan.newStarters = next.notes.map((note) => note.path).filter((path) => !starters.has(path));
 
-  const includePaths = [...new Set([...old.files.keys(), ...next.files.keys()])].filter((path) => !path.startsWith(`${old.metadataDirectory}/`));
+  const includePaths = [...new Set([old, next, ...others].flatMap((source) => [...source.files.keys()]))].filter(
+    (path) => !path.startsWith(`${old.metadataDirectory}/`),
+  );
   return readStableCollection(
     collectionRoot,
     (stage, info) => {
       const read = stageReader(stage, schemaDirectory, info.blockedPaths);
       const before = read();
       if (!conformsBefore(before, unresolved)) return plan;
-      checkLineage(before.config, old, next, unresolved);
+      const local = exactFrontmatter(readFileSync(join(stage, CONFIG), "utf8"));
+      if (!local) unresolved("SCE-54", `${CONFIG} cannot be read for a merge`);
+      else checkLineage(local, old, next, others, unresolved);
       if (plan.unresolved.length) return plan;
       const changes = classifiedChanges(old, next, unresolved);
       if (plan.unresolved.length) return plan;
 
       const original = tree(stage);
-      const kept = installArtifacts(stage, original, old, next, options, plan, unresolved);
+      const states = recompose(local!, original, old, next, others, unresolved);
+      if (plan.unresolved.length) return plan;
+      const kept = installArtifacts(stage, original, local!, states, old, next, options, plan, unresolved);
       if (plan.unresolved.length) return plan;
       const after = read();
       if (!interpretable(after, plan, unresolved)) return plan;
@@ -358,17 +405,55 @@ function removeEmptied(root: string, paths: string[]): void {
       rmdirSync(join(root, folder));
 }
 
-function checkLineage(config: Data, old: Prepared, next: Prepared, unresolved: (rule: string, message: string) => void): void {
+function checkLineage(config: Data, old: Source, next: Source, others: Source[], unresolved: Unresolved): void {
   const sources: Array<{ name: string; version: string }> = config.composition?.sources ?? [];
-  if (sources.length !== 1) return unresolved("SCE-109", `The collection has ${sources.length} source systems; this tool updates collections with exactly one`);
-  const source = sources[0]!;
-  if (old.source.name !== source.name || old.source.version !== source.version)
-    unresolved("SCE-50", `The collection comes from ${source.name} ${source.version}, but the old release is ${old.source.name} ${old.source.version}`);
-  if (next.source.name !== source.name) unresolved("SCE-50", `The new release is ${next.source.name}, not ${source.name}`);
-  else if (compareReleaseVersions(next.source.version, source.version) <= 0)
-    unresolved("SCE-110", `Version ${next.source.version} is not newer than ${source.version}`);
-  const metadata = new Set([old, next].map((system) => system.metadataDirectory).concat(config.metadata_directory ?? ".typedmark"));
+  if (!sources.length) return unresolved("SCE-109", "The collection has no source system");
+  const list = (entries: Array<{ name: string; version: string }>) => entries.map(({ name, version }) => `${name} ${version}`).join(", ");
+  const source = sources.find(({ name }) => name === old.name);
+  if (!source || old.source.version !== source.version)
+    unresolved("SCE-50", `The collection comes from ${list(sources)}, but the old release is ${list([old.source])}`);
+  if (next.name !== old.name) unresolved("SCE-50", `The new release is ${next.name}, not ${old.name}`);
+  else if (compareReleaseVersions(next.source.version, old.source.version) <= 0)
+    unresolved("SCE-110", `Version ${next.source.version} is not newer than ${old.source.version}`);
+  for (const [index, { source: given }] of others.entries()) {
+    if (given.name === old.name || others.findIndex(({ name }) => name === given.name) < index)
+      unresolved("CM-130", `${given.name} is given twice; --source names each other source system once`);
+    else if (!sources.some(({ name, version }) => name === given.name && version === given.version))
+      unresolved("SCE-50", `The collection comes from ${list(sources)}, but --source gives ${list([given])}`);
+  }
+  // Without them, a file that two sources share looks like a file of the updated one.
+  for (const needed of sources)
+    if (needed.name !== old.name && !others.some(({ name }) => name === needed.name))
+      unresolved("SCE-50", `The collection also comes from ${list([needed])}; name the folder of that release with --source`);
+  const metadata = new Set([old, next, ...others].map((system) => nfc(system.metadataDirectory)).concat(nfc(config.metadata_directory ?? ".typedmark")));
   if (metadata.size > 1) unresolved("SCE-58", `The metadata directories differ: ${[...metadata].join(", ")}`);
+}
+
+interface States {
+  base: State;
+  target: State;
+  metadataDirectory: string;
+  /** The updated source is the one from which the collection was instantiated. */
+  rooted: boolean;
+}
+/** The state that the sources give with the old release and with the new one (SCE-111). */
+function recompose(local: Data, original: Files, old: Source, next: Source, others: Source[], unresolved: Unresolved): States {
+  const metadataDirectory = nfc(old.metadataDirectory);
+  const names: string[] = local.composition.sources.map(({ name }: Data) => name);
+  const present = new Set([...original.keys()].map(nfc));
+  // `compose` and `add` give each source a license folder; instantiation keeps the files of the first one in place.
+  const root = present.has(`${metadataDirectory}/licenses/${nfc(names[0]!)}/source.md`) ? undefined : names[0];
+  const state = (updated: Source) =>
+    composeState(
+      names.map((name) => (name === old.name ? updated : others.find((source) => source.name === name)!)),
+      root,
+      metadataDirectory,
+      unresolved,
+    );
+  const [base, target] = [state(old), state(next)];
+  const history = `${metadataDirectory}/history.md`;
+  if (!present.has(history)) for (const { files } of [base, target]) files.delete(history);
+  return { base, target, metadataDirectory, rooted: root === old.name };
 }
 
 /** The physically declared definitions of each note type, and the other keyed artifacts (SCE-106, SCE-147). */
@@ -530,112 +615,343 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
 
 /**
  * Three-way comparison of every governed file, then of each configuration key.
- * A file replaces another whole (SCE-57). Returns the note types whose schema
- * stays the collection's own despite a source change (SCE-116).
+ * A file replaces another whole (SCE-57). Returns the note types that the
+ * operations of the updated source do not reach, because its schema does not
+ * win in the collection (SCE-116).
  */
 function installArtifacts(
   stage: string,
   original: Files,
-  old: Prepared,
-  next: Prepared,
+  local: Data,
+  { base, target, metadataDirectory, rooted }: States,
+  old: Source,
+  next: Source,
   options: UpdateOptions,
   plan: UpdatePlan,
-  unresolved: (rule: string, message: string) => void,
+  unresolved: Unresolved,
 ): Set<string> {
-  const keep = new Set(options.keep),
-    take = new Set(options.take),
-    replace = new Map(Object.entries(options.replace ?? {}));
+  const keep = new Set(options.keep?.map(nfc)),
+    take = new Set(options.take?.map(nfc)),
+    replace = new Map(Object.entries(options.replace ?? {}).map(([path, content]) => [nfc(path), content]));
   const used = new Set<string>(),
     kept = new Set<string>();
-  /** Which side wins; undefined when both changed it and nobody chose. */
-  const settle = (path: string, local: unknown, base: unknown, target: unknown, present: boolean): boolean => {
-    const same = isDeepStrictEqual;
-    if (same(base, target) || same(local, target)) {
-      if (!same(local, base) && same(base, target)) plan.artifacts.push({ path, action: "keep" });
+  interface Sides {
+    present: boolean;
+    removes: boolean;
+    localIsBase: boolean;
+    localIsTarget: boolean;
+    baseIsTarget: boolean;
+    /** Why the choice is with the user although only one side changed. */
+    question?: string;
+    detail?: Omit<UpdatePlan["artifacts"][number], "path" | "action">;
+  }
+  /** Whether the new version wins; false too when nobody chose between two changes. */
+  const settle = (path: string, sides: Sides): boolean => {
+    const { present, removes, localIsBase, localIsTarget, baseIsTarget, question, detail } = sides;
+    const change: ArtifactAction = removes ? "remove" : present ? "replace" : "add";
+    if (baseIsTarget || localIsTarget) {
+      if (!localIsBase && baseIsTarget) plan.artifacts.push({ path, action: "keep" });
       return false;
     }
-    if (same(local, base)) {
-      plan.artifacts.push({ path, action: target === undefined ? "remove" : present ? "replace" : "add" });
+    if (localIsBase && !question) {
+      plan.artifacts.push({ path, action: change, ...detail });
       return true;
     }
     used.add(path);
     if (keep.has(path) === take.has(path)) {
-      plan.artifacts.push({ path, action: "conflict" });
+      plan.artifacts.push({ path, action: "conflict", ...detail });
       const how =
-        local === undefined
+        question ??
+        (!present
           ? "The collection removed it and the release changed it"
-          : target === undefined
+          : removes
             ? "The collection changed it and the release removed it"
-            : "Both the collection and the release changed it";
+            : "Both the collection and the release changed it");
       unresolved("SCE-112", `${path}: ${how}; choose --keep or --take`);
       return false;
     }
-    plan.artifacts.push({ path, action: keep.has(path) ? "keep" : target === undefined ? "remove" : present ? "replace" : "add" });
     if (keep.has(path)) kept.add(path);
+    plan.artifacts.push({ path, action: keep.has(path) ? "keep" : change, ...(keep.has(path) ? {} : detail) });
     return take.has(path);
   };
-  const writes: Array<[string, Buffer]> = [];
-  const write = (path: string, content: Buffer) => {
-    mkdirSync(dirname(join(stage, path)), { recursive: true });
-    writeFileSync(join(stage, path), content);
+  const values = (key: string, mine: unknown, from: unknown, to: unknown, extra: Pick<Sides, "question" | "detail"> = {}) => {
+    const same = (left: unknown, right: unknown) => (left === undefined) === (right === undefined) && sameData(left, right);
+    return settle(`${CONFIG}#${key}`, {
+      present: mine !== undefined,
+      removes: to === undefined,
+      localIsBase: same(mine, from),
+      localIsTarget: same(mine, to),
+      baseIsTarget: same(from, to),
+      ...extra,
+    });
   };
-  for (const path of [...new Set([...old.files.keys(), ...next.files.keys(), ...replace.keys()])].sort()) {
+
+  const present = new Map([...original].map(([path, content]) => [nfc(path), { path, content }]));
+  const place = onDisk(original.keys());
+  const localDefaults: string[] = local.default_property_sets ?? [];
+  const writes: Array<[string, Buffer]> = [];
+  const removals = new Set<string>();
+  /** The files that decide which template a type gets; a choice of the user answers for every source. */
+  const entries = new Map<string, Entry>();
+  const everyone = target.sources.map(({ name }) => name);
+  for (const path of [...new Set([...base.files.keys(), ...target.files.keys(), ...replace.keys()])].sort()) {
+    const mine = present.get(path),
+      type = typeOf(path, metadataDirectory);
+    // Which defaults a type leaves out is merged by itself; it is no change to the schema.
+    const mineSets = mine && type ? excludedSets(readData(mine.content)) : [];
+    const compared = (file: StateFile | undefined) => {
+      if (!mine || !file) return !mine && !file;
+      if (!type) return file.forms.some((form) => sameText(form, mine.content));
+      const expected = [...excludedSets(file.data), ...file.scoped];
+      const known = new Set([...base.defaults, ...target.defaults, ...localDefaults]);
+      const differing = [...without(mineSets, expected), ...without(expected, mineSets)] as string[];
+      return differing.every((set) => known.has(set)) && file.forms.some((form) => sameText(withoutSets(form), withoutSets(mine.content)));
+    };
+    let from = base.files.get(path),
+      to = target.files.get(path);
+    // The collection can hold the version of the updated source although a later source has one too: that choice of the user stays.
+    const chosen = mine && !compared(from) ? base.versions.get(path)?.find((file) => file.winner === next.name && compared(file)) : undefined;
+    if (chosen) {
+      from = chosen;
+      to = target.versions.get(path)?.find((file) => file.winner === next.name) ?? to;
+    }
+    if (to) entries.set(path, { path, content: to.content, data: to.data, body: to.body, winner: to.winner, same: to.same });
+    // The operations tell nothing about a schema that another source wrote.
+    if (type && [from, to].some((file) => file && file.winner !== next.name)) kept.add(path);
     const reviewed = replace.get(path);
     if (reviewed) {
-      if (!path.startsWith(`${old.metadataDirectory}/`) || path.split("/").includes("..")) {
-        unresolved("SCE-113", `${path}: only a file under ${old.metadataDirectory} can be replaced`);
+      if (!path.startsWith(`${metadataDirectory}/`) || path.split("/").includes("..")) {
+        unresolved("SCE-113", `${path}: only a file under ${metadataDirectory} can be replaced`);
         continue;
       }
-      if (!original.has(path) && !next.files.has(path)) {
+      if (!mine && !to) {
         unresolved("SCE-113", `${path} is not a file of the collection or of the new release`);
         continue;
       }
       plan.artifacts.push({ path, action: "reviewed" });
-      writes.push([path, reviewed]);
+      if (to) entries.get(path)!.same = everyone;
+      const content = type ? scope(path, type, reviewed, scopedSets(reviewed, from, to, true)) : reviewed;
+      writes.push([mine?.path ?? place(path), content]);
       continue;
     }
-    const target = next.files.get(path);
-    if (!settle(path, text(original.get(path)), text(old.files.get(path)), text(target), original.has(path))) continue;
-    if (target) writes.push([path, target]);
-    else rmSync(join(stage, path), { force: true });
+    const equal = !from || !to ? !from && !to : sameText(from.content, to.content);
+    const changedHands =
+      from && to && from.winner !== to.winner && !from.forms.some((form) => to!.forms.some((other) => sameText(form, other)))
+        ? `It comes from ${from.winner}, and after the update from ${to.winner}, and no history connects the two`
+        : undefined;
+    const disputed = to?.vendor.find((key) => !from?.vendor.includes(key));
+    if (disputed && equal) plan.warnings.push(`EXT-28 ${path}: two sources now give ${disputed} different values; the collection keeps that of ${to!.winner}`);
+    const wins = settle(path, {
+      present: mine !== undefined,
+      removes: !to,
+      localIsBase: compared(from),
+      localIsTarget: compared(to),
+      baseIsTarget: equal,
+      question: changedHands ?? (disputed && !equal ? `Two sources give ${disputed} different values` : undefined),
+      detail: to && to.winner !== next.name ? { source: to.winner } : undefined,
+    });
+    if (wins && !to) {
+      removals.add(mine!.path);
+      continue;
+    }
+    if (to && !wins && !compared(to)) entries.get(path)!.same = everyone;
+    const content = wins ? to!.content : mine?.content;
+    if (!content) continue;
+    const settled =
+      type && readData(content) ? scope(path, type, content, scopedSets(wins ? content : mine!.content, from, to, false, mine && mineSets)) : content;
+    if (wins || !settled.equals(content)) writes.push([mine?.path ?? place(path), settled]);
   }
+  // The types of the collection itself do not get a default that a source adds (SCE-61).
+  const arriving = without(without(target.defaults, base.defaults), localDefaults) as string[];
+  if (arriving.length)
+    for (const [path, file] of present) {
+      const type = typeOf(path, metadataDirectory);
+      if (!type || base.files.has(path) || target.files.has(path) || replace.has(path)) continue;
+      const data = readData(file.content);
+      if (!data || data.abstract === true) continue;
+      const content = scope(path, type, file.content, [...excludedSets(data), ...(without(arriving, excludedSets(data)) as string[])]);
+      if (!content.equals(file.content)) writes.push([file.path, content]);
+    }
+
+  /** The exclusions of a schema after the update: those in the file, with the changes that the user and the sources made to them. */
+  function scopedSets(content: Buffer, from: StateFile | undefined, to: StateFile | undefined, reviewed: boolean, mine?: string[]): string[] {
+    const written = excludedSets(readData(content));
+    if (!to) return written;
+    if (reviewed) return [...written, ...(without(to.scoped, written) as string[])];
+    const [before, after] = [from, to].map((file) => (file ? [...excludedSets(file.data), ...file.scoped] : [])) as [string[], string[]];
+    if (!mine || !from) return after;
+    const result = [...(without(mine, without(before, after)) as string[])];
+    return [...result, ...(without(without(after, before), result) as string[])];
+  }
+  function scope(path: string, type: string, content: Buffer, sets: string[]): Buffer {
+    const written = excludedSets(readData(content));
+    const known = present.get(path);
+    const previous = [...written, ...(known ? excludedSets(readData(known.content)) : [])];
+    for (const set of without(sets, previous) as string[])
+      plan.exclusions.push({
+        note_type: type,
+        property_set: set,
+        default_of: target.sources.filter(({ config }) => (config.default_property_sets ?? []).includes(set)).map(({ name }) => name),
+      });
+    if (sameData(new Set(sets).size, new Set(written).size) && !without(sets, written).length) return content;
+    let result = content;
+    editing(path, unresolved, () => void (result = withSets(content, sets)));
+    return result;
+  }
+
+  const templates: EditIssue[] = [];
+  const known = new Set<string>();
+  const baseline = new Map([...base.files].map(([path, file]) => [path, { ...file } as Entry]));
+  checkTemplates(baseline, [], metadataDirectory, (_, text) => void known.add(text));
+  checkTemplates(entries, [], metadataDirectory, (rule, message) => void templates.push({ rule, message }));
+  for (const { rule, message } of templates) if (!known.has(message)) unresolved(rule, `${message}; settle it with --replace`);
+  if (target.sources.length > 1) {
+    const paths = writes.map(([path]) => path).filter((path) => !original.has(path));
+    checkPathCase(
+      paths,
+      unresolved,
+      [...original.keys()].filter((path) => !removals.has(path)),
+    );
+  }
+
+  const write = (path: string, content: Buffer) => {
+    mkdirSync(dirname(join(stage, path)), { recursive: true });
+    writeFileSync(join(stage, path), content);
+  };
   // Removals come first: a name that only changes case is one file on Windows.
+  for (const path of removals) rmSync(join(stage, path), { force: true });
   for (const [path, content] of writes) write(path, content);
 
+  const changes = mergeConfiguration(local, base, target, old, next, rooted, values, plan, unresolved);
+  changes.composition = {
+    ...local.composition,
+    sources: local.composition.sources.map((source: Data) => (source.name === next.name ? { ...source, version: next.source.version } : source)),
+  };
   const bytes = original.get(CONFIG)!;
-  const source = bytes.toString("utf8");
-  const local = frontmatter(bytes),
-    base = old.configuration.toJS() as Data,
-    target = next.configuration.toJS() as Data;
-  const changes: Data = {};
-  for (const key of new Set([...Object.keys(base), ...Object.keys(target)])) {
-    if (OWN_KEYS.has(key)) continue;
-    const sides = [local[key], base[key], target[key]];
-    if (KEYED.has(key) && sides.every((side) => side === undefined || isMapping(side))) {
-      const merged: Data = { ...local[key] };
-      for (const name of new Set([...Object.keys(base[key] ?? {}), ...Object.keys(target[key] ?? {})])) {
-        if (!settle(`${CONFIG}#${key}.${name}`, local[key]?.[name], base[key]?.[name], target[key]?.[name], Object.hasOwn(local[key] ?? {}, name))) continue;
-        if (target[key]?.[name] === undefined) delete merged[name];
-        else merged[name] = target[key][name];
-      }
-      if (!isDeepStrictEqual(merged, { ...local[key] })) changes[key] = Object.keys(merged).length ? merged : undefined;
-    } else if (settle(`${CONFIG}#${key}`, local[key], base[key], target[key], Object.hasOwn(local, key))) changes[key] = target[key];
-  }
-  const [source0] = local.composition.sources as Data[];
-  changes.composition = { ...local.composition, sources: [{ ...source0, version: next.source.version }] };
-  let content = source;
-  editing(CONFIG, unresolved, () => void (content = editFrontmatter(source, changes, [...Object.keys(target), "composition"])));
-  const body = parseMarkdown(bytes).body;
+  let content = bytes.toString("utf8");
+  editing(CONFIG, unresolved, () => void (content = editFrontmatter(content, changes, [...Object.keys(next.config), "composition"])));
+  // Only instantiation copies the body.
   const normal = (value: string) => value.replace(/\r\n?/gu, "\n").trimEnd();
-  if (settle(`${CONFIG}#body`, normal(body), normal(old.body), normal(next.body), true)) {
+  if (rooted && values("body", normal(parseMarkdown(bytes).body), normal(old.body), normal(next.body))) {
     const parts = /^(\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)(?:---|\.\.\.)(?:\r\n|\r|\n|$))/u.exec(content)!;
     content = parts[1]! + next.body;
   }
   write(CONFIG, Buffer.from(content, "utf8"));
 
-  for (const choice of [...keep, ...take]) if (!used.has(choice)) unresolved("SCE-113", `${choice} is not a conflict; remove its --keep or --take`);
-  const schemas = `${old.metadataDirectory}/schemas/`;
-  return new Set([...kept].filter((path) => path.startsWith(schemas)).map((path) => basename(path, ".md")));
+  for (const choice of new Set([...keep, ...take])) if (!used.has(choice)) unresolved("SCE-113", `${choice} is not a conflict; remove its --keep or --take`);
+  return new Set([...kept].flatMap((path) => typeOf(path, metadataDirectory) ?? []));
+}
+
+/** The frontmatter of a governed file; undefined when it cannot be read, which is a finding of the validator. */
+function readData(content: Buffer): Data | undefined {
+  try {
+    return frontmatter(content);
+  } catch {
+    return undefined;
+  }
+}
+/** A schema with these excluded property sets. A canonical file stays canonical; any other keeps every other byte. */
+function withSets(content: Buffer, sets: string[]): Buffer {
+  if (sameData(excludedSets(readData(content)), sets)) return content;
+  const value = sets.length ? sets : undefined;
+  const { data, body } = readArtifact(content);
+  if (data && serialize("schemas", data, body).equals(content)) {
+    const { exclude_property_sets: _, ...rest } = data;
+    return serialize("schemas", value ? { ...rest, exclude_property_sets: value } : rest, body);
+  }
+  return Buffer.from(editFrontmatter(content.toString("utf8"), { exclude_property_sets: value }));
+}
+/** The text of a schema apart from its excluded property sets, wherever that key is. */
+function withoutSets(content: Buffer): Buffer {
+  try {
+    return Buffer.from(editFrontmatter(content.toString("utf8"), { exclude_property_sets: undefined }));
+  } catch {
+    return content;
+  }
+}
+
+type SettleValue = (
+  key: string,
+  mine: unknown,
+  from: unknown,
+  to: unknown,
+  extra?: { question?: string; detail?: Omit<UpdatePlan["artifacts"][number], "path" | "action"> },
+) => boolean;
+/** The keys of `typedmark.md` that change (SCE-59, SCE-65, SCE-66, SCE-143, SCE-153). */
+function mergeConfiguration(
+  local: Data,
+  base: State,
+  target: State,
+  old: Source,
+  next: Source,
+  rooted: boolean,
+  settle: SettleValue,
+  plan: UpdatePlan,
+  unresolved: Unresolved,
+): Data {
+  const changes: Data = {};
+  const [from, to] = [base, target].map((state) => state.sources.map(({ config }) => config)) as [Data[], Data[]];
+
+  for (const key of CONCATENATED) {
+    const [before, after] = [mergedList(key, from), mergedList(key, to)];
+    if (!before && !after) continue;
+    const [old, next] = [before ?? distinct(listEntries(key, {})), after ?? distinct(listEntries(key, {}))];
+    const mine = distinct(listEntries(key, local));
+    const merged = mergeList(mine, old, next);
+    if (!merged) {
+      if (settle(key, mine, old, next, { question: "The release changes the order of a list that the collection changed" })) changes[key] = next;
+      continue;
+    }
+    if (sameData(merged, mine)) {
+      if (!sameData(mine, old) && sameData(old, next)) plan.artifacts.push({ path: `${CONFIG}#${key}`, action: "keep" });
+      continue;
+    }
+    const [added, removed] = [without(merged, mine), without(mine, merged)];
+    changes[key] = !after && sameData(merged, listEntries(key, {})) ? undefined : merged;
+    plan.artifacts.push({
+      path: `${CONFIG}#${key}`,
+      action: changes[key] === undefined ? "remove" : Object.hasOwn(local, key) ? "replace" : "add",
+      ...(added.length ? { added } : {}),
+      ...(removed.length ? { removed } : {}),
+    });
+  }
+
+  for (const [index, source] of target.sources.entries())
+    for (const [extension, version] of Object.entries((source.config.extensions ?? {}) as Data)) {
+      const other = target.sources.slice(0, index).find(({ config }) => Object.hasOwn(config.extensions ?? {}, extension));
+      if (other && other.config.extensions[extension] !== version)
+        unresolved("SCE-154", `${other.name} requires ${extension} ${other.config.extensions[extension]}, and ${source.name} requires ${version}`);
+    }
+  for (const key of [...KEYED, "extensions"]) {
+    const [before, after] = [mergedEntries(key, from), mergedEntries(key, to)];
+    const merged: Data = { ...local[key] };
+    for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      const mine = local[key]?.[name];
+      let [was, becomes] = [before[name], after[name]];
+      // As for files, a collection that chose the value of the updated source follows that source.
+      if (mine !== undefined && !sameData(mine, was) && sameData(mine, old.config[key]?.[name])) {
+        was = mine;
+        becomes = next.config[key]?.[name] ?? becomes;
+      }
+      if (!settle(`${key}.${name}`, mine, was, becomes)) continue;
+      if (becomes === undefined) delete merged[name];
+      else merged[name] = becomes;
+    }
+    if (!sameData(merged, { ...local[key] })) changes[key] = Object.keys(merged).length ? merged : undefined;
+  }
+
+  // The rest has no merge rule, so only a change of the updated source counts, and another source that disagrees makes it a question.
+  const handled = new Set([...OWN_KEYS, ...CONCATENATED, ...KEYED, "extensions", ...(rooted ? [] : PUBLISHING)]);
+  const others = target.sources.filter((source) => source !== next);
+  for (const key of new Set([...Object.keys(old.config), ...Object.keys(next.config)])) {
+    if (handled.has(key)) continue;
+    const declaring = PUBLISHING.has(key) ? [] : others.filter(({ config }) => Object.hasOwn(config, key));
+    if (!Object.hasOwn(next.config, key) && declaring.length) continue;
+    const against = declaring.find(({ config }) => !sameData(config[key], next.config[key]));
+    const question = against && `${next.name} and ${against.name} give it different values, and it has no merge rule`;
+    if (settle(key, local[key], old.config[key], next.config[key], { question })) changes[key] = next.config[key];
+  }
+  return changes;
 }
 
 /** Set or remove one frontmatter field of a note. A note typed by its path can have no frontmatter yet. */

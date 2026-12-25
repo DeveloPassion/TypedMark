@@ -96,7 +96,7 @@ test("unsupported operations stop with a reason (SCE-120)", async () => {
   const text = problems(plan(root, from, system({ version: "0.2.0", changes }))).join("\n");
   for (const reason of ["rename_note_type is not supported", "0.2.0 add_field is not supported", "nested field effort.unit"]) expect(text).toContain(reason);
   write(root, "typedmark.md", read(root, "typedmark.md").replace(/(\n\s+)- name: tasks\n\s+version: 0\.1\.0/u, "$&$1- name: other$1  version: 1.0.0"));
-  expect(problems(plan(root, from, second())).join()).toContain("2 source systems");
+  expect(problems(plan(root, from, second())).join()).toContain("also comes from other 1.0.0");
 });
 
 test("mandatory tags are appended, and a value that is not a list is never replaced (ME-20 to ME-23)", async () => {

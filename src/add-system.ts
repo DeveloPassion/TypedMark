@@ -24,6 +24,7 @@ import { isMapping, type FieldDefinition } from "./field-values";
 import { MaterializationError } from "./materialization";
 import { extractBodyLinks, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
 import { exclusionPatterns, isExcluded } from "./paths";
+import { onDisk } from "./recompose";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./system";
 import { prepareStarters, prepareSystem } from "./system-import";
@@ -224,10 +225,6 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       plan.automations = plan.artifacts
         .filter(({ path, action }) => path.startsWith(`${metadataDirectory}/automations/`) && ["add", "replace", "reviewed"].includes(action))
         .map(({ path }) => String(entries.get(path)?.data?.automation));
-      if (changes.composition.sources.length > 1)
-        plan.warnings.push(
-          "SCE-109 The collection will have several source systems, and update does not support that yet: https://github.com/DeveloPassion/TypedMark/issues/52",
-        );
       collectChanges(original, tree(stage), plan);
       return plan;
     },
@@ -463,21 +460,6 @@ function checkStarters(
       break;
     }
   }
-}
-
-/** Where a new path goes: into the folders that exist, whose names can have another Unicode form on the disk. */
-function onDisk(paths: Iterable<string>): (path: string) => string {
-  const folders = new Map<string, string>();
-  for (const path of paths)
-    for (let folder = dirname(path).replaceAll("\\", "/"); folder !== "." && !folders.has(nfc(folder)); folder = dirname(folder))
-      folders.set(nfc(folder), folder);
-  return (path) => {
-    for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) {
-      const known = folders.get(nfc(folder));
-      if (known !== undefined) return known + path.slice(folder.length);
-    }
-    return path;
-  };
 }
 
 /** Stored values, at any depth, that had a definition and lose it. */

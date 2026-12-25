@@ -453,10 +453,11 @@ A re-typing that changes the note's path renames it through the edit planner,
 rewriting every link to it. See the
 [re-typing renames decision](docs/decisions/042-retype-renames.md).
 `bun src/cli.ts update <collection> --from <old-system> --to <new-system>
---schemas <dir> [--write]` moves a collection to a newer release of its source
-system. It keeps local changes, migrates the notes from `history.md`, and prints
+[--source <other-system>]... --schemas <dir> [--write]` moves a collection to a newer
+release of one source system; `--source` names each other one. It keeps local changes, migrates the notes from `history.md`, and prints
 what needs a decision; nothing is written until every point is settled. See the
-[collection updates decision](docs/decisions/058-collection-updates.md).
+[collection updates decision](docs/decisions/058-collection-updates.md) and the
+[several-sources decision](docs/decisions/061-update-several-sources.md).
 `bun src/cli.ts compose <target> --name <name> --description <text>
 --source <system> --source <system>... --schemas <dir>` creates one collection
 from several systems and reports every collision. It stops, and writes nothing,

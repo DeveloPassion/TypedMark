@@ -91,8 +91,7 @@ that they cannot edit safely, such as one in flow style.
 
 ## Limits
 
-`update` supports one source system, so a collection with two cannot be updated
-until #52. The plan warns about it. Starter folders without notes are not created.
+Starter folders without notes are not created.
 A replaced view or dataset stops the plan when notes contain content expansions,
 which this tool does not refresh. A new tag or note that makes generated content
 stale stops it too.

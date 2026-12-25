@@ -6,7 +6,8 @@ Status: 2026-12-23.
 
 `bun src/cli.ts update <collection> --from <old-system> --to <new-system>
 --schemas <dir> [--write]` implements the update flow of the specification
-(`SCE-109` to `SCE-120`) for a collection with one source system. It prints the
+(`SCE-109` to `SCE-120`). A collection with several source systems also needs
+`--source`, see [decision 061](061-update-several-sources.md). The command prints the
 plan by default and writes only with `--write`, when nothing is unresolved.
 
 Both releases are arguments. A collection records only the name and version of
@@ -30,8 +31,8 @@ a file cannot be fixed before the update, because the collection must conform
 then too.
 
 `name`, `description`, and the publishing fields stay the collection's own.
-`validation_defaults`, `automation_defaults`, `vocabularies`, and `extensions`
-are compared entry by entry (`SCE-66`, `SCE-153`).
+`validation_defaults`, `automation_defaults`, `vocabularies`, `extensions`, and the
+lists of `typedmark.md` that sources share are compared entry by entry (`SCE-66`, `SCE-153`).
 
 ### History
 
@@ -75,8 +76,7 @@ overwrites a file that was edited since.
 
 ## Limits
 
-The update stops with a reason on several sources, renamed note types, property
-set changes, operations on nested fields, and view or dataset changes in a
+The update stops with a reason on renamed note types, property set changes, operations on nested fields, and view or dataset changes in a
 collection whose notes contain content expansions. It also stops when the release
 excludes fewer paths, or changes only the case of a note's path, or gives two notes names that differ only
 in case. On Windows, a swap of two such names also stops. A file that

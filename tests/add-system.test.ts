@@ -53,7 +53,7 @@ test("a real system joins a collection with notes (SCE-52, SCE-55, SCE-144)", as
   // Seven starter notes of the first system are notes of the user now.
   expect(result.tagged).toHaveLength(7);
   expect(result.starters).toEqual([{ path: "Notes/Welcome.md", action: "left_out" }]);
-  expect(result.warnings.join()).toContain("TypedMark/issues/52");
+  expect(result.warnings).toEqual([]);
   add(root, example!);
   expect(data(root, "typedmark.md").composition.sources.map(({ name }: { name: string }) => name)).toEqual([
     "@developassion/meeting-management",
