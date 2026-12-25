@@ -5,6 +5,7 @@ import { isMap, isScalar, isSeq, parseDocument, stringify, type Document } from 
 import { sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
+import { planInverse, type InversePlan } from "./inverse-links";
 import { inspectBodyLinks, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
 import { readCollectionModel } from "./validator";
@@ -268,6 +269,8 @@ export interface EditPlan {
   moves: Array<{ from: string; to: string }>;
   /** Links rewritten per written note (ER-7, ER-10). */
   rewrites: Array<{ path: string; links: number }>;
+  /** Links added and removed on the other side of inverse fields, per written note and field. */
+  inverse: Array<{ path: string; field: string; added: string[]; removed: string[] }>;
   files: Array<{ path: string; content: string }>;
   removed: string[];
   /** Other files a note-folder move carries, moved byte for byte (ER-16). */
@@ -353,7 +356,7 @@ function resolved(link: ParsedNoteLink, source: string, model: CollectionModel):
  */
 export function planEdit(collectionRoot: string, schemaDirectory: string, request: EditRequest): EditPlan {
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
-  const plan: EditPlan = { moves: [], rewrites: [], files: [], removed: [], carried: [], leftBehind: [], unresolved: [] };
+  const plan: EditPlan = { moves: [], rewrites: [], inverse: [], files: [], removed: [], carried: [], leftBehind: [], unresolved: [] };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   const timezone = model.config.timezone ?? "UTC";
   const note = model.notes.find((candidate) => candidate.path === request.path);
@@ -365,8 +368,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
   if (request.set && !note) unresolved("ER-12", `${request.path} is not a managed note`);
   const set = request.set ?? {};
   const valuesOf = (managed: ManagedNote): Data => {
-    if (managed.path !== request.path) return managed.values;
+    const synced = inverse?.changes.get(managed.path);
+    if (managed.path !== request.path && !synced) return managed.values;
     const values: Data = { ...managed.values };
+    for (const [field, change] of synced ?? []) values[field] = change.value;
+    if (managed.path !== request.path) return values;
     for (const [key, value] of Object.entries(set)) {
       if (value !== undefined) values[key] = value;
       else if (Object.hasOwn(managed.fields[key] ?? {}, "default_value")) values[key] = managed.fields[key]!.default_value;
@@ -374,6 +380,10 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     }
     return values;
   };
+  // Both sides of an inverse pair change together, in this one plan.
+  let inverse: InversePlan | undefined;
+  if (note) inverse = planInverse(model, note, set, valuesOf(note));
+  for (const issue of inverse?.issues ?? []) unresolved(issue.rule, issue.message);
   const moves = new Map<string, string>();
   if (request.renameTo !== undefined && request.renameTo !== request.path) moves.set(request.path, request.renameTo);
   for (const { from, to } of request.alsoRename ?? []) moves.set(from, to);
@@ -426,7 +436,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
       const oldFolder = posix.dirname(from),
         newFolder = posix.dirname(to);
       if (!managed || oldFolder === newFolder || oldFolder === "." || !ownFolder(managed, managed.values, from)) continue;
-      const carries = !request.onlyNote && ownFolder(managed, from === request.path ? valuesOf(managed) : managed.values, to);
+      const carries = !request.onlyNote && ownFolder(managed, valuesOf(managed), to);
       for (const path of everyFile) {
         if (path === from || !path.startsWith(`${oldFolder}/`) || moves.has(path) || assetMoves.has(path)) continue;
         if (!carries) {
@@ -445,7 +455,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
       changed = false;
       for (const managed of model.notes) {
         if (requested.has(managed.path) || !conformed.get(managed.path)) continue;
-        const target = refiled(managed, managed.values, mapped(managed.path));
+        const target = refiled(managed, valuesOf(managed), mapped(managed.path));
         if (target !== undefined && target !== mapped(managed.path)) {
           moves.set(managed.path, target);
           changed = true;
@@ -485,9 +495,10 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
   };
   for (const candidate of model.documents) {
     const text = readFileSync(join(collectionRoot, candidate.path), "utf8");
-    const split = splitNote(text);
+    // The body only: a note that this edit does not change can have frontmatter that cannot be read.
+    const split = locate(text)?.split;
     let rewrites = 0;
-    const relink = (raw: string): string => {
+    const relink = (raw: string, counted = true): string => {
       const link = parseNoteLink(raw);
       const before = link && resolved(link, candidate.path, model);
       if (!link || before === undefined) return raw;
@@ -496,11 +507,19 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
         unresolved("ER-10", `${candidate.path}: ${raw} cannot keep resolving to ${mapped(before)}`);
         return raw;
       }
-      if (kept !== raw) rewrites++;
+      if (kept !== raw && counted) rewrites++;
       return kept;
     };
     // Frontmatter link values, as whole strings or list items.
     const changes: Data = candidate.path === request.path ? { ...set } : {};
+    const synced = [...(inverse?.changes.get(candidate.path)?.values() ?? [])];
+    for (const { field, value } of synced) changes[field] = value;
+    // Assigned links resolve before the change too, so a move takes them along.
+    const added = new Set<unknown>(synced.flatMap((change) => change.added));
+    for (const [key, value] of Object.entries(changes)) {
+      const follow = (item: unknown) => (typeof item === "string" ? relink(item, !added.has(item)) : item);
+      changes[key] = Array.isArray(value) ? value.map(follow) : follow(value);
+    }
     const stored = (model.notes.find((managed) => managed.path === candidate.path)?.stored ?? {}) as Data;
     for (const [key, value] of Object.entries(stored)) {
       if (Object.hasOwn(changes, key)) continue;
@@ -535,13 +554,19 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
       const order = Object.keys(
         note && candidate.path === request.path ? note.fields : (model.notes.find((managed) => managed.path === candidate.path)?.fields ?? {}),
       );
-      content = editFrontmatter(text, changes, order);
+      try {
+        content = editFrontmatter(text, changes, order);
+      } catch (error) {
+        if (!(error instanceof EditError)) throw error;
+        unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`);
+      }
     }
     if (rewrittenBody !== body) content = content.slice(0, content.length - body.length) + rewrittenBody;
     const target = mapped(candidate.path);
     if (content !== text || target !== candidate.path) plan.files.push({ path: target, content });
     if (target !== candidate.path) plan.removed.push(candidate.path);
     if (rewrites) plan.rewrites.push({ path: target, links: rewrites });
+    for (const { field, added, removed } of synced) plan.inverse.push({ path: target, field, added: added.map((link) => relink(link, false)), removed });
   }
   if (plan.unresolved.length) {
     plan.files = [];

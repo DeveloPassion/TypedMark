@@ -249,6 +249,9 @@ Writes follow the optional Edits and Renames contract: `edit` and `rename` keep
 untouched frontmatter text, rewrite every link that reached a moved note, and
 re-file notes whose storage reads an edited value. See the
 [edits decision](docs/decisions/040-edits-and-renames.md).
+`edit` also keeps the other side of an `inverse` field in step: notes that a link
+leaves lose their back-link, notes that it reaches gain one, and the plan lists both.
+See the [inverse-link decision](docs/decisions/062-inverse-links-on-edit.md).
 Relationships now have four kinds (`belongs_to`, `related_to`, `contains`,
 `depends_on`), one field per kind and target type, optional `inverse` fields
 whose one-sided links are `inverse_mismatch` warnings, and acyclic dependencies.
