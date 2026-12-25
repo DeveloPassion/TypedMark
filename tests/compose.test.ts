@@ -213,6 +213,24 @@ test("vendor values never change in silence (EXT-27, EXT-28)", async () => {
   expect(await refused([system("a", { config: "x_ui: 1\n" }), system("b", { config: "x_ui: 2\n" })])).toContain("EXT-28 x_ui");
 });
 
+test("two sources that disagree on a vendor key stay a conflict when a third one replaces both (SCE-165)", async () => {
+  const from = (name: string, extra: string) => system(name, { files: { ".typedmark/schemas/person.md": type("person", [], extra) } });
+  for (const extras of [
+    ["x_ui: 1\n", "x_ui: 2\n", ""],
+    ["x_ui: 1\n", "", "x_ui: 2\n"],
+  ])
+    expect(await refused(extras.map((extra, index) => from(`source-${index}`, extra)))).toContain("EXT-28 .typedmark/schemas/person.md");
+});
+
+test("a mapping rule that several sources bring is written once (SCE-65, SCE-162)", async () => {
+  const rule = "note_type_mappings: [{kind: folder, folder: seconds/, note_type: second}]\n";
+  const result = await compose([system("first"), system("second", { config: rule }), system("third")]);
+  expect(config(result.root).note_type_mappings).toEqual([
+    { kind: "frontmatter_field", field: "note_type" },
+    { kind: "folder", folder: "seconds/", note_type: "second" },
+  ]);
+});
+
 test("a changed order of default property sets is reported (SCE-59)", async () => {
   const sets = Object.fromEntries(["x", "y"].map((set) => [`.typedmark/property-sets/${set}.md`, propertySet(set, `f: {type: text, default_value: ${set}}`)]));
   const [a, b] = [

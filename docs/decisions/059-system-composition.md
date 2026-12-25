@@ -17,7 +17,7 @@ diagnostics, and published whole or not at all, as `instantiate` does.
 - Configuration follows `SCE-59`, `SCE-65`, `SCE-66`, `SCE-143`, and `SCE-153`.
   When one source declares `exclude_paths` or `note_type_mappings` and another
   relies on the default, the default takes part in the merge as if it were
-  written. `exclude_paths` is a list, so its merge by key is a union.
+  written (`SCE-162`). `exclude_paths` is a list, so it merges as a union (`SCE-161`).
 - A setting without a merge rule, such as `timezone`, applies when all sources
   that declare it agree.
 - Default property sets stay with the types of their source, through

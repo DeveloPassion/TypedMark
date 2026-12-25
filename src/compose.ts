@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { canonicalArtifact, isData, plainData, readArtifact, type Data } from "./canonical";
+import { canonicalArtifact, isData, plainData, readArtifact, sameData, type Data } from "./canonical";
 import { exclusionPatterns } from "./paths";
 import { checkTarget, NonconformingError, publishCollection, type InstantiationResult } from "./system";
 import { MaterializationError } from "./materialization";
@@ -181,7 +181,10 @@ function mergeConfiguration(
     const brings = (source: Source) => listEntries(key, source.config);
     const values = sources.flatMap(brings);
     const seen = new Set<string>();
-    config[key] = key === "note_type_mappings" ? values : values.filter((value) => !seen.has(nfc(String(value))) && seen.add(nfc(String(value))));
+    config[key] =
+      key === "note_type_mappings"
+        ? values.filter((value, index) => values.findIndex((other) => sameData(other, value)) === index)
+        : values.filter((value) => !seen.has(nfc(String(value))) && seen.add(nfc(String(value))));
     if (key === "default_property_sets") {
       // One order serves all types, so a source can find its own sets applied in another order.
       const order = config[key] as string[];
@@ -300,6 +303,19 @@ export function governedFolder(inner: string): string | undefined {
   return inner.endsWith(".md") && ((ARTIFACT_FOLDERS.has(folder!) && rest.length === 1) || (folder === "templates" && rest.length > 0)) ? folder : undefined;
 }
 
+/** Vendor keys to which any two versions of one artifact give different values (SCE-165). */
+export function disputedKeys(versions: { data?: Data }[]): string[] {
+  const first = new Map<string, unknown>();
+  const disputed = new Set<string>();
+  for (const { data } of versions)
+    for (const [key, value] of Object.entries(data ?? {})) {
+      if (!key.startsWith("x_")) continue;
+      if (!first.has(key)) first.set(key, value);
+      else if (!sameData(first.get(key), value)) disputed.add(key);
+    }
+  return [...disputed];
+}
+
 function mergeFiles(sources: Source[], metadataDirectory: string, collisions: Collision[], unresolved: Unresolved): Map<string, Entry> {
   const contributions = new Map<string, Entry[]>();
   for (const source of sources)
@@ -311,14 +327,14 @@ function mergeFiles(sources: Source[], metadataDirectory: string, collisions: Co
     winner.same = entries.filter((entry) => entry.content.equals(winner.content)).map((entry) => entry.winner);
     files.set(path, winner);
     if (entries.length < 2) continue;
-    const lost = new Set<string>();
-    for (const entry of entries.slice(0, -1))
-      for (const key of Object.keys(entry.data ?? {})) {
-        if (!key.startsWith("x_")) continue;
-        if (!Object.hasOwn(winner.data ?? {}, key)) lost.add(key);
-        else if (!isDeepStrictEqual(entry.data![key], winner.data![key]))
-          unresolved("EXT-28", `${path}: ${entry.winner} and ${winner.winner} give ${key} different values`);
-      }
+    // Any two sources can disagree, also when a third one replaces both (SCE-165).
+    for (const key of disputedKeys(entries)) {
+      const owners = entries.filter((entry) => Object.hasOwn(entry.data ?? {}, key));
+      unresolved("EXT-28", `${path}: ${owners.map((entry) => entry.winner).join(" and ")} give ${key} different values`);
+    }
+    const lost = new Set(
+      entries.flatMap((entry) => Object.keys(entry.data ?? {})).filter((key) => key.startsWith("x_") && !Object.hasOwn(winner.data ?? {}, key)),
+    );
     collisions.push({
       artifact: path,
       sources: entries.map((entry) => entry.winner),

@@ -17,7 +17,10 @@ justify that cost on their own, so they are sorted by what they change.
   (#205, #206, #207, #208, #213). It starts with the first change that is worth
   a migration, and these points go with it.
 
-Artifacts keep `specification_version: 0.1.0`, because 0.1.1 adds no construct.
+Artifacts can keep `specification_version: 0.1.0`, because 0.1.1 adds no construct.
+The tooling follows the clarifications and still names `0.1.0` as the highest
+version it implements: an artifact that declares `0.1.1` is evaluated on a
+best-effort basis, and sources with different versions stop a composition.
 
 ### When the second line starts
 

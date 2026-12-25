@@ -109,6 +109,13 @@ test("only text that plain style would change gets quotes (SCE-88)", () => {
   expect(parseMarkdown(written).data.a).toEqual([...plain, ...quoted]);
 });
 
+test("large numbers, noncharacters, and unpaired surrogates have one outcome (SCE-86, SCE-169, SCE-179)", () => {
+  const values = [1e16, 1e20, 2 ** 60, 1e21, 1e-7, 0.5, -0, "\ufffe", "\uffff"];
+  const written = ["10000000000000000", "100000000000000000000", "1152921504606847000", "1e21", "1e-7", "0.5", "0", '"\\ufffe"', '"\\uffff"'];
+  expect(canonicalArtifact({ a: values }, "").split("\n").slice(2, -2)).toEqual(written.map((text) => `  - ${text}`));
+  expect(() => canonicalArtifact({ a: "\ud800" }, "")).toThrow("unpaired surrogate");
+});
+
 test("nested sequences, empty collections, and aliases stay plain blocks (SCE-77, SCE-78)", () => {
   expect(block("a: &x [{b: 1, a: []}, [1, {}]]\nc: *x")).toBe(["a", "c"].map((key) => `${key}:\n  - a: []\n    b: 1\n  - - 1\n    - {}\n`).join(""));
   expect(() => block("a: !!set {x}")).toThrow("explicit tag");

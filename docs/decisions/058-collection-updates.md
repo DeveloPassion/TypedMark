@@ -62,7 +62,7 @@ guidance, and discovery metadata need no operation.
 - A stored field that ends undeclared without an operation stops the update.
 
 Bodies are never restructured. Starter notes that only the new release has are
-listed and not created (DeveloPassion/TypedMarkSpecification#204).
+listed and not created (`SCE-166`, `SCE-167`).
 
 ### Safety
 

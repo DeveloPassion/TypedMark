@@ -60,7 +60,8 @@ export function plainData(document: Document | null): Data {
   return document?.contents ? (convert(document.contents) as Data) : Object.create(null);
 }
 
-const ESCAPED = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/u;
+/** Characters that need an escape (SCE-169). */
+const ESCAPED = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/u;
 /** Plain text that the Core schema reads as another type, or that ends or splits a plain scalar. */
 const AMBIGUOUS =
   /^(?:~|null|Null|NULL|true|True|TRUE|false|False|FALSE|[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$|^\.\.\.$|^\.\.\. |^ | $|:(?: |$)| #/u;
@@ -71,8 +72,12 @@ function scalar(value: unknown): string {
   if (typeof value === "number")
     return Number.isNaN(value) ? ".nan" : Number.isFinite(value) ? String(value === 0 ? 0 : value).replace("e+", "e") : value > 0 ? ".inf" : "-.inf";
   const text = String(value);
+  if (!text.isWellFormed()) throw new Error("an unpaired surrogate");
   if (text && !/^[-?:,[\]{}#&*!|>'"%@`]/u.test(text) && !ESCAPED.test(text) && !AMBIGUOUS.test(text)) return text;
-  return JSON.stringify(text).replace(/[\u007f-\u009f\u2028\u2029\ufeff]/gu, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return JSON.stringify(text).replace(
+    /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/gu,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
 
 function lines(value: Data | unknown[], shape: Shape): string[] {
@@ -111,7 +116,8 @@ export const sameData = (left: unknown, right: unknown): boolean => isDeepStrict
 function comparable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(comparable);
   if (isData(value)) return new Map(Object.keys(value).map((key) => [key, comparable(value[key])]));
-  return typeof value === "bigint" && Number.isSafeInteger(Number(value)) ? Number(value) : (value ?? null);
+  // A number without a fraction or an exponent is written and read back as an integer (SCE-86).
+  return typeof value === "number" && /^-?[0-9]+$/u.test(String(value)) ? BigInt(String(value)) : (value ?? null);
 }
 
 /** Read a governed artifact for canonical writing. */

@@ -1,6 +1,6 @@
 import { basename, dirname } from "node:path";
 import { readArtifact, sameData, type Data } from "./canonical";
-import { contributedFiles, governedFolder, listEntries, nfc, serialize, type Source, type Unresolved } from "./compose";
+import { contributedFiles, disputedKeys, governedFolder, listEntries, nfc, serialize, type Source, type Unresolved } from "./compose";
 
 /** One governed or license file of a composed state, before the default property sets are scoped. */
 export interface StateFile {
@@ -44,9 +44,7 @@ export function composeState(sources: Source[], rooted: string | undefined, meta
   for (const [path, all] of versions) {
     const winner = all.at(-1)!;
     const equal = all.filter((file) => file === winner || file.forms.some((form) => winner.forms.some((other) => sameText(form, other))));
-    const vendor = Object.keys(winner.data ?? {}).filter(
-      (key) => key.startsWith("x_") && all.some((file) => Object.hasOwn(file.data ?? {}, key) && !sameData(file.data![key], winner.data![key])),
-    );
+    const vendor = disputedKeys(all);
     const lost = [...new Set(all.flatMap((file) => Object.keys(file.data ?? {})))].filter(
       (key) => key.startsWith("x_") && !Object.hasOwn(winner.data ?? {}, key),
     );
