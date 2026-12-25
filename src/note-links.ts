@@ -307,6 +307,8 @@ function linkIndex(model: CollectionModel): LinkIndex {
   return index;
 }
 
+/** Whether a link holds a name, which is looked up, and not a path. */
+export const isNamed = (link: Pick<ParsedNoteLink, "form" | "target">) => link.form === "wikilink" && !link.target.includes("/");
 export function resolveNoteLink(
   link: Pick<ParsedNoteLink, "form" | "target" | "embed">,
   source: string,
@@ -314,7 +316,7 @@ export function resolveNoteLink(
   targets?: (note: ManagedNote) => boolean,
 ): Resolution {
   const target = link.target.normalize("NFC");
-  const named = link.form === "wikilink" && !target.includes("/");
+  const named = isNamed(link);
   if (!named) {
     const rootRelative = target.startsWith("/") || (link.form === "wikilink" && !target.startsWith("./") && !target.startsWith("../"));
     const path = posix.normalize(rootRelative ? target.replace(/^\//, "") : posix.join(posix.dirname(source), target));

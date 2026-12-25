@@ -121,13 +121,69 @@ test("a note that did not conform before does not stop a retype, but a second er
   expect(plan(broken("[[A]]"), "Projects/A.md", "area").affected.map(({ rule }) => rule)).toEqual(["ER-10"]);
 });
 
+const BESIDE = { ...TYPES, task: type("{parent:folder}/{parent:name}", { parent: link(["project"]) }) };
+const besides = (parent: string) => collection(BESIDE, { "Projects/A.md": note("project", "A"), "Projects/A/T.md": note("task", "T", { parent }) });
+
 test("a note that moves along is named by the path that it has now", () => {
-  const types = { ...TYPES, task: type("{parent:folder}/{parent:name}", { parent: link(["project"]) }) };
-  const root = collection(types, { "Projects/A.md": note("project", "A"), "Projects/A/T.md": note("task", "T", { parent: "[[A]]" }) });
-  const refused = plan(root, "Projects/A.md", "area");
+  const refused = plan(besides("[[Projects/A]]"), "Projects/A.md", "area");
   expect(refused.moves).toContainEqual({ from: "Projects/A/T.md", to: "Areas/A/T.md" });
-  expect(new Set(refused.affected.map(({ path }) => path))).toEqual(new Set(["Projects/A/T.md"]));
-  expect(plan(root, "Projects/A.md", "area", { accept: ["Projects/A/T.md"] }).unresolved).toEqual([]);
+  expect(refused.affected).toMatchObject([{ path: "Projects/A/T.md", rule: "FDR-160" }]);
+});
+
+test("a note that loses its link stays in place, so a retype back repairs it", () => {
+  const root = besides("[[A]]");
+  const accepted = plan(root, "Projects/A.md", "area", { accept: ["Projects/A/T.md"] });
+  expect(accepted).toMatchObject({ unresolved: [], moves: [{ from: "Projects/A.md", to: "Areas/A.md" }] });
+  applyRetype(root, accepted);
+  applyRetype(root, plan(root, "Areas/A.md", "project"));
+  expect(values(root, "Projects/A/T.md").parent).toBe("[[A]]");
+  expect(findings(root)).toEqual([]);
+});
+
+test("links inside objects and lists of objects follow too (ER-7, ER-10)", () => {
+  const ref = { type: "object", fields: { to: link(["project", "area"]) } };
+  const types = { ...TYPES, task: type("Tasks", { ref: { ...ref, nullable: true }, refs: { type: "list", items: ref, nullable: true } }) };
+  const task = note("task", "T", { ref: { to: "[[A]]" }, refs: [{ to: "[[Notes/A]]" }] });
+  const root = collection(types, { "Projects/B.md": note("project", "B", { aliases: ["A"] }), "Notes/A.md": note("note", "A"), "Tasks/T.md": task });
+  const change = plan(root, "Notes/A.md", "area");
+  expect(change).toMatchObject({ unresolved: [], rewrites: [{ path: "Tasks/T.md", links: 2 }] });
+  applyRetype(root, change);
+  expect(values(root, "Tasks/T.md")).toMatchObject({ ref: { to: "[[B]]" }, refs: [{ to: "[[Areas/A]]" }] });
+  const lost = plan(root, "Projects/B.md", "note");
+  expect(lost.affected).toMatchObject([{ path: "Tasks/T.md", field: "ref", rule: "ER-10" }]);
+});
+
+test("a link that was invalid or reached nothing before is no news, and stays as it is (ER-11, FDR-162)", () => {
+  const invalid = collection(NARROW, { "Notes/A.md": note("note", "A"), "Tasks/T.md": note("task", "T", { parent: "[[Notes/A]]" }) });
+  expect(plan(invalid, "Notes/A.md", "area")).toMatchObject({ unresolved: [], affected: [] });
+
+  const types = { ...TYPES, note: type("Notes/Deep"), task: type("Tasks", { parent: link(["area"]) }) };
+  const notes = { "Projects/A.md": note("project", "A"), "Notes/Deep/A.md": note("note", "A"), "Tasks/T.md": note("task", "T", { parent: "[[A]]" }) };
+  const root = collection(types, notes);
+  const change = plan(root, "Notes/Deep/A.md", "area");
+  expect(change).toMatchObject({ unresolved: [], affected: [], rewrites: [] });
+  applyRetype(root, change);
+  expect(findings(root)).toEqual([]);
+});
+
+test("a lower severity does not hide a lost link, and a path is judged by validation only", () => {
+  const parents = { type: "list", items: { type: "link", format: "note_link", targets: ["project"] }, nullable: true };
+  const types = { ...TYPES, task: type("Tasks", { parents }) };
+  const task = (...links: string[]) => ({ "Projects/A.md": note("project", "A"), "Tasks/T.md": note("task", "T", { parents: links }) });
+  const lowered = (severity: string, ...links: string[]) =>
+    plan(collection(types, task(...links), { validation_defaults: { invalid_field_value: severity } }), "Projects/A.md", "area");
+  expect(lowered("warn", "[[Projects/A]]", "[[A]]").affected.map(({ rule, stops }) => [rule, stops])).toEqual([
+    ["FDR-160", false],
+    ["ER-10", true],
+  ]);
+  expect(lowered("off", "[[Projects/A]]")).toMatchObject({ unresolved: [], affected: [] });
+});
+
+test("a duplicate that validation now reports on the other note is not new", () => {
+  const code = { code: { type: "text", nullable: true, unique: "collection" } };
+  const types = { project: type("Projects", code), area: type("Areas", code), note: type("Notes", code) };
+  const root = collection(types, { "Projects/A.md": note("project", "A", { code: "x" }), "Notes/B.md": note("note", "B", { code: "x" }) });
+  expect(plan(root, "Projects/A.md", "area")).toMatchObject({ unresolved: [], affected: [] });
 });
 
 test("a link that becomes one-sided is a warning: it is listed and does not stop (RHT-299)", () => {
@@ -143,5 +199,5 @@ test("a link that becomes one-sided is a warning: it is listed and does not stop
   const root = collection(types, { "Meetings/M.md": note("meeting", "M"), "Actions/X.md": note("reminder", "X", { meeting: "[[M]]" }) });
   expect(findings(root)).toEqual([]);
   const change = plan(root, "Actions/X.md", "action");
-  expect(change).toMatchObject({ unresolved: [], affected: [{ path: "Meetings/M.md", severity: "warn", rule: "RHT-299", field: "actions" }] });
+  expect(change).toMatchObject({ unresolved: [], affected: [{ path: "Meetings/M.md", severity: "warn", stops: false, rule: "RHT-299", field: "actions" }] });
 });

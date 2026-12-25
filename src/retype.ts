@@ -7,7 +7,7 @@ import { markerArchived } from "./archive-markers";
 import { applyEdit, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { locateBodyBlocks } from "./markdown-headings";
-import { admittedBy, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
+import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
 import type { Severity, ValidationResult } from "./types";
@@ -42,6 +42,8 @@ export interface AffectedNote {
   /** The path before the re-typing. */
   path: string;
   severity: Severity;
+  /** Whether the plan stops until this is accepted: an error, or a lost link. */
+  stops: boolean;
   rule: string;
   field?: string;
   message: string;
@@ -299,22 +301,20 @@ function stageAndValidate(
     for (const { path, severity, rule_id, code, message } of results)
       if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);
     const others = results.filter(({ path, severity }) => path !== plan.targetPath && severity !== "info");
-    if (others.length) plan.affected = addedFindings(validate(root), others, edit.moves);
-    // A name that its field no longer admits stops resolving, and the note still conforms (FDR-162, FDR-163).
-    const reported = new Set(plan.affected.map(({ path, field }) => JSON.stringify([path, field?.split(/[.[]/u)[0]])));
-    plan.affected.push(...lostLinks(before, plan).filter(({ path, field }) => !reported.has(JSON.stringify([path, field]))));
+    if (others.length) plan.affected = addedFindings(validate(root), others, plan);
+    plan.affected.push(...lostLinks(before, plan));
     const accepted = new Set(accept.map((path) => path.normalize("NFC")));
-    for (const { path, severity, rule, field, message } of plan.affected)
-      if (severity === "error" && !accepted.has(path.normalize("NFC")))
-        unresolved(rule, `${path}${field ? `, ${field}` : ""}: ${message}. Change that note first, or accept this`);
+    for (const { path, stops, rule, field, message } of plan.affected)
+      if (stops && !accepted.has(path.normalize("NFC")))
+        unresolved(rule, `${path}${field ? `, ${field}` : ""}: ${message}. Correct this first, or accept it for ${path}`);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
 }
 
 /** The findings of `after` without a counterpart in `before`, on the path that each note has before the moves. */
-function addedFindings(before: ValidationResult[], after: ValidationResult[], moves: RetypePlan["moves"]): AffectedNote[] {
-  const origin = new Map(moves.map(({ from, to }) => [to, from]));
+function addedFindings(before: ValidationResult[], after: ValidationResult[], plan: RetypePlan): AffectedNote[] {
+  const origin = new Map(plan.moves.map(({ from, to }) => [to, from]));
   // A message can name a path that changes, so it does not make a finding new.
   const key = ({ message: _, fix: __, ...rest }: ValidationResult) => JSON.stringify(Object.entries(rest).sort());
   const known = new Map<string, string[]>();
@@ -335,16 +335,27 @@ function addedFindings(before: ValidationResult[], after: ValidationResult[], mo
     after.map((result) => ({ ...result, path: origin.get(result.path) ?? result.path })),
     (message, other) => message === other,
   );
-  return without(changed, () => true).map(({ path, severity, rule_id, field, code, message }) => ({
-    path,
-    severity,
-    rule: rule_id,
-    ...(field === undefined ? {} : { field }),
-    message: `${code}: ${message}`,
-  }));
+  // A duplicate is reported on the last of its notes, and a new path can make that another note.
+  const moved = (result: ValidationResult) =>
+    result.code === "duplicate_unique_value" &&
+    result.message.endsWith(` ${plan.targetPath}`) &&
+    before.some(
+      ({ code, field, path, message }) => code === result.code && field === result.field && path === plan.path && message.endsWith(` ${result.path}`),
+    );
+  return without(changed, () => true).flatMap((result) => (moved(result) ? [] : [affected(result)]));
 }
 
-/** Links of other notes that reach the note now, in fields that do not admit its new type. */
+/** An expansion that is out of date is text to generate again, not a note that breaks. */
+const affected = ({ path, severity, rule_id, field, code, message }: ValidationResult): AffectedNote => ({
+  path,
+  severity,
+  stops: severity === "error" && code !== "expansion_drift",
+  rule: rule_id,
+  ...(field === undefined ? {} : { field }),
+  message: `${code}: ${message}`,
+});
+
+/** Names in other notes that reach the note now, in fields that do not admit its new type (FDR-163). A path still reaches it. */
 function lostLinks(model: CollectionModel, plan: RetypePlan): AffectedNote[] {
   const reaches = (source: string, { link, targets }: FieldLink) => {
     try {
@@ -359,11 +370,12 @@ function lostLinks(model: CollectionModel, plan: RetypePlan): AffectedNote[] {
       ? []
       : Object.entries(note.stored).flatMap(([field, value]): AffectedNote[] => {
           const lost = storedLinks({ [field]: value }, note.fields).find(
-            (entry) => entry.targets && !entry.targets.some((type) => matchesNoteType(model.schemas, plan.to, type)) && reaches(note.path, entry),
+            (entry) =>
+              entry.targets && isNamed(entry.link) && !entry.targets.some((type) => matchesNoteType(model.schemas, plan.to, type)) && reaches(note.path, entry),
           );
           if (!lost) return [];
           const message = `the link to ${lost.link.target} would no longer reach ${plan.path}, because the field admits ${lost.targets!.join(", ")} and not ${plan.to}`;
-          return [{ path: note.path, severity: "error", rule: "ER-10", field, message }];
+          return [{ path: note.path, severity: "error", stops: true, rule: "ER-10", field, message }];
         }),
   );
 }

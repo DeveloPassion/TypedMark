@@ -6,7 +6,8 @@ import { sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
-import { inspectBodyLinks, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
+import type { FieldDefinition } from "./field-values";
+import { admittedBy, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
 import { readCollectionModel } from "./validator";
@@ -372,6 +373,16 @@ function resolved(link: ParsedNoteLink, source: string, model: CollectionModel, 
   }
 }
 
+/** As `resolved`, but a name in a field with `targets` reaches a note of an admitted type only (FDR-163). */
+function strictly(link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted): string | undefined {
+  try {
+    const resolution = resolveNoteLink(link, source, model, admitted);
+    return resolution.kind === "unresolved" ? undefined : resolution.path;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Plan an edit, rename, or move with every re-filing and link rewrite it needs
  * (ER-7 to ER-14). Nothing is written; `files` is empty when anything is unresolved.
@@ -384,6 +395,19 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
   const note = model.notes.find((candidate) => candidate.path === request.path);
   // What a link reaches before the change. A new type can take a note from a field with `targets`, or bring it there.
   const linking = (path: string) => (path === request.path ? model : (request.before ?? model));
+  /** Whether a field stops reading a name as the re-typed note, because it does not admit the new type (FDR-163). */
+  const loses = (link: ParsedNoteLink, reached: string | undefined, targets: string[] | undefined) =>
+    request.before !== undefined && note !== undefined && reached === note.path && isNamed(link) && admittedBy(model, targets)?.(note) === false;
+  // The note that a storage placeholder reads. A note does not follow another one that its field no longer admits.
+  const reading = (managed: ManagedNote) => {
+    const reach = linkedNotePath(linking(managed.path), managed);
+    return (field: string, value: unknown) => {
+      const target = reach(field, value);
+      const link = typeof value === "string" ? parseNoteLink(value) : undefined;
+      const targets = Object.hasOwn(managed.stored, field) ? managed.fields[field]?.targets : undefined;
+      return managed.path !== request.path && link && loses(link, target, targets) ? undefined : target;
+    };
+  };
   const document = model.documents.find((candidate) => candidate.path === request.path);
   if (!document) {
     unresolved("ER-7", `${request.path} is not a note in the collection`);
@@ -427,8 +451,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const schema = model.schemas.get(managed.noteType);
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     if (!storage) return undefined;
-    const before = linkedNotePath(linking(managed.path), managed);
-    const after = values === managed.values ? before : linkedNotePath(linking(managed.path), { ...managed, stored: storedOf(managed) });
+    const before = reading(managed);
+    const after = values === managed.values ? before : reading({ ...managed, stored: storedOf(managed) });
     const linked = (field: string, value: unknown) => {
       const target = after(field, value);
       return target === undefined ? undefined : follow(target);
@@ -469,14 +493,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     if (!storage?.note_folder) return false;
     return inNoteFolder(
       path,
-      namePart(
-        storage,
-        path,
-        values,
-        managed.fields,
-        timezone,
-        linkedNotePath(linking(managed.path), { ...managed, stored: values === managed.values ? managed.stored : storedOf(managed) }),
-      ).name,
+      namePart(storage, path, values, managed.fields, timezone, reading({ ...managed, stored: values === managed.values ? managed.stored : storedOf(managed) }))
+        .name,
     );
   };
   const documentPaths = new Set(model.documents.map((candidate) => candidate.path));
@@ -555,15 +573,13 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const split = locate(text)?.split;
     let rewrites = 0;
     const managedNote = model.notes.find((managed) => managed.path === candidate.path);
-    const admittedBy = (field: string): Admitted | undefined => {
-      const definition = managedNote?.fields[field];
-      const types = (definition?.type === "list" ? definition.items : definition)?.targets;
-      return types && ((target) => types.some((type) => matchesNoteType(model.schemas, target.noteType, type)));
-    };
-    const relink = (raw: string, admitted?: Admitted): string => {
+    const relink = (raw: string, targets?: string[], origin = linking(candidate.path)): string => {
       const link = parseNoteLink(raw);
-      const before = link && resolved(link, candidate.path, linking(candidate.path), admitted);
-      if (!link || before === undefined) return raw;
+      if (!link) return raw;
+      const admitted = admittedBy(model, targets);
+      // A name that its field did not read as a note before the new type stays as it is (ER-11, FDR-163).
+      const before = (origin === model ? resolved : strictly)(link, candidate.path, origin, admitted);
+      if (before === undefined || loses(link, before, targets)) return raw;
       const kept = keep(link, raw, candidate.path, mapped(before), admitted);
       if (kept === undefined) {
         unresolved("ER-10", `${candidate.path}: ${raw} cannot keep resolving to ${mapped(before)}`);
@@ -572,18 +588,32 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
       if (kept !== raw) rewrites++;
       return kept;
     };
+    /** Rewrite the links of a value, also inside lists and objects, each with the `targets` of its own field. */
+    const relinked = (value: unknown, definition?: FieldDefinition): unknown => {
+      if (typeof value === "string") return relink(value, definition?.targets);
+      const each = (child: unknown, own?: FieldDefinition) => relinked(child, own);
+      if (Array.isArray(value)) {
+        const next = value.map((item) => each(item, definition?.items));
+        return next.some((item, index) => item !== value[index]) ? next : value;
+      }
+      if (value === null || typeof value !== "object") return value;
+      const fields = definition?.fields ?? {};
+      const next = Object.entries(value).map(([key, child]) => [key, each(child, Object.hasOwn(fields, key) ? fields[key] : undefined)] as const);
+      return next.some(([key, child]) => child !== (value as Data)[key]) ? Object.fromEntries(next) : value;
+    };
     // Frontmatter link values, as whole strings or list items.
     const changes: Data = candidate.path === request.path ? { ...set } : {};
     const synced = [...(inverse?.changes.get(candidate.path)?.values() ?? [])];
     for (const { field, value } of synced) changes[field] = value;
     // Assigned links resolve before the change too, so a move takes them along. A new back-link is written for the new paths.
     for (const [key, value] of Object.entries(changes)) {
-      const [change, admitted] = [inverse?.changes.get(candidate.path)?.get(key), admittedBy(key)];
+      const definition = managedNote?.fields[key];
+      const targets = (definition?.type === "list" ? definition.items : definition)?.targets;
+      const [change, admitted] = [inverse?.changes.get(candidate.path)?.get(key), admittedBy(model, targets)];
       const written: string[] = [];
       const follow = (item: unknown) => {
-        if (typeof item !== "string") return item;
-        const path = change?.added.get(item);
-        if (path === undefined) return relink(item, admitted);
+        const path = typeof item === "string" ? change?.added.get(item) : undefined;
+        if (path === undefined) return relinked(item, definition?.type === "list" ? definition.items : definition);
         const reaches = (link: string, by?: Admitted) => {
           const parsed = parseNoteLink(link);
           return !!parsed && resolved(parsed, mapped(candidate.path), after, by) === mapped(path);
@@ -596,8 +626,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
       changes[key] = Array.isArray(value) ? value.map(follow) : follow(value);
       if (change) plan.inverse.push({ path: mapped(candidate.path), field: key, added: written, removed: change.removed });
     }
-    // Links in frontmatter that cannot be read cannot follow a move either (ER-7).
-    if (candidate.frontmatterValid === false && plan.moves.length)
+    // Links in frontmatter that cannot be read cannot follow a change either (ER-7).
+    if (candidate.frontmatterValid === false)
       for (const { text: line } of locate(text)?.lines ?? [])
         for (const { source } of inspectBodyLinks(line.trim()).links) {
           const count = rewrites;
@@ -607,13 +637,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const stored: Data = candidate.stored;
     for (const [key, value] of Object.entries(stored)) {
       if (Object.hasOwn(changes, key)) continue;
-      if (typeof value === "string") {
-        const next = relink(value, admittedBy(key));
-        if (next !== value) changes[key] = next;
-      } else if (Array.isArray(value) && value.some((item) => typeof item === "string")) {
-        const next = value.map((item) => (typeof item === "string" ? relink(item, admittedBy(key)) : item));
-        if (next.some((item, index) => item !== value[index])) changes[key] = next;
-      }
+      const next = relinked(value, managedNote && Object.hasOwn(managedNote.fields, key) ? managedNote.fields[key] : undefined);
+      if (next !== value) changes[key] = next;
     }
     // A note archived only by a marker stays archived when it leaves every marker (ARC-12).
     if (managedNote?.values.archived === true && mapped(candidate.path) !== candidate.path && !Object.hasOwn(changes, "archived")) {
@@ -629,7 +654,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const body = text.slice(bodyStart);
     let rewrittenBody = body;
     for (const link of inspectBodyLinks(body).links.reverse()) {
-      const next = relink(link.source.raw);
+      // A link in a body has no field, so the new type does not matter. The re-typed note can have another name now.
+      const next = relink(link.source.raw, undefined, request.before ?? model);
       if (next !== link.source.raw) rewrittenBody = rewrittenBody.slice(0, link.source.start) + next + rewrittenBody.slice(link.source.end);
     }
     let content = text;
