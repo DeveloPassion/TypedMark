@@ -675,3 +675,7 @@ vectors for the rules that no expected report named, and a test that asks a vect
 reason for each reported rule. The corpus reports 152 discovered, 150 passed and 51
 queries passed, with the two precondition skips. See
 [decision 065](../../docs/decisions/065-rule-coverage.md).
+The findings increment (specification `fc696a0`, adapter `ab3abbd`) cites the rule and
+the field that the text names, and adds golden vectors for each correction. The corpus
+reports 165 discovered, 163 passed and 55 queries passed, with the two precondition
+skips. See [decision 066](../../docs/decisions/066-findings-cite-the-text.md).
