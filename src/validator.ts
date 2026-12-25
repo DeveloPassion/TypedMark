@@ -31,6 +31,7 @@ import { validateAutomations } from "./automations";
 import { authoringKeys, hasAuthoring, validateAuthoringFields } from "./authoring";
 import { validateTemplateTracking } from "./template-tracking";
 import { checkStoragePath, titleFallback, usesLinkedNotes, type LinkedNotePath } from "./storage";
+import { digest } from "./journal";
 import { linkedNotePath } from "./note-links";
 import { validateHistoryOrder, validateHistoryShape } from "./history";
 import { resolveTemplate, validateTemplateFields } from "./templates";
@@ -65,13 +66,16 @@ const RESULT_ORDER = [
   "extension",
 ] as const;
 
-export function validateCollection(input: ValidateCollectionInput): ValidationReport {
+export const validateCollection = (input: ValidateCollectionInput): ValidationReport => validatedModel(input).report;
+
+/** The model behind a validation report, read from one stable snapshot. */
+export function validatedModel(input: ValidateCollectionInput): CollectionModel {
   const mode = validationMode(input.mode);
   return readStableCollection(
     input.collectionRoot,
     (root, info) => readCollectionModel({ ...input, mode, collectionRoot: root }, { blockedPaths: info.blockedPaths }),
     { artifactsOnly: mode === "system_definition", rejectMetadataLinks: mode !== "instantiated_collection" },
-  ).report;
+  );
 }
 
 function validationMode(value: unknown): ValidationReport["mode"] {
@@ -531,11 +535,13 @@ export function readCollectionModel(
   const files = mode === "system_definition" ? [] : discoverFiles(root, metadataDirectory, exclusionPatterns(config.exclude_paths));
   const notes = files.filter((path) => path.endsWith(".md"));
   for (const path of files) if (!path.endsWith(".md")) assets.add(path.normalize("NFC"));
-  for (const notePath of associationIssue ? [] : notes) {
+  for (const name of associationIssue ? [] : notes) {
+    // The model and its findings have the normalized path (CR-33). Only the reading needs the name on the disk.
+    const notePath = name.normalize("NFC");
     let document;
     let bodyLine = 1;
+    const bytes = readFileSync(join(root, name));
     try {
-      const bytes = readFileSync(join(root, notePath));
       document = parseMarkdown(bytes, { preserveBodyLineEndings: true });
       // The body is the file's tail, so its first line follows every line before it (ITM-10).
       const lines = (text: string) => text.split(/\r\n|\r|\n/u).length;
@@ -543,7 +549,8 @@ export function readCollectionModel(
     } catch (error) {
       add(results, config, "invalid_note_frontmatter", notePath, frontmatterFailureRule(error, "MN-118"), errorMessage(error));
       documents.push({
-        path: notePath.normalize("NFC"),
+        path: notePath,
+        digest: digest(bytes),
         stored: {},
         body: error instanceof FrontmatterError ? error.body : "",
         frontmatterValid: false,
@@ -554,7 +561,8 @@ export function readCollectionModel(
     const association = selectNoteType(config, notePath, document.data, document.hasFrontmatter);
     const candidates = candidateTypes(association);
     documents.push({
-      path: notePath.normalize("NFC"),
+      path: notePath,
+      digest: digest(bytes),
       stored: document.data,
       body: document.body,
       bodyLine,
@@ -582,11 +590,11 @@ export function readCollectionModel(
       config,
       schemaIssues.has(noteType),
       !!requiredExtensions["typedmark:template-tracking"],
-      markersUsable ? markerArchived(config, notePath.normalize("NFC"), document.data, document.hasFrontmatter) : undefined,
+      markersUsable ? markerArchived(config, notePath, document.data, document.hasFrontmatter) : undefined,
     );
     results.push(...validation.results);
     effectiveNotes.push({
-      path: notePath.normalize("NFC"),
+      path: notePath,
       noteType,
       values: validation.values,
       fields: validation.fields,
@@ -1201,6 +1209,8 @@ function report(
   evaluation: "complete" | "incomplete",
   results: ValidationResult[],
 ): ValidationReport {
+  // Artifacts are read under the name that their folder has on the disk (CR-33).
+  for (const result of results) result.path = result.path.normalize("NFC");
   sortResults(results);
   return {
     specification_version,

@@ -1,11 +1,13 @@
-import { existsSync, lstatSync, readdirSync } from "node:fs";
-import { join, sep } from "node:path";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { basename, dirname, join, posix, sep } from "node:path";
 
 type Kind = "file" | "folder";
 
 export interface NamesOnDisk {
   /** Every file (or folder) that a normalized path stands for. For a path that is free, the one where a new file goes. */
   forms(path: string, kind?: Kind): string[];
+  /** Whether the folder lists this name, in either form and in this case. */
+  has(path: string): boolean;
   /** The one path on the disk; it throws when the path stands for several files. */
   of(path: string): string;
 }
@@ -56,6 +58,7 @@ export function namesOnDisk(root: string): NamesOnDisk {
   };
   return {
     forms,
+    has: (path) => forms(path).some((name) => listed(join(root, dirname(name))).includes(basename(name))),
     of(path) {
       const found = forms(path);
       if (found.length > 1) throw new Error(severalFiles(path, found.length));
@@ -75,15 +78,64 @@ export function sharedPaths(disk: NamesOnDisk, documents: ReadonlyArray<{ path: 
   });
 }
 
-/** The normalized path that a caller means. Windows takes both separators, and elsewhere a backslash is part of a name. */
-export const logicalPath = (path: string): string => (sep === "\\" ? path.replaceAll("\\", "/") : path).normalize("NFC");
+/** The same for a model that was read already, without another look at the disk: such a path has several documents. */
+export function sharedNotes(documents: ReadonlyArray<{ path: string }>): string[] {
+  const counts = new Map<string, number>();
+  for (const { path } of documents) counts.set(path, (counts.get(path) ?? 0) + 1);
+  return [...counts].flatMap(([path, count]) => (count > 1 ? [severalFiles(path, count)] : []));
+}
+
+/** The normalized path that a caller means, such as `A.md` for `./A.md`. Windows takes both separators, and elsewhere a backslash is part of a name. */
+export const logicalPath = (path: string): string => posix.normalize(sep === "\\" ? path.replaceAll("\\", "/") : path).normalize("NFC");
+
+/** Whether something has this path, also a link that leads nowhere. */
+export const occupied = (path: string): boolean => entryAt(path) !== undefined;
+
+/**
+ * Why a file cannot go to a path: a folder on the way takes it out of the
+ * collection, is no folder, or has another name on a disk that ignores case.
+ * `named` gives the name of each folder on the disk. Each folder is looked at once.
+ */
+export function obstacles(root: string, named = (folder: string) => folder): (path: string) => string | undefined {
+  const known = new Map<string, string | undefined>();
+  const look = (folder: string): string | undefined => {
+    const name = join(root, named(folder));
+    const entry = entryAt(name);
+    if (!entry) return undefined;
+    if (entry.isSymbolicLink()) return `${folder} is a link to another folder`;
+    if (!entry.isDirectory()) return `${folder} is a file`;
+    if (existsSync(join(name, "typedmark.md"))) return `${folder} is a collection of its own`;
+    // The model has the name of the listing, so no link would reach a note under another spelling. Windows also has short names.
+    if (listed(dirname(name)).includes(basename(name))) return undefined;
+    return `the name of the folder ${folder} on the disk is ${basename(realpathSync.native(name))}`;
+  };
+  return (path) => {
+    const segments = path.split("/");
+    for (let length = 1; length < segments.length; length++) {
+      const folder = segments.slice(0, length).join("/");
+      if (!known.has(folder)) known.set(folder, look(folder));
+      if (known.get(folder)) return known.get(folder);
+    }
+    return undefined;
+  };
+}
 
 /** What the collection has at a path: nothing for a link and for a folder that is a collection of its own. */
 function kindOf(path: string): Kind | undefined {
-  const entry = lstatSync(path, { throwIfNoEntry: false });
+  const entry = entryAt(path);
   if (!entry || entry.isSymbolicLink()) return undefined;
   if (!entry.isDirectory()) return "file";
   return existsSync(join(path, "typedmark.md")) ? undefined : "folder";
+}
+
+function entryAt(path: string) {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false });
+  } catch (error) {
+    // Below a file there is nothing.
+    if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+    throw error;
+  }
 }
 
 function listed(folder: string): string[] {

@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getCapabilities } from "./adapter";
@@ -12,8 +11,9 @@ import { classifyConversion, isMapping, validateManagedFieldConstraints, type Fi
 import { parseMarkdown } from "./frontmatter";
 import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
+import { digest, interruption, message, writeFiles } from "./journal";
 import { linkedNotePath, redirectedLinks } from "./note-links";
-import { namesOnDisk, sharedPaths, type NamesOnDisk } from "./names-on-disk";
+import { namesOnDisk, obstacles, sharedPaths, type NamesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
 import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, sameText, typeOf, without, type State, type StateFile } from "./recompose";
 import { readStableCollection } from "./snapshot";
@@ -83,10 +83,6 @@ const UNSUPPORTED = new Set(["rename_note_type", "add_property_set", "remove_pro
 const BLOCKS = new Set(["storage", "headings", "relationships", "template"]);
 /** Keys that change no structure, so a release can change them without an operation. */
 const DESCRIPTIVE = new Set(["label", "description", "icon", "guidance", "specification_version"]);
-/** Holds the new files, the old files, and the journal while an update is written. */
-export const WORK = ".typedmark-update";
-
-const digest = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 // A checkout can change line endings; that is not a local change.
 const text = (content: Buffer | undefined) => content?.toString("latin1").replace(/\r\n/gu, "\n");
 export const frontmatter = (content: Buffer | undefined): Data => (content ? parseMarkdown(content).data : {});
@@ -131,8 +127,9 @@ export function planUpdate(input: {
   const unresolved = (rule: string, message: string) => {
     if (!plan.unresolved.some((issue) => issue.rule === rule && issue.message === message)) plan.unresolved.push({ rule, message });
   };
-  if (existsSync(join(collectionRoot, WORK))) {
-    unresolved("SCE-115", `An earlier update was interrupted; put the old files back with update <collection> --recover`);
+  const interrupted = interruption(collectionRoot);
+  if (interrupted) {
+    unresolved("SCE-115", interrupted);
     return plan;
   }
   const release = (root: string, name: string): Source | undefined => {
@@ -206,7 +203,9 @@ export function planUpdate(input: {
       if (plan.unresolved.length) return plan;
 
       compareFindings(before, read(), plan, unresolved);
-      if (!plan.unresolved.length) collectChanges(original, tree(stage), plan);
+      if (plan.unresolved.length) return plan;
+      collectChanges(original, tree(stage), plan);
+      checkPlaces(collectionRoot, plan, unresolved);
       return plan;
     },
     { includePaths, rejectMetadataLinks: true },
@@ -264,145 +263,33 @@ export function collectChanges(original: Files, result: Files, plan: Pick<Update
   for (const [path, content] of original) if (!result.has(path)) plan.removed.push({ path, before: digest(content) });
 }
 
-interface Journal {
-  /** Every path the update touches, with its content digests before and after. */
-  entries: Array<{ path: string; before?: string; after?: string; mode?: number }>;
-  folders: string[];
-}
-
-/**
- * Apply a plan with nothing unresolved, all or nothing. The new and old contents
- * and a journal go to a work folder first; a failure restores from it, and so
- * does `recoverUpdate` after an interrupted process.
- */
-export function applyUpdate(collectionRoot: string, plan: Pick<UpdatePlan, "unresolved" | "files" | "removed">): void {
+/** Apply a plan with nothing unresolved, all or nothing. */
+export function applyUpdate(collectionRoot: string, plan: Pick<UpdatePlan, "unresolved" | "files" | "removed"> & Partial<Pick<UpdatePlan, "moves">>): void {
   if (plan.unresolved.length) throw new Error("The update plan has unresolved requirements");
-  const at = (path: string) => join(collectionRoot, path);
-  const work = at(WORK);
-  if (existsSync(work)) throw new Error("An earlier update was interrupted; recover it first");
   // The plan has the names on the disk, but its snapshot has no hidden files, so a new file looks for its place again.
   const disk = namesOnDisk(collectionRoot);
-  const files = plan.files.map((file) => (file.before === undefined ? { ...file, path: disk.of(file.path) } : file));
-  const leaving = [...files, ...plan.removed].filter((file) => file.before !== undefined);
-  for (const { path, before } of leaving)
-    if (!existsSync(at(path)) || digest(readFileSync(at(path))) !== before)
-      throw new Error(`${path} changed after the update was planned; nothing was written`);
-  // On a case-insensitive disk, a file that only changes case finds itself at its target.
-  const freed = new Set(plan.removed.map(({ path }) => path.toLowerCase()));
-  const written = new Set(files.map(({ path }) => path.toLowerCase()));
-  for (const { path, before } of files)
-    if (before === undefined && existsSync(at(path)) && !freed.has(path.toLowerCase())) throw new Error(`${path} is taken; nothing was written`);
-
-  const folders = new Set<string>();
-  for (const { path } of files) for (let folder = dirname(path); folder !== "." && !existsSync(at(folder)); folder = dirname(folder)) folders.add(folder);
-  const journal: Journal = {
-    entries: [...files.map(({ path, content, before }) => ({ path, before, after: digest(content) })), ...plan.removed].map((entry) => ({
-      ...entry,
-      ...(entry.before === undefined ? {} : { mode: statSync(at(entry.path)).mode }),
-    })),
-    folders: [...folders].sort((left, right) => right.length - left.length),
-  };
-  mkdirSync(work);
-  try {
-    files.forEach(({ content }, index) => writeFileSync(join(work, `${index}.new`), content));
-    journal.entries.forEach(({ path, before }, index) => before !== undefined && writeFileSync(join(work, `${index}.old`), readFileSync(at(path))));
-    // Nothing in the collection changes before the journal is complete.
-    writeFileSync(join(work, "journal.tmp"), JSON.stringify(journal));
-    renameSync(join(work, "journal.tmp"), join(work, "journal.json"));
-    for (const { path } of plan.removed) if (written.has(path.toLowerCase())) remove(at(path));
-    files.forEach(({ path }, index) => {
-      mkdirSync(dirname(at(path)), { recursive: true });
-      const { mode } = journal.entries[index]!;
-      // A rename replaces the old file in one step, so the path is never missing. Windows refuses a read-only target.
-      if (mode !== undefined) chmodSync(at(path), mode | 0o200);
-      retry(() => renameSync(join(work, `${index}.new`), at(path)));
-      if (mode !== undefined) chmodSync(at(path), mode);
-    });
-    for (const { path } of plan.removed) if (!written.has(path.toLowerCase())) remove(at(path));
-  } catch (error) {
-    try {
-      recoverUpdate(collectionRoot);
-    } catch (failure) {
-      throw new Error(`${message(error)}; ${message(failure)}`, { cause: error });
-    }
-    throw error;
-  }
-  finish(work);
-  removeEmptied(
-    collectionRoot,
-    plan.removed.map(({ path }) => path),
-  );
+  // A note that moves stays read-only when it was.
+  const origin = new Map(plan.moves?.map(({ from, to }) => [to, from]));
+  const files = plan.files.map((file) => {
+    const from = origin.get(nfc(file.path));
+    const mode = from === undefined ? undefined : statSync(join(collectionRoot, disk.of(from)), { throwIfNoEntry: false })?.mode;
+    return { ...file, path: file.before === undefined ? disk.of(file.path) : file.path, ...(mode === undefined ? {} : { mode }) };
+  });
+  writeFiles(collectionRoot, { files, removed: plan.removed });
 }
 
-/** Put the old files of an interrupted update back. Files edited since are never overwritten. */
-export function recoverUpdate(collectionRoot: string): void {
-  const at = (path: string) => join(collectionRoot, path);
-  const work = at(WORK);
-  if (!existsSync(work)) throw new Error("There is no interrupted update to recover");
-  if (existsSync(join(work, "journal.json"))) {
-    const journal = JSON.parse(readFileSync(join(work, "journal.json"), "utf8")) as Journal;
-    const problems: string[] = [];
-    const attempt = (path: string, action: () => void) => {
-      try {
-        retry(action);
-      } catch (error) {
-        problems.push(`${path}: ${message(error)}`);
-      }
-    };
-    const known = new Set(journal.entries.flatMap((entry) => [entry.before, entry.after]));
-    const edited = journal.entries.filter(({ path }) => existsSync(at(path)) && !known.has(digest(readFileSync(at(path)))));
-    if (edited.length)
-      throw new Error(`These files changed after the interrupted update; ${WORK} keeps the old contents: ${edited.map((entry) => entry.path).join(", ")}`);
-    const lost = journal.entries.filter(({ before }, index) => before !== undefined && !existsSync(join(work, `${index}.old`)));
-    if (lost.length) throw new Error(`${WORK} no longer holds the old contents of ${lost.map((entry) => entry.path).join(", ")}; nothing was restored`);
-    // A new file goes first: when only its case differs from an old name, the old name comes back with the copy.
-    for (const { path, before } of journal.entries) if (before === undefined && existsSync(at(path))) attempt(path, () => remove(at(path)));
-    journal.entries.forEach(({ path, before, mode }, index) => {
-      if (before === undefined || (existsSync(at(path)) && digest(readFileSync(at(path))) === before)) return;
-      attempt(path, () => {
-        mkdirSync(dirname(at(path)), { recursive: true });
-        if (existsSync(at(path))) chmodSync(at(path), statSync(at(path)).mode | 0o200);
-        writeFileSync(at(path), readFileSync(join(work, `${index}.old`)));
-        if (mode !== undefined) chmodSync(at(path), mode);
-      });
-    });
-    if (problems.length)
-      throw new Error(`Some files are not restored; ${WORK} keeps their old contents, and update --recover tries again: ${problems.join("; ")}`);
-    for (const folder of journal.folders) if (existsSync(at(folder)) && !readdirSync(at(folder)).length) rmdirSync(at(folder));
-  }
-  finish(work);
-}
-
-/** Without its journal the work folder restores nothing, so removing the journal commits the result. */
-function finish(work: string): void {
-  retry(() => rmSync(join(work, "journal.json"), { force: true }));
-  retry(() => rmSync(work, { recursive: true, force: true }));
-}
-
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** Sync tools, editors, and virus scanners hold files for a moment on Windows. */
-function retry(action: () => void): void {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return action();
-    } catch (error) {
-      if (attempt === 5 || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 << attempt);
-    }
-  }
-}
-
-function remove(path: string): void {
-  chmodSync(path, statSync(path).mode | 0o200);
-  retry(() => rmSync(path));
-}
-
-/** Folders that the moves emptied go too, up to the collection root. */
-function removeEmptied(root: string, paths: string[]): void {
-  for (const path of paths)
-    for (let folder = dirname(path); folder !== "." && existsSync(join(root, folder)) && !readdirSync(join(root, folder)).length; folder = dirname(folder))
-      rmdirSync(join(root, folder));
+/** The snapshot of a plan has neither links nor nested collections, so the collection itself shows whether a new file stays in it (ER-14). */
+export function checkPlaces(collectionRoot: string, plan: Pick<UpdatePlan, "files" | "removed">, unresolved: Unresolved): void {
+  const disk = namesOnDisk(collectionRoot);
+  const obstacle = obstacles(collectionRoot, (folder) => disk.forms(folder, "folder")[0]!);
+  const outside = plan.files.flatMap(({ path, before }) => {
+    const reason = before === undefined ? obstacle(nfc(path)) : undefined;
+    return reason ? [`${nfc(path)} cannot be written: ${reason}`] : [];
+  });
+  if (!outside.length) return;
+  for (const issue of outside) unresolved("ER-14", issue);
+  plan.files = [];
+  plan.removed = [];
 }
 
 function checkLineage(config: Data, old: Source, next: Source, others: Source[], unresolved: Unresolved): void {

@@ -211,7 +211,7 @@ export function requireSchemaModel(model: CollectionModel, type: string): void {
   if (!String(schema.specification_version).startsWith("0.1."))
     fail("CM-308", `${type} uses an unsupported specification compatibility line`, {
       specificationVersion: String(schema.specification_version),
-      path: `${model.config.metadata_directory ?? ".typedmark"}/schemas/${type}.md`,
+      path: `${model.config.metadata_directory ?? ".typedmark"}/schemas/${type}.md`.normalize("NFC"),
     });
   const needsReuse =
     model.config.default_property_sets ||

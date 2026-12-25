@@ -216,13 +216,12 @@ test("applying refuses a collection that changed since the plan, and a failure p
   const result = plan(root, from, to);
   write(root, "Tasks/Call.md", `${CALL}One more line.\n`);
   const edited = snapshot(root);
-  expect(() => applyUpdate(root, result)).toThrow("Tasks/Call.md changed after the update was planned");
+  expect(() => applyUpdate(root, result)).toThrow("Tasks/Call.md changed after the plan");
   expect(snapshot(root)).toEqual(edited);
 
-  // The last file cannot be placed, because its folder is a file.
+  // The last file cannot be placed, because its folder is a new file.
   const again = plan(root, from, to);
-  again.files.push({ path: "typedmark.md/late.md", content: Buffer.from("late") }, { path: "New/late.md", content: Buffer.from("late") });
-  again.files.reverse();
+  again.files.push({ path: "New/late.md", content: Buffer.from("late") }, { path: "New/late.md/x.md", content: Buffer.from("late") });
   expect(() => applyUpdate(root, again)).toThrow();
   expect(snapshot(root)).toEqual(edited);
   expect(existsSync(join(root, "New"))).toBe(false);

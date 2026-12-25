@@ -4,6 +4,8 @@ import { CORE_FIELDS, noteFieldDefinitions, type CollectionNote } from "./collec
 import { storageAccepts } from "./automation-rules";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
 import { parseMarkdownWithNodes } from "./frontmatter";
+import { EditError } from "./edits";
+import { interruption } from "./journal";
 import { namesOnDisk } from "./names-on-disk";
 import { readCollectionModel, validateCollection } from "./validator";
 
@@ -103,6 +105,8 @@ function score(
  * that were typed.
  */
 export function applySuggestions(collectionRoot: string, schemaDirectory: string, suggestions: TypeSuggestion[]): string[] {
+  const interrupted = interruption(collectionRoot);
+  if (interrupted) throw new EditError("ER-14", interrupted);
   const applied: string[] = [];
   const disk = namesOnDisk(collectionRoot);
   for (const suggestion of suggestions) {
@@ -121,7 +125,7 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
     writeFileSync(`${file}.typedmark-suggest`, `---\n${yaml}---\n${document.body}`);
     renameSync(`${file}.typedmark-suggest`, file);
     const errors = validateCollection({ collectionRoot, schemaDirectory }).results.filter(
-      (result) => result.path.normalize("NFC") === suggestion.path && result.severity === "error",
+      (result) => result.path === suggestion.path && result.severity === "error",
     );
     if (errors.length) writeFileSync(file, original);
     else applied.push(suggestion.path);

@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, posix } from "node:path";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, posix, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
 import { sameData } from "./canonical";
@@ -7,8 +7,10 @@ import type { CollectionModel, ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import type { FieldDefinition } from "./field-values";
+import { digest, interruption, message, WORK, writeFiles } from "./journal";
 import { admittedBy, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
-import { logicalPath, namesOnDisk, severalFiles, sharedPaths } from "./names-on-disk";
+import { logicalPath, namesOnDisk, obstacles, occupied, severalFiles, sharedPaths, type NamesOnDisk } from "./names-on-disk";
+import { exclusionPatterns, isExcluded } from "./paths";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
 import { readCollectionModel } from "./validator";
@@ -19,8 +21,9 @@ export class EditError extends Error {
   constructor(
     readonly rule_id: string,
     message: string,
+    options?: ErrorOptions,
   ) {
-    super(`${rule_id}: ${message}`);
+    super(`${rule_id}: ${message}`, options);
   }
 }
 
@@ -291,6 +294,8 @@ export interface EditPlan {
   inverse: Array<{ path: string; field: string; added: string[]; removed: string[] }>;
   files: Array<{ path: string; content: string }>;
   removed: string[];
+  /** The digest of each note that the plan writes or removes, as the plan read it. Another content stops the write (ER-14). */
+  read: Map<string, string>;
   /** Other files a note-folder move carries, moved byte for byte (ER-16). */
   carried: Array<{ from: string; to: string }>;
   /** Files left in a note folder that its note left (ER-18). */
@@ -384,6 +389,53 @@ function strictly(link: ParsedNoteLink, source: string, model: CollectionModel, 
   }
 }
 
+type Move = EditPlan["moves"][number];
+/** Names that Windows reads as something else: a stream of another file, a device, or the same name without its last sign (NTS-154). */
+const WINDOWS_NAME = /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
+
+/** Why a target is no place of the collection, whatever is on the disk (CM-548). */
+function outsideCollection(config: Data, path: string, isNote: boolean): string | undefined {
+  const segments = path.split("/");
+  if (path.startsWith("/") || (sep === "\\" && /^[a-z]:/iu.test(path))) return "it must be a path from the root of the collection";
+  if (segments.includes("..")) return "it is outside the collection";
+  if (/\p{Cc}/u.test(path) || segments.some((segment) => segment === "" || segment === ".")) return "it is not the path of a file";
+  if (sep === "\\" && segments.some((segment) => WINDOWS_NAME.test(segment))) return "Windows does not keep this name";
+  if (isNote && !path.endsWith(".md")) return "the name of a note ends in .md";
+  // A disk that ignores case finds these under each spelling.
+  if (segments.at(-1)!.toLowerCase() === "typedmark.md") return "this name is for the configuration of a collection";
+  const metadata = typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark";
+  if ([metadata, WORK].some((folder) => folder.normalize("NFC").toLowerCase() === segments[0]!.toLowerCase())) return `${segments[0]} does not hold notes`;
+  return isExcluded(path, exclusionPatterns(config.exclude_paths)) ? "the collection excludes this path" : undefined;
+}
+
+/**
+ * What a folder has that the model does not read: excluded files, links, and
+ * nested collections. They stay when the folder moves (ER-18). A folder in which
+ * the model knows nothing is named once, also when nobody may read it.
+ */
+function unread(root: string, folder: string, known: ReadonlySet<string>): string[] {
+  return readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => {
+    const name = `${folder}/${entry.name}`;
+    const path = name.normalize("NFC");
+    if (entry.isDirectory() && !entry.isSymbolicLink() && [...known].some((other) => other.startsWith(`${path}/`))) return unread(root, name, known);
+    return known.has(path) ? [] : [path];
+  });
+}
+
+/** What the disk has against the targets of a plan (ER-14). The files that `leaves` names go away in the same plan. */
+export function blockedTargets(root: string, disk: NamesOnDisk, moves: readonly Move[], leaves: (path: string) => boolean): string[] {
+  const obstacle = obstacles(root, (folder) => disk.forms(folder, "folder")[0]!);
+  return moves.flatMap(({ from, to }) => {
+    const reason = obstacle(to);
+    if (reason) return [`${to} cannot be used: ${reason}`];
+    if (leaves(to) || !disk.forms(to).some((name) => occupied(join(root, name)))) return [];
+    // The file that is there is the note itself.
+    if (from.toLowerCase() === to.toLowerCase() && !disk.has(to))
+      return [`${to} is ${from} on this disk, which ignores case; give it another name first, and then this one`];
+    return [`${to} is taken`];
+  });
+}
+
 /**
  * Plan an edit, rename, or move with every re-filing and link rewrite it needs
  * (ER-7 to ER-14). Nothing is written; `files` is empty when anything is unresolved.
@@ -391,10 +443,16 @@ function strictly(link: ParsedNoteLink, source: string, model: CollectionModel, 
 export function planEdit(collectionRoot: string, schemaDirectory: string, asked: EditRequest): EditPlan {
   // The model has normalized paths, and a caller can take a name from the disk.
   const request: EditRequest = { ...asked, path: logicalPath(asked.path), renameTo: asked.renameTo && logicalPath(asked.renameTo) };
+  // Half of an interrupted write is no state to plan on.
+  const interrupted = interruption(collectionRoot);
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
   const disk = namesOnDisk(collectionRoot);
-  const plan: EditPlan = { moves: [], rewrites: [], inverse: [], files: [], removed: [], carried: [], leftBehind: [], unresolved: [] };
+  const plan: EditPlan = { moves: [], rewrites: [], inverse: [], files: [], removed: [], read: new Map(), carried: [], leftBehind: [], unresolved: [] };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
+  if (interrupted) {
+    unresolved("ER-14", interrupted);
+    return plan;
+  }
   const timezone = model.config.timezone ?? "UTC";
   const note = model.notes.find((candidate) => candidate.path === request.path);
   // What a link reaches before the change. A new type can take a note from a field with `targets`, or bring it there.
@@ -420,8 +478,9 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const shared = sharedPaths(disk, model.documents);
   for (const issue of shared) unresolved("ER-14", issue);
   if (shared.length) return plan;
-  if (request.set && !note) unresolved("ER-12", `${request.path} is not a managed note`);
   const set = request.set ?? {};
+  // A note without a type has no declared fields, but it can move like each other note (ER-7).
+  if (Object.keys(set).length && !note) unresolved("ER-12", `${request.path} is not a managed note`);
   const valuesOf = (managed: ManagedNote): Data => {
     const synced = inverse?.changes.get(managed.path);
     if (managed.path !== request.path && !synced) return managed.values;
@@ -507,6 +566,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const documentPaths = new Set(model.documents.map((candidate) => candidate.path));
   const everyFile = [...documentPaths, ...model.assets];
   const leftBehind = new Set<string>();
+  const leftFolders = new Set<string>();
   // A note moving between folders of its own carries the rest of its folder (ER-16); otherwise the rest stays (ER-18).
   const carry = (): boolean => {
     let changed = false;
@@ -515,6 +575,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       const oldFolder = posix.dirname(from),
         newFolder = posix.dirname(to);
       if (!managed || oldFolder === newFolder || oldFolder === "." || !ownFolder(managed, managed.values, from)) continue;
+      leftFolders.add(oldFolder);
       const carries = !request.onlyNote && ownFolder(managed, valuesOf(managed), to);
       for (const path of everyFile) {
         if (path === from || !path.startsWith(`${oldFolder}/`) || moves.has(path) || assetMoves.has(path)) continue;
@@ -544,7 +605,10 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   } while (carry());
   plan.moves = [...moves].map(([from, to]) => ({ from, to }));
   plan.carried = [...assetMoves].map(([from, to]) => ({ from, to }));
-  plan.leftBehind = [...leftBehind].filter((path) => mapped(path) === path).sort();
+  const hidden = [...leftFolders].flatMap((folder) =>
+    unread(collectionRoot, disk.forms(folder, "folder")[0]!, new Set(everyFile.filter((path) => path.startsWith(`${folder}/`)))),
+  );
+  plan.leftBehind = [...new Set([...leftBehind, ...hidden])].filter((path) => mapped(path) === path).sort();
   // Targets must be free and distinct (ER-14).
   const targets = new Map<string, string>();
   for (const path of everyFile) {
@@ -552,10 +616,14 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     if (targets.has(target)) unresolved("ER-14", `${path} and ${targets.get(target)} would both be at ${target}`);
     targets.set(target, path);
   }
+  // Each target stays in the collection, where its links can reach it.
+  const inside = [...plan.moves, ...plan.carried].filter(({ from, to }) => {
+    const reason = outsideCollection(model.config, to, documentPaths.has(from));
+    if (reason) unresolved("ER-14", `${to} cannot be used: ${reason}`);
+    return !reason;
+  });
   // Other files can also occupy a target.
-  for (const to of [...moves.values(), ...assetMoves.values()])
-    if (!documentPaths.has(to) && !model.assets.has(to) && disk.forms(to).some((name) => existsSync(join(collectionRoot, name))))
-      unresolved("ER-14", `${to} is taken`);
+  for (const issue of blockedTargets(collectionRoot, disk, inside, (path) => documentPaths.has(path) || model.assets.has(path))) unresolved("ER-14", issue);
   for (const from of assetMoves.keys()) if (disk.forms(from).length > 1) unresolved("ER-14", severalFiles(from, disk.forms(from).length));
 
   const after: CollectionModel = {
@@ -577,7 +645,9 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     return undefined;
   };
   for (const candidate of model.documents) {
-    const text = readFileSync(join(collectionRoot, disk.of(candidate.path)), "utf8");
+    const bytes = readFileSync(join(collectionRoot, disk.of(candidate.path)));
+    const text = bytes.toString("utf8");
+    if (candidate.digest !== digest(bytes)) unresolved("ER-14", `${candidate.path} changed while the plan was made; make the plan again`);
     // The body only: a note that this edit does not change can have frontmatter that cannot be read.
     const split = locate(text)?.split;
     let rewrites = 0;
@@ -681,7 +751,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     }
     if (rewrittenBody !== body) content = content.slice(0, content.length - body.length) + rewrittenBody;
     const target = mapped(candidate.path);
-    if (content !== text || target !== candidate.path) plan.files.push({ path: target, content });
+    if (content !== text || target !== candidate.path) {
+      plan.files.push({ path: target, content });
+      plan.read.set(candidate.path, digest(bytes));
+      if (!Buffer.from(text).equals(bytes)) unresolved("ER-14", `${candidate.path} is not valid UTF-8, so its text cannot be written again`);
+    }
     if (target !== candidate.path) plan.removed.push(candidate.path);
     if (rewrites) plan.rewrites.push({ path: target, links: rewrites });
   }
@@ -692,44 +766,35 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   return plan;
 }
 
-/** Write a plan with nothing unresolved: every file is staged first, then renamed into place (ER-14). */
+/** Write a plan with nothing unresolved, all or nothing (ER-14). */
 export function applyEdit(collectionRoot: string, plan: EditPlan): void {
   if (plan.unresolved.length) throw new EditError("ER-14", "The edit plan has unresolved issues");
-  // Every name is looked up before the first write: a path that stands for several files stops here.
-  const disk = namesOnDisk(collectionRoot);
-  const named = plan.files.map((file) => ({ ...file, path: disk.of(file.path) }));
-  const carried = plan.carried.map(({ from, to }) => ({ from: disk.of(from), to: disk.of(to) }));
-  const removed = plan.removed.map(disk.of);
-  // A file can take a target after the plan. Only the files that leave in this plan can be there.
-  const leaving = new Set([...plan.moves, ...plan.carried].map(({ from }) => from));
-  for (const { to } of [...plan.moves, ...plan.carried])
-    if (!leaving.has(to) && disk.forms(to).some((name) => existsSync(join(collectionRoot, name))))
-      throw new EditError("ER-14", `${to} is taken; nothing was written`);
-  const staged = named.map((file) => {
-    const target = join(collectionRoot, file.path);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(`${target}.typedmark-edit`, file.content);
-    return target;
-  });
-  for (const target of staged) renameSync(`${target}.typedmark-edit`, target);
-  // Carried files move as they are, so binary files stay intact (ER-16).
-  for (const { from, to } of carried) {
-    mkdirSync(dirname(join(collectionRoot, to)), { recursive: true });
-    renameSync(join(collectionRoot, from), join(collectionRoot, to));
+  const written = new Set(plan.files.map(({ path }) => path));
+  const moves = [...plan.moves, ...plan.carried];
+  const leaving = new Set(moves.map(({ from }) => from));
+  try {
+    // Every name is looked up before the first write: a path that stands for several files stops here.
+    const disk = namesOnDisk(collectionRoot);
+    const [blocked] = blockedTargets(collectionRoot, disk, moves, (path) => leaving.has(path));
+    if (blocked) throw new Error(`${blocked}; nothing was written`);
+    // A note that moves stays read-only when it was.
+    const origin = new Map(plan.moves.map(({ from, to }) => [to, from]));
+    const modeOf = (path: string) => {
+      const name = join(collectionRoot, disk.of(path));
+      return occupied(name) ? statSync(name).mode : undefined;
+    };
+    writeFiles(collectionRoot, {
+      files: plan.files.map(({ path, content }) => ({
+        path: disk.of(path),
+        content: Buffer.from(content),
+        before: plan.read.get(path),
+        ...(origin.has(path) ? { mode: modeOf(origin.get(path)!) } : {}),
+      })),
+      removed: plan.removed.filter((path) => !written.has(path)).map((path) => ({ path: disk.of(path), before: plan.read.get(path)! })),
+      // Carried files move as they are, so binary files stay intact (ER-16).
+      moved: plan.carried.map(({ from, to }) => ({ from: disk.of(from), to: disk.of(to) })),
+    });
+  } catch (error) {
+    throw new EditError("ER-14", message(error), { cause: error });
   }
-  const written = new Set(named.map((file) => file.path));
-  const emptied = carried.map((move) => move.from);
-  for (const path of removed) {
-    if (written.has(path)) continue;
-    rmSync(join(collectionRoot, path));
-    emptied.push(path);
-  }
-  // Folders a move emptied go too, up to the collection root.
-  for (const path of emptied)
-    for (
-      let folder = dirname(path);
-      folder !== "." && existsSync(join(collectionRoot, folder)) && !readdirSync(join(collectionRoot, folder)).length;
-      folder = dirname(folder)
-    )
-      rmSync(join(collectionRoot, folder), { recursive: true });
 }

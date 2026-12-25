@@ -7,6 +7,8 @@ export interface CollectionNote {
   path: string;
   stored: Data;
   body: string;
+  /** The digest of the file as the model read it, on each document. */
+  digest?: string;
   /** The 1-based file line the body starts on. */
   bodyLine?: number;
   candidates?: string[];

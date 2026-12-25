@@ -253,6 +253,10 @@ re-file notes whose storage reads an edited value. See the
 leaves lose their back-link, notes that it reaches gain one, and the plan lists both.
 See the [inverse-link decision](docs/decisions/062-inverse-links-on-edit.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
+`edit`, `rename`, `retype`, `update`, and `add` write everything or nothing. If a process
+stops in the middle, the next writer refuses to start, and
+`bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
+a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
 The tooling implements one specification line, `0.1`. How a second line will be
 supported is in the [specification-lines decision](docs/decisions/063-specification-lines.md).
 Relationships now have four kinds (`belongs_to`, `related_to`, `contains`,

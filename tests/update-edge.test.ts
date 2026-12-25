@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { applyUpdate, recoverUpdate } from "../src/update";
+import { recoverFiles } from "../src/journal";
+import { applyUpdate } from "../src/update";
 import {
   ANN,
   CALL,
@@ -170,8 +171,8 @@ test("files that swap places or change case are never lost (ME-9)", async () => 
   // A failed write brings the old names back, and a read-only file does not block the update.
   chmodSync(join(root, "Tasks/Ann.md"), 0o444);
   const before = snapshot(root);
-  const late = { path: "typedmark.md/late.md", content: Buffer.from("late") };
-  expect(() => applyUpdate(root, { ...result, files: [...result.files, late] })).toThrow();
+  const late = ["late.md", "late.md/x.md"].map((path) => ({ path, content: Buffer.from("late") }));
+  expect(() => applyUpdate(root, { ...result, files: [...result.files, ...late] })).toThrow();
   expect(snapshot(root)).toEqual(before);
   applyUpdate(root, result);
   expect(read(root, "Tasks/Ann.md")).toBe(ANN);
@@ -256,16 +257,16 @@ test("an interrupted update blocks the next one until it is recovered, and later
   interrupt();
   expect(problems(plan(root, from, to)).join()).toContain("--recover");
   write(root, "Tasks/Call.md", `${CALL}Edited later.\n`);
-  expect(() => recoverUpdate(root)).toThrow("Tasks/Call.md");
+  expect(() => recoverFiles(root)).toThrow("Tasks/Call.md");
   expect(read(root, "Tasks/Call.md")).toContain("Edited later.");
   interrupt();
-  // Recovery changes nothing unless it can restore everything.
+  // A copy that is gone is named, and the other files stay as they are.
   const placed = read(root, "Tasks/Call.md");
-  rmSync(join(work, "0.old"));
-  expect(() => recoverUpdate(root)).toThrow("nothing was restored");
+  rmSync(join(work, `${result.files.findIndex((file) => file.path === "Tasks/Call.md")}.old`));
+  expect(recoverFiles(root)).toEqual({ kept: [], missing: [], lost: ["Tasks/Call.md"] });
   expect(read(root, "Tasks/Call.md")).toBe(placed);
   interrupt();
-  recoverUpdate(root);
+  recoverFiles(root);
   expect(snapshot(root)).toEqual(before);
   expect(existsSync(work)).toBe(false);
   rmSync(work, { recursive: true, force: true });

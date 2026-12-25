@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 import { getCapabilities, runConformanceVector } from "./adapter";
 import { checkMigrationReadiness, instantiateSystem } from "./system";
 import { composeSystems, CompositionError } from "./compose";
-import { validateCollection } from "./validator";
+import { sharedNotes } from "./names-on-disk";
+import { validatedModel } from "./validator";
 import { queryCollection, QueryError } from "./query";
 import { decodeUtf8 } from "./utf8";
 import { applyRetype, planRetype } from "./retype";
-import { applyEdit, planEdit } from "./edits";
-import { applyUpdate, planUpdate, recoverUpdate } from "./update";
+import { applyEdit, EditError, planEdit } from "./edits";
+import { recoverFiles } from "./journal";
+import { applyUpdate, planUpdate } from "./update";
 import { planAddition } from "./add-system";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "./effective-schema";
@@ -41,13 +43,15 @@ if (command === "capabilities") {
   const schemaDirectory = option(rest, "--schemas");
   if (!schemaDirectory) fail("validate requires --schemas <directory>");
   const scope = option(rest, "--scope") ?? "full";
-  const report = validateCollection({
+  const { report, documents } = validatedModel({
     collectionRoot: resolve(target),
     schemaDirectory: resolve(schemaDirectory),
     mode: (option(rest, "--mode") as "system_definition" | "instantiated_collection" | "both" | undefined) ?? "instantiated_collection",
     supportedExtensions: scope === "core" ? {} : getCapabilities().extensions,
   });
   console.log(json(report));
+  // No rule covers notes that share a path, so this is no finding of the report.
+  for (const issue of sharedNotes(documents)) console.error(`Notice: ${issue}`);
   process.exitCode = report.valid ? 0 : 1;
 } else if (command === "run-vector" && target) {
   const schemaDirectory = option(rest, "--schemas");
@@ -102,8 +106,8 @@ if (command === "capabilities") {
   console.log(json(readiness));
   process.exitCode = readiness.status === "ready" ? 0 : 1;
 } else if (command === "update" && target && rest.includes("--recover")) {
-  recoverUpdate(resolve(target));
-  console.log(json({ recovered: true }));
+  const recovery = Object.entries(applied(() => recoverFiles(resolve(target)))).filter(([, paths]) => paths.length);
+  console.log(json({ recovered: true, ...Object.fromEntries(recovery) }));
 } else if (command === "update" && target) {
   // Dry run unless --write; prints the ordered plan and exits non-zero while anything is unresolved (SCE-114, SCE-120).
   const schemaDirectory = option(rest, "--schemas");
@@ -128,7 +132,7 @@ if (command === "capabilities") {
     },
   });
   const write = rest.includes("--write") && !plan.unresolved.length;
-  if (write) applyUpdate(resolve(target), plan);
+  if (write) applied(() => applyUpdate(resolve(target), plan));
   const { files: contents, removed, ...summary } = plan;
   console.log(json({ ...summary, files: contents.map((file) => file.path), removed: removed.map((file) => file.path), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
@@ -154,7 +158,7 @@ if (command === "capabilities") {
     },
   });
   const write = rest.includes("--write") && !plan.unresolved.length;
-  if (write) applyUpdate(resolve(target), plan);
+  if (write) applied(() => applyUpdate(resolve(target), plan));
   const { files, removed, ...summary } = plan;
   console.log(json({ ...summary, files: files.map((file) => file.path), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
@@ -174,8 +178,8 @@ if (command === "capabilities") {
   const schemaDirectory = option(rest, "--schemas");
   if (!schemaDirectory) fail("suggest-types requires <collection> --schemas <directory> [--write]");
   const suggestions = suggestTypes(resolve(target), resolve(schemaDirectory));
-  const applied = rest.includes("--write") ? applySuggestions(resolve(target), resolve(schemaDirectory), suggestions) : [];
-  console.log(json({ suggestions, applied }));
+  const typed = rest.includes("--write") ? applied(() => applySuggestions(resolve(target), resolve(schemaDirectory), suggestions)) : [];
+  console.log(json({ suggestions, applied: typed }));
 } else if (command === "view" && target) {
   // Read-only: evaluates and arranges one saved view, as text or as the JSON presentation.
   const viewId = rest[0];
@@ -210,8 +214,9 @@ if (command === "capabilities") {
   const values = Object.fromEntries(pairs("--set").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })]));
   const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values, accept: paths("--accept") });
   const { content, edit, ...summary } = plan;
-  if (rest.includes("--write") && !plan.unresolved.length) applyRetype(resolve(target), plan);
-  console.log(json({ ...summary, written: rest.includes("--write") && !plan.unresolved.length }));
+  const write = rest.includes("--write") && !plan.unresolved.length;
+  if (write) applied(() => applyRetype(resolve(target), plan));
+  console.log(json({ ...summary, written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if ((command === "edit" || command === "rename") && target) {
   // Dry run unless --write: the plan lists moves and link rewrites first (ER-15), and nothing is written when unresolved (ER-14).
@@ -233,8 +238,8 @@ if (command === "capabilities") {
   });
   const plan = planEdit(resolve(target), resolve(schemaDirectory), { path: notePath, set, renameTo, onlyNote: rest.includes("--only-note") });
   const write = rest.includes("--write") && !plan.unresolved.length;
-  if (write) applyEdit(resolve(target), plan);
-  const { files, ...summary } = plan;
+  if (write) applied(() => applyEdit(resolve(target), plan));
+  const { files, read, ...summary } = plan;
   console.log(json({ ...summary, written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
@@ -246,6 +251,16 @@ if (command === "capabilities") {
 /** Integers of a source are exact, and JSON has no type for the large ones. */
 function json(value: unknown): string {
   return JSON.stringify(value, (_, item) => (typeof item !== "bigint" ? item : Number.isSafeInteger(Number(item)) ? Number(item) : String(item)), 2);
+}
+/** Run a write. One that stops is a result with a reason, not a crash of this tool. */
+function applied<T>(write: () => T): T {
+  try {
+    return write();
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    console.error(JSON.stringify({ ...(error instanceof EditError ? { rule_id: error.rule_id } : {}), message: error.message }));
+    process.exit(1);
+  }
 }
 /** Every value of an option that can be given more than once. */
 function all(name: string): string[] {

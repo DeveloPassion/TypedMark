@@ -5,6 +5,7 @@ import { arrangeCalendar, arrangeTimeline } from "./calendar-views";
 import type { CollectionModel } from "./collection-model";
 import { compareFieldValues, equalFieldValues, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
+import { namesOnDisk } from "./names-on-disk";
 import { evaluateQueryWithColumns, type Descriptor, type LeftOutReason, type QueryEvaluation } from "./query-engine";
 import { SchemaRegistry } from "./schema-registry";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
@@ -69,10 +70,12 @@ export interface Presentation {
  */
 export function presentView(collectionRoot: string, schemaDirectory: string, viewId: string): Presentation {
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
-  const metadata = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
+  const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
+  // The folder can have the other Unicode form on the disk; a finding has the normalized path.
+  const metadata = namesOnDisk(collectionRoot).forms(declared, "folder")[0]!;
   const views = validateViews(collectionRoot, metadata, model, new SchemaRegistry(schemaDirectory));
   const path = `${metadata}/views/${viewId}.md`;
-  const finding = views.results.find((result) => result.severity === "error" && result.path === path);
+  const finding = views.results.find((result) => result.severity === "error" && result.path.normalize("NFC") === path.normalize("NFC"));
   if (finding) throw new ViewPresentationError(finding.rule_id, finding.message);
   const source = views.sources.get(`view:${viewId}`);
   if (!source) throw new ViewPresentationError("CM-409", `No saved view ${viewId}`);

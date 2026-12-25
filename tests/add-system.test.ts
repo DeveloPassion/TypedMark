@@ -4,7 +4,8 @@ import { join, resolve } from "node:path";
 import { type AddOptions, planAddition } from "../src/add-system";
 import { parseMarkdown } from "../src/frontmatter";
 import { instantiateSystem } from "../src/system";
-import { applyUpdate, recoverUpdate } from "../src/update";
+import { recoverFiles } from "../src/journal";
+import { applyUpdate } from "../src/update";
 import { validateCollection } from "../src/validator";
 import { getCapabilities } from "../src/adapter";
 import { folder, propertySet, REUSE, system, type } from "./compose-fixture";
@@ -216,7 +217,7 @@ test("bytes that need no change stay, and a failed write puts them back (EXT-27)
   const before = snapshot(root);
   const result = plan(root, next);
   write(root, "firsts/One.md", "changed");
-  expect(() => applyUpdate(root, result)).toThrow("changed after the update was planned");
+  expect(() => applyUpdate(root, result)).toThrow("changed after the plan");
   write(root, "firsts/One.md", before["firsts/One.md"]!);
   expect(snapshot(root)).toEqual(before);
   add(root, next);
@@ -224,7 +225,7 @@ test("bytes that need no change stay, and a failed write puts them back (EXT-27)
   expect(read(root, "firsts/One.md")).toBe("---\r\nnote_type: first\r\ntags:\r\n  - theirs\r\ntitle: One # name\r\n---\r\nText  \r\n");
   write(root, ".typedmark-update/x", "");
   expect(problems(plan(root, next))).toContain("--recover");
-  recoverUpdate(root);
+  recoverFiles(root);
 });
 
 test("a tag that is added keeps every other key and comment of a file (ER-1)", async () => {

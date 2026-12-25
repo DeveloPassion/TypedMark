@@ -1,11 +1,12 @@
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { markerArchived } from "./archive-markers";
-import { applyEdit, planEdit, type EditPlan } from "./edits";
+import { applyEdit, blockedTargets, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
+import { digest } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
 import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
@@ -80,8 +81,10 @@ export interface RetypePlan {
  * copy of the collection; nothing is written here.
  */
 export function planRetype(collectionRoot: string, schemaDirectory: string, notePath: string, to: string, options: RetypeOptions = {}): RetypePlan {
-  const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" });
   const path = logicalPath(notePath);
+  // Taken before the note is read, so that each later change of the note stops the write.
+  const read = digestAt(collectionRoot, path);
+  const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" });
   const note = model.notes.find((candidate) => candidate.path.normalize("NFC") === path);
   const plan: RetypePlan = {
     path,
@@ -257,7 +260,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   plan.targetPath = resolved.path;
 
   plan.content = `---\n${stringify(frontmatter, { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
-  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, options.accept ?? [], unresolved);
+  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, read, options.accept ?? [], unresolved);
   if (plan.unresolved.length) delete plan.content;
   return plan;
 }
@@ -266,6 +269,13 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
 export function applyRetype(collectionRoot: string, plan: RetypePlan): void {
   if (plan.unresolved.length || !plan.edit) throw new Error("The re-typing plan has unresolved requirements");
   applyEdit(collectionRoot, plan.edit);
+}
+
+/** The digest of the one file that a path stands for. */
+function digestAt(root: string, path: string): string | undefined {
+  const [name, ...others] = namesOnDisk(root).forms(path);
+  const file = join(root, name!);
+  return !others.length && lstatSync(file, { throwIfNoEntry: false })?.isFile() ? digest(readFileSync(file)) : undefined;
 }
 
 function preservationBlock(entries: PreservedEntry[]): string {
@@ -280,31 +290,38 @@ function stageAndValidate(
   schemaDirectory: string,
   plan: RetypePlan,
   before: CollectionModel,
+  read: string | undefined,
   accept: string[],
   unresolved: (rule: string, message: string) => void,
 ) {
   const stage = mkdtempSync(join(tmpdir(), "typedmark-retype-"));
   try {
-    cpSync(root, stage, { recursive: true, filter: (source) => !source.split(/[\\/]/u).includes(".git") });
+    // The model reads no links (CM-547), and Windows asks for a privilege to create one.
+    const filter = (source: string) => !source.split(/[\\/]/u).includes(".git") && !lstatSync(source).isSymbolicLink();
+    cpSync(realpathSync(root), stage, { recursive: true, filter });
     const forms = namesOnDisk(stage).forms(plan.path);
     if (forms.length > 1) return unresolved("ER-14", severalFiles(plan.path, forms.length));
+    // The copy of a read-only note is read-only too.
+    chmodSync(join(stage, forms[0]!), 0o600);
     writeFileSync(join(stage, forms[0]!), plan.content!);
     // A path change is an edit-planner rename of the re-typed note: dependents move and links are rewritten (RT-9, ER-7 to ER-14).
     // Without one, a link of another note can still need its full path, because the note has another type now (ER-10).
     const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before });
     for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
-    if (edit.unresolved.length) return;
+    // The copy has no links, so the collection itself shows what is at a target.
+    const leaving = new Set([...edit.moves, ...edit.carried].map(({ from }) => from));
+    if (!edit.unresolved.length)
+      for (const issue of blockedTargets(root, namesOnDisk(root), [...edit.moves, ...edit.carried], (path) => leaving.has(path))) unresolved("ER-14", issue);
+    if (plan.unresolved.length) return;
     const written = edit.files.find((file) => file.path === plan.targetPath);
     if (written) plan.content = written.content;
     else edit.files.push({ path: plan.targetPath, content: plan.content! });
+    edit.read.set(plan.path, digestAt(stage, plan.path)!);
     applyEdit(stage, edit);
+    // The copy had the converted note already; the collection still has the note as it was.
+    edit.read.set(plan.path, read!);
     Object.assign(plan, { edit, moves: edit.moves, rewrites: edit.rewrites });
-    // A finding has the name on the disk, and the plan has normalized paths.
-    const validate = (collectionRoot: string) =>
-      validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results.map((result) => ({
-        ...result,
-        path: result.path.normalize("NFC"),
-      }));
+    const validate = (collectionRoot: string) => validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results;
     const results = validate(stage);
     for (const { path, severity, rule_id, code, message } of results)
       if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);

@@ -1,7 +1,9 @@
 # Write notes under the name they have on disk
 
 Status: implements #62, 2026-12-25. Extends the
-[edits decision](040-edits-and-renames.md).
+[edits decision](040-edits-and-renames.md). The
+[safe-writes decision](068-safe-writes.md) closes three of its limits: targets behind a
+link or in a nested collection, paths in findings, and a note that exists in both forms.
 
 ## Decision
 
@@ -47,12 +49,7 @@ per plan or write, not once per path. The resolver replaces the one that `update
 - A note that takes the path of a note that leaves in the same plan gets the form that
   this path had.
 - When a folder exists in both forms, a new file goes into the NFC one.
-- When the only folder with the name is a link or a nested collection, `edit`, `rename`,
-  and `update` write into it, as they do for a name without another form.
 - A name that mixes composed and decomposed letters is not found in another case.
-- Validation does not report a note that exists in both forms.
-- A finding of the validator on the content of a note has the name on the disk in its
-  `path`. `retype` and `suggest-types` normalize it before they compare.
 
 ## Verification
 

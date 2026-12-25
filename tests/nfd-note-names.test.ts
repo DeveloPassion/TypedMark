@@ -7,7 +7,8 @@ import { applyEdit, planEdit, type EditRequest } from "../src/edits";
 import { namesOnDisk } from "../src/names-on-disk";
 import { applyRetype, planRetype } from "../src/retype";
 import { applySuggestions, suggestTypes } from "../src/suggest-types";
-import { applyUpdate, recoverUpdate } from "../src/update";
+import { recoverFiles } from "../src/journal";
+import { applyUpdate } from "../src/update";
 import { validateCollection } from "../src/validator";
 import * as release from "./update-fixture";
 
@@ -164,11 +165,10 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
     expect(files(root)).toEqual({ [`Inbox/${CAFE_NFD}.md`]: "A.\n", [`Inbox/${THE}.md`]: "Coffee.\n" });
   });
 
-  test("a target that a hidden file has in the other form is taken (ER-14)", () => {
-    const root = collection({ "Inbox/A.md": "A.\n", [`Hidden/${CAFE_NFD}.md`]: "Mine.\n" });
-    write(root, "typedmark.md", '---\nspecification_version: 0.1.0\nname: names\ndescription: Names.\nexclude_paths: ["Hidden/**"]\n---\n');
-    const plan = planEdit(root, schemaDirectory, { path: "Inbox/A.md", renameTo: `Hidden/${CAFE}.md` });
-    expect(plan.unresolved).toEqual([{ rule: "ER-14", message: `Hidden/${CAFE}.md is taken` }]);
+  test("a target that a folder has in the other form is taken (ER-14)", () => {
+    const root = collection({ "Inbox/A.md": "A.\n", [`Other/${CAFE_NFD}.md/x.png`]: "Mine.\n" });
+    const plan = planEdit(root, schemaDirectory, { path: "Inbox/A.md", renameTo: `Other/${CAFE}.md` });
+    expect(plan.unresolved).toEqual([{ rule: "ER-14", message: `Other/${CAFE}.md is taken` }]);
   });
 
   test.if(sep === "\\")("a path with backslashes is the path with slashes", () => {
@@ -331,7 +331,7 @@ describe.if(keepsForms)("update and add", () => {
       JSON.stringify({ entries: entries.map((entry, index) => ({ ...entry, after: after[index] && digest(after[index]!.content) })), folders: ["Contacts"] }),
     );
     renameSync(kept, work);
-    recoverUpdate(root);
+    recoverFiles(root);
     expect(snapshot(root)).toEqual(before);
   });
 

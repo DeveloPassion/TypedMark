@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { plainData, readArtifact, sameData, type Data } from "./canonical";
 import type { CollectionModel } from "./collection-model";
@@ -21,14 +21,16 @@ import {
 import { editFrontmatter, exactFrontmatter, type EditIssue } from "./edits";
 import { parseExpansions } from "./expansion-markers";
 import { isMapping, type FieldDefinition } from "./field-values";
+import { interruption } from "./journal";
 import { MaterializationError } from "./materialization";
 import { admittedBy, extractBodyLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
-import { namesOnDisk, sharedPaths, type NamesOnDisk } from "./names-on-disk";
+import { namesOnDisk, obstacles, occupied, sharedPaths, type NamesOnDisk } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./system";
 import { prepareStarters, prepareSystem } from "./system-import";
 import {
+  checkPlaces,
   collectChanges,
   compareFindings,
   CONFIG,
@@ -40,7 +42,6 @@ import {
   stageReader,
   tree,
   withMandatoryTags,
-  WORK,
   type Files,
   type UpdatePlan,
 } from "./update";
@@ -110,8 +111,9 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
   };
   const unresolved: Unresolved = (rule, message) => void plan.unresolved.push({ rule, message });
   const open = () => plan.unresolved.length > 0;
-  if (existsSync(join(collectionRoot, WORK))) {
-    unresolved("SCE-115", "An earlier change was interrupted; put the old files back with update <collection> --recover");
+  const interrupted = interruption(collectionRoot);
+  if (interrupted) {
+    unresolved("SCE-115", interrupted);
     return plan;
   }
   let system: Source;
@@ -150,7 +152,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       const scaffold: Data[] = system.config.scaffold?.notes ?? [];
       // A hidden file is not in the snapshot, so the disk decides.
       const present = namesOnDisk(collectionRoot);
-      const taken = (path: string) => present.forms(path).some((name) => lstatSync(join(collectionRoot, name), { throwIfNoEntry: false }) !== undefined);
+      const taken = (path: string) => present.forms(path).some((name) => occupied(join(collectionRoot, name)));
       const lower = new Set([...original.keys()].map((path) => nfc(path).toLowerCase()));
       plan.starters = scaffold.map(({ path }) => ({
         path,
@@ -230,6 +232,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
         .filter(({ path, action }) => path.startsWith(`${metadataDirectory}/automations/`) && ["add", "replace", "reviewed"].includes(action))
         .map(({ path }) => String(entries.get(path)?.data?.automation));
       collectChanges(original, tree(stage), plan);
+      checkPlaces(collectionRoot, plan, unresolved);
       return plan;
     },
     { rejectMetadataLinks: true },
@@ -445,27 +448,14 @@ function checkStarters(
   unresolved: Unresolved,
 ): void {
   const schemas = schemasOf(entries, metadataDirectory);
+  // A new file goes into the first of the folders that have this path.
+  const obstacle = obstacles(collectionRoot, (folder) => disk.forms(folder, "folder")[0]!);
   for (const { path, note_type: type } of starters) {
     const stop = (reason: string) => unresolved("SCE-44", `The starter note ${path} cannot be created: ${reason}; run without --starters`);
     if (!schemas.has(type)) stop(`the type ${type} is left out`);
     if (isExcluded(path, exclusionPatterns(excluded))) stop("the collection excludes its path");
-    const parts = String(path).split("/");
-    for (let length = 1; length < parts.length; length++) {
-      const folder = parts.slice(0, length).join("/");
-      // A new file goes into the first of the folders that have this path.
-      const name = join(collectionRoot, disk.forms(folder, "folder")[0]!);
-      const entry = lstatSync(name, { throwIfNoEntry: false });
-      const problem = entry?.isSymbolicLink()
-        ? `${folder} is a link to another folder`
-        : entry && !entry.isDirectory()
-          ? `${folder} is a file`
-          : entry && existsSync(join(name, CONFIG))
-            ? `${folder} is a collection of its own`
-            : undefined;
-      if (!problem) continue;
-      stop(problem);
-      break;
-    }
+    const problem = obstacle(String(path));
+    if (problem) stop(problem);
   }
 }
 
