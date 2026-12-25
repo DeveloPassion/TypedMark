@@ -654,3 +654,8 @@ The add-a-system increment (specification `61fe472`, adapter `0e853f2`) adds the
 vectors. The corpus still reports 120 discovered, 118 passed and 32 queries passed,
 with the two precondition skips. See
 [decision 060](../../docs/decisions/060-add-a-system.md).
+The several-sources increment (specification `61fe472`, adapter `fd54cf2`) lets
+`update` move one source of a collection that has several, keeps comments in lists
+that change, and adds no golden vectors. The corpus still reports 120 discovered,
+118 passed and 32 queries passed, with the two precondition skips. See
+[decision 061](../../docs/decisions/061-update-several-sources.md).
