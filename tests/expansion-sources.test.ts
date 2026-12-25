@@ -13,3 +13,7 @@ test("source conversion preserves scalar types and sequence order", () => {
 test("relationship links escape labels and encode UTF-8 paths canonically", () => {
   expect(relationshipLink("Notes/É [x].md")).toBe("[É \\[x\\]](/Notes/%C3%89%20%5Bx%5D.md)");
 });
+
+test("a number has the form of canonical serialization (RHT-117, SCE-86)", () => {
+  expect(expansionValues([1e21, 1e-7, 0.5, -0], { type: "list", items: { type: "number" } })).toEqual(["1e21", "1e-7", "0.5", "0"]);
+});

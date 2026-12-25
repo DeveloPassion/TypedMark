@@ -25,7 +25,7 @@ export function expansionValues(value: unknown, definition?: FieldDefinition): s
     if (typeof value === "string") return value;
     if (typeof value === "boolean") return String(value);
     if (typeof value === "number" && Number.isFinite(value))
-      return definition?.type === "integer" || (!definition && Number.isInteger(value)) ? BigInt(value).toString() : String(value);
+      return definition?.type === "integer" || (!definition && Number.isInteger(value)) ? BigInt(value).toString() : String(value).replace("e+", "e");
     throw new ExpansionError("RHT-120", "Expansion values must be scalars or flat non-null scalar lists");
   };
   return Array.isArray(value) ? value.map((item) => scalar(item, definition?.items)) : [scalar(value, definition)];
