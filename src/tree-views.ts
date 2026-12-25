@@ -1,5 +1,6 @@
 import type { CollectionModel } from "./collection-model";
-import { parseNoteLink, resolveNoteLink } from "./note-links";
+import type { FieldDefinition } from "./field-values";
+import { admittedBy, parseNoteLink, resolveNoteLink } from "./note-links";
 import { compareUnicodeCodePoints } from "./order";
 import { matchesNoteType } from "./reuse";
 import type { Descriptor, QueryEvaluation } from "./query-engine";
@@ -106,19 +107,28 @@ export function viewTree(
       : column?.kind === "mapped_field"
         ? column.sources.find((source) => source.note_types.some((type) => matchesNoteType(model.schemas, noteType, type)))?.field
         : undefined;
+  const read = (values: Record<string, unknown>, path: string) =>
+    path.split(".").reduce<unknown>((value, name) => (value && typeof value === "object" ? (value as Record<string, unknown>)[name] : undefined), values);
+  // A stored link resolves among the types that its field admits, as in validation (FDR-163).
+  const admitted = (source: string) => {
+    const note = notes.get(source);
+    const field = note && fieldFor(note.noteType);
+    if (!field || read(note.stored, field) === undefined) return undefined;
+    const [first, ...rest] = field.split(".");
+    const definition = rest.reduce<FieldDefinition | undefined>((outer, name) => outer?.fields?.[name], note.fields[first!]);
+    return admittedBy(model, (definition?.type === "list" ? definition.items : definition)?.targets);
+  };
   const resolved = (source: string, value: unknown): string[] =>
     (Array.isArray(value) ? value : [value]).flatMap((item) => {
       const link = typeof item === "string" ? parseNoteLink(item) : undefined;
       if (!link) return [];
       try {
-        const resolution = resolveNoteLink(link, source, model);
+        const resolution = resolveNoteLink(link, source, model, admitted(source));
         return resolution.kind === "note" && notes.has(resolution.path) ? [resolution.path] : [];
       } catch {
         return [];
       }
     });
-  const read = (values: Record<string, unknown>, path: string) =>
-    path.split(".").reduce<unknown>((value, name) => (value && typeof value === "object" ? (value as Record<string, unknown>)[name] : undefined), values);
   const rows = evaluation.paths.map((path, index) => ({ path, parents: resolved(path, evaluation.result.rows[index]![tree.parent]) }));
   return arrangeTree(rows, {
     context: tree.context,

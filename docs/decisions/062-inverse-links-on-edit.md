@@ -58,7 +58,11 @@ The independent review of this change also led to corrections for every edit and
 
 - A name in a field with `targets` follows the note that the field admits. A project
   and a task with one name no longer redirect each other's links.
-- Storage placeholders resolve a name among those types too (`FDR-163`, #58, in 0.4.1).
+- Since 0.4.1, storage placeholders, starter notes, tree views, and the link check
+  of `add` resolve a stored name among those types too (`FDR-163`, #58). A default
+  value resolves without them, as the relationship graph does.
+- Since 0.4.1, a retype or an update that would send a stored link to another note,
+  because its field admits other types, stops (`ER-10`).
 - Links resolve with the `id` and the `aliases` that the edit assigns.
 - Frontmatter links of notes without a type follow a rename too (`ER-7`).
 - A relative link to a note beside a folder of the same name can be rewritten.

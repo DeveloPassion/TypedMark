@@ -61,7 +61,7 @@ function keyLines(lines: readonly string[]): Map<number, KeyLine> {
   for (const { key, value } of document.contents.items) {
     if (!isScalar(key) || !key.range) throw new EditError("ER-1", "The frontmatter has a key that is not a single value");
     const line = starts.findLastIndex((start) => start <= key.range![0]);
-    if (/^\s/u.test(lines[line]!)) throw new EditError("ER-1", "The frontmatter is indented");
+    if (/^[ \t]/u.test(lines[line]!)) throw new EditError("ER-1", "The frontmatter is indented");
     let last: unknown = value;
     while ((isMap(last) || isSeq(last)) && last.items.length) last = isMap(last) ? last.items.at(-1)!.value : last.items.at(-1);
     const text = isScalar(last) && /^BLOCK_/u.test(String(last.type)) ? String(last.value) : "";
@@ -400,6 +400,13 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     }
     return values;
   };
+  const storedOf = (managed: ManagedNote): Data => {
+    const stored: Data = { ...managed.stored };
+    for (const [field, change] of inverse?.changes.get(managed.path) ?? []) stored[field] = change.value;
+    if (managed.path === request.path) Object.assign(stored, set);
+    for (const [key, value] of Object.entries(stored)) if (value === undefined) delete stored[key];
+    return stored;
+  };
   // Both sides of an inverse pair change together, in this one plan.
   let inverse: InversePlan | undefined;
   if (note) inverse = planInverse(model, note, set, valuesOf(note));
@@ -412,14 +419,15 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
   const mapped = (path: string) => moves.get(path) ?? assetMoves.get(path) ?? path;
   // A linked placeholder reads the parent's new path through its old link (ER-13).
   // The name part always comes from the path and the values before the change, so that each round gives the same name.
-  const refiled = (managed: ManagedNote, values: Data): string | undefined => {
+  const refiled = (managed: ManagedNote, values: Data, follow = mapped): string | undefined => {
     const schema = model.schemas.get(managed.noteType);
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     if (!storage) return undefined;
-    const before = linkedNotePath(model, managed.path, managed.fields);
+    const before = linkedNotePath(model, managed);
+    const after = values === managed.values ? before : linkedNotePath(model, { ...managed, stored: storedOf(managed) });
     const linked = (field: string, value: unknown) => {
-      const target = before(field, value);
-      return target === undefined ? undefined : mapped(target);
+      const target = after(field, value);
+      return target === undefined ? undefined : follow(target);
     };
     const source = namePart(storage, managed.path, managed.values, managed.fields, timezone, before);
     // The note folder is judged under the contract the note is filed by now, so archiving keeps it (NTS-191).
@@ -433,8 +441,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const resolution = resolveStoragePath(storage, values, managed.fields, timezone, source.name, linked, carried);
     return "failure" in resolution ? undefined : resolution.path;
   };
-  // Only notes that conformed before the change follow a moved note (ER-13).
-  const conformed = new Map(model.notes.map((managed) => [managed.path, refiled(managed, managed.values) === managed.path]));
+  // Only notes that conformed before the change follow a moved note (ER-13). The requested moves are no part of "before".
+  const conformed = new Map(model.notes.map((managed) => [managed.path, refiled(managed, managed.values, (path) => path) === managed.path]));
   const editedInPlace = note !== undefined && request.renameTo === undefined && Object.keys(set).length > 0;
   if (editedInPlace) {
     const target = refiled(note, valuesOf(note));
@@ -455,7 +463,17 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     const schema = model.schemas.get(managed.noteType);
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     if (!storage?.note_folder) return false;
-    return inNoteFolder(path, namePart(storage, path, values, managed.fields, timezone, linkedNotePath(model, managed.path, managed.fields)).name);
+    return inNoteFolder(
+      path,
+      namePart(
+        storage,
+        path,
+        values,
+        managed.fields,
+        timezone,
+        linkedNotePath(model, { ...managed, stored: values === managed.values ? managed.stored : storedOf(managed) }),
+      ).name,
+    );
   };
   const documentPaths = new Set(model.documents.map((candidate) => candidate.path));
   const everyFile = [...documentPaths, ...model.assets];

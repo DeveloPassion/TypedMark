@@ -7,7 +7,7 @@ import { markerArchived } from "./archive-markers";
 import { applyEdit, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { locateBodyBlocks } from "./markdown-headings";
-import { linkedNotePath } from "./note-links";
+import { linkedNotePath, redirectedLinks } from "./note-links";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
 import { readCollectionModel, validateCollection } from "./validator";
 
@@ -217,7 +217,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   const storage = effective.archived === true && target.storage?.archive ? target.storage.archive : target.storage;
   const sourceSchema = model.schemas.get(note.noteType)!;
   const sourceStorage = note.values.archived === true && sourceSchema.storage?.archive ? sourceSchema.storage.archive : sourceSchema.storage;
-  const linked = linkedNotePath(model, path, note.fields);
+  const linked = linkedNotePath(model, note);
   const source = namePart(sourceStorage, path, note.values, note.fields, timezone, linked);
   // A decoration the note carried stays when the target also makes it optional (NTS-191).
   const carried = {
@@ -226,7 +226,11 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     // A note in its own folder keeps it when the target folder is optional (NTS-191).
     folder: sourceStorage?.note_folder !== undefined && inNoteFolder(path, source.name),
   };
-  const resolved = resolveStoragePath(storage, effective, targetFields, timezone, source.name, linkedNotePath(model, path, targetFields), carried);
+  const converted = { path, stored, fields: targetFields };
+  // A field that admits other types can give a name another meaning.
+  for (const { target: name, from, to: next } of redirectedLinks(model, note, model, converted))
+    unresolved("ER-10", `The link to ${name} would go to ${next} instead of ${from}; give it the full path of the note, or another value`);
+  const resolved = resolveStoragePath(storage, effective, targetFields, timezone, source.name, linkedNotePath(model, converted), carried);
   if ("failure" in resolved) {
     unresolved(resolved.failure.rule, `Target path: ${resolved.failure.message}`);
     return plan;

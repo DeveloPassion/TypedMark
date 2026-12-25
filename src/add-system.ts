@@ -22,7 +22,7 @@ import { editFrontmatter, exactFrontmatter, type EditIssue } from "./edits";
 import { parseExpansions } from "./expansion-markers";
 import { isMapping, type FieldDefinition } from "./field-values";
 import { MaterializationError } from "./materialization";
-import { extractBodyLinks, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
+import { admittedBy, extractBodyLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { onDisk } from "./recompose";
 import { readStableCollection } from "./snapshot";
@@ -498,26 +498,29 @@ function checkAssociations(before: CollectionModel, after: CollectionModel, plan
 
 /** A link of an existing note keeps its target: a new identifier or a new note can win over the old one. */
 function checkLinks(before: CollectionModel, after: CollectionModel, unresolved: Unresolved): void {
-  const strings = (value: unknown): string[] =>
-    typeof value === "string" ? [value] : value !== null && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
-  const target = (link: ParsedNoteLink, source: string, model: CollectionModel): string | undefined => {
+  const target = ({ link, targets }: FieldLink, source: string, model: CollectionModel): string | undefined => {
     try {
-      const resolution = resolveNoteLink(link, source, model);
+      const resolution = resolveNoteLink(link, source, model, admittedBy(model, targets));
       return "path" in resolution ? resolution.path : undefined;
     } catch {
       return undefined;
     }
   };
+  const fieldsOf = (model: CollectionModel) => new Map(model.notes.map((note) => [note.path, note.fields]));
+  const [old, next] = [fieldsOf(before), fieldsOf(after)];
   for (const note of before.documents) {
     const lost = new Set<string>();
-    const links: ParsedNoteLink[] = [...extractBodyLinks(note.body), ...strings(note.stored).flatMap((value) => parseNoteLink(value) ?? [])];
-    for (const link of links) {
-      const old = target(link, note.path, before);
-      if (old === undefined) continue;
-      const next = target(link, note.path, after);
-      if (next === old || lost.has(old)) continue;
-      lost.add(old);
-      unresolved("ER-10", `${note.path}: the link to ${old} would ${next ? `go to ${next}` : "no longer resolve"}; give it the full path of the note first`);
+    const body: FieldLink[] = extractBodyLinks(note.body).map((link) => ({ link }));
+    // The note keeps its text, so both lists have the same links in the same order.
+    const links = [...body, ...storedLinks(note.stored, old.get(note.path))];
+    const later = [...body, ...storedLinks(note.stored, next.get(note.path))];
+    for (const [index, link] of links.entries()) {
+      const from = target(link, note.path, before);
+      if (from === undefined) continue;
+      const to = target(later[index]!, note.path, after);
+      if (to === from || lost.has(from)) continue;
+      lost.add(from);
+      unresolved("ER-10", `${note.path}: the link to ${from} would ${to ? `go to ${to}` : "no longer resolve"}; give it the full path of the note first`);
     }
   }
 }

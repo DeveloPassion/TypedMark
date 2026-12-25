@@ -1,10 +1,10 @@
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
-import { parseNoteLink } from "./note-links";
+import { linkedNotePath } from "./note-links";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { expandObjectDefaults, isMapping } from "./field-values";
 import { markerArchived } from "./archive-markers";
-import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
+import { noteFieldDefinitions, type CollectionModel, type ManagedNote } from "./collection-model";
 import { materializeStarters, MaterializationError, type StarterInput } from "./materialization";
 import { readStableCollection } from "./snapshot";
 import { checkStoragePath, titleFallback } from "./storage";
@@ -104,19 +104,7 @@ export function prepareStarters(
   }
   const notes = materializeStarters(starters, model.schemas, model.config);
   const occupied = new Set(input.occupied.map((path) => path.normalize("NFC")));
-  // Scaffold notes are not a collection yet: linked-note placeholders resolve among them (NTS-184).
-  const scaffoldPaths = notes.map((note) => note.path.normalize("NFC"));
-  const scaffoldLink = (_field: string, value: unknown) => {
-    const link = typeof value === "string" ? parseNoteLink(value) : undefined;
-    if (!link) return undefined;
-    const target = link.target.normalize("NFC").replace(/^\//u, "");
-    const matches =
-      link.form === "wikilink" && !target.includes("/")
-        ? scaffoldPaths.filter((path) => posix.basename(path, ".md") === target)
-        : scaffoldPaths.filter((path) => path === (target.endsWith(".md") ? target : `${target}.md`));
-    return matches.length === 1 ? matches[0] : undefined;
-  };
-  for (const note of notes) {
+  const prepared = notes.map((note) => {
     const schema = model.schemas.get(note.noteType)!,
       fields = noteFieldDefinitions(schema);
     const effective: Record<string, unknown> = Object.create(null);
@@ -134,6 +122,22 @@ export function prepareStarters(
                 : undefined;
       if (value !== undefined) effective[field] = expandObjectDefaults(value, definition);
     }
+    const managed: ManagedNote = {
+      path: note.path.normalize("NFC"),
+      noteType: note.noteType,
+      stored: note.data,
+      values: effective,
+      fields,
+      body: note.body,
+      problems: [],
+    };
+    return { note, schema, fields, effective, managed };
+  });
+  // Scaffold notes are not a collection yet: linked-note placeholders resolve among them (NTS-184).
+  const managed = prepared.map((entry) => entry.managed);
+  const starterModel: CollectionModel = { ...model, notes: managed, documents: managed, assets: new Set() };
+  for (const { note, schema, fields, effective, managed: source } of prepared) {
+    const scaffoldLink = linkedNotePath(starterModel, source);
     // The title falls back to the name part once the other values are known (NTS-192).
     if (Object.hasOwn(fields, "title") && !Object.hasOwn(note.data, "title") && !Object.hasOwn(fields.title!, "default_value"))
       effective.title = titleFallback(schema.storage, note.path, effective, fields, model.config.timezone ?? "UTC", scaffoldLink);

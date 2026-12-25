@@ -12,7 +12,7 @@ import { classifyConversion, isMapping, validateManagedFieldConstraints, type Fi
 import { parseMarkdown } from "./frontmatter";
 import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
-import { linkedNotePath } from "./note-links";
+import { linkedNotePath, redirectedLinks } from "./note-links";
 import { exclusionPatterns } from "./paths";
 import {
   composeState,
@@ -1196,18 +1196,24 @@ function refile(
   const previous = new Map(before.notes.map((note) => [note.path, note]));
   const targets = new Map<string, string>();
   const linked = (note: ManagedNote) => {
-    const resolve = linkedNotePath(model, note.path, note.fields);
+    const resolve = linkedNotePath(model, note);
     return (field: string, value: unknown) => {
       const target = resolve(field, value);
       return target === undefined ? undefined : (targets.get(target) ?? target);
     };
   };
+  for (const note of model.notes) {
+    const source = previous.get(note.path);
+    if (!source || isDeepStrictEqual(source.fields, note.fields)) continue;
+    for (const { target, from, to } of redirectedLinks(before, source, model, note))
+      unresolved("ER-10", `${note.path}: the link to ${target} would go to ${to} instead of ${from}; give it the full path of the note first`);
+  }
   const contracts = model.notes.flatMap((note) => {
     const source = previous.get(note.path);
     const filedBy = source && branch(before.schemas.get(source.noteType), source.values);
     const storage = branch(model.schemas.get(note.noteType), note.values);
     if (!source || !filedBy || !storage) return [];
-    const link = linkedNotePath(before, source.path, source.fields);
+    const link = linkedNotePath(before, source);
     const current = checkStoragePath(filedBy, source.path, source.values, source.fields, timezone, link);
     if (!("path" in current) || current.path !== source.path) return [];
     // The free name is judged under the old contract, so an old affix does not stay in it (NTS-183).

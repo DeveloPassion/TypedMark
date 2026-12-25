@@ -459,23 +459,72 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
   return graph;
 }
 
+/** What a link in a field reads from its note: the definitions, and which values are stored. */
+export type LinkingNote = Pick<ManagedNote, "path" | "stored" | "fields">;
+
+/** The notes that a field with `targets` admits; undefined without `targets`. */
+export const admittedBy = (model: CollectionModel, targets: string[] | undefined) =>
+  targets && ((note: ManagedNote) => targets.some((type) => matchesNoteType(model.schemas, note.noteType, type)));
+
 /**
  * Resolve a note-link field value to the current path of a managed note, for
  * `{field:name}` and `{field:folder}` storage placeholders (NTS-184, NTS-186).
- * `fields` are the definitions that the storage reads: a name in a field with
- * `targets` reaches a note of an admitted type (FDR-163).
+ * A name stored in a field with `targets` reaches a note of an admitted type;
+ * a default value is not stored, so it resolves without them (FDR-163).
  */
-export function linkedNotePath(model: CollectionModel, source: string, fields: Record<string, FieldDefinition>) {
+export function linkedNotePath(model: CollectionModel, source: LinkingNote) {
   return (field: string, value: unknown): string | undefined => {
     const link = typeof value === "string" ? parseNoteLink(value) : undefined;
     if (!link) return undefined;
-    const types = Object.hasOwn(fields, field) ? fields[field]!.targets : undefined;
-    const admitted = types && ((note: ManagedNote) => types.some((type) => matchesNoteType(model.schemas, note.noteType, type)));
+    const targets = Object.hasOwn(source.stored, field) && Object.hasOwn(source.fields, field) ? source.fields[field]!.targets : undefined;
     try {
-      const resolution = resolveNoteLink(link, source, model, admitted);
+      const resolution = resolveNoteLink(link, source.path, model, admittedBy(model, targets));
       return resolution.kind === "note" && model.notes.some((note) => note.path === resolution.path) ? resolution.path : undefined;
     } catch {
       return undefined;
     }
   };
+}
+
+/** A link with the `targets` of the field that stores it. */
+export interface FieldLink {
+  link: ParsedNoteLink;
+  targets?: string[];
+}
+
+/** Every link stored in the frontmatter of a note, with the `targets` of its field. */
+export function storedLinks(stored: Record<string, unknown>, fields: Record<string, FieldDefinition> = {}): FieldLink[] {
+  const visit = (value: unknown, definition?: FieldDefinition): FieldLink[] => {
+    if (typeof value === "string") {
+      const link = parseNoteLink(value);
+      return link ? [{ link, targets: definition?.targets }] : [];
+    }
+    if (Array.isArray(value)) return value.flatMap((item) => visit(item, definition?.items));
+    if (value === null || typeof value !== "object") return [];
+    return Object.entries(value).flatMap(([key, child]) => visit(child, own(definition?.fields, key)));
+  };
+  const own = (definitions: Record<string, FieldDefinition> | undefined, key: string) =>
+    definitions && Object.hasOwn(definitions, key) ? definitions[key] : undefined;
+  return Object.entries(stored).flatMap(([key, value]) => visit(value, own(fields, key)));
+}
+
+/** Stored links that reach another note once the definitions of their note change. */
+export function redirectedLinks(before: CollectionModel, old: LinkingNote, after: CollectionModel, next: LinkingNote) {
+  const reached = (model: CollectionModel, path: string, { link, targets }: FieldLink): string | undefined => {
+    try {
+      const resolution = resolveNoteLink(link, path, model, admittedBy(model, targets));
+      return resolution.kind === "note" ? resolution.path : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const known = new Map<string, Set<string>>();
+  for (const entry of storedLinks(old.stored, old.fields)) {
+    const path = reached(before, old.path, entry);
+    if (path !== undefined) known.set(entry.link.target, (known.get(entry.link.target) ?? new Set()).add(path));
+  }
+  return storedLinks(next.stored, next.fields).flatMap((entry) => {
+    const [from, to] = [known.get(entry.link.target), reached(after, next.path, entry)];
+    return from && to !== undefined && !from.has(to) ? [{ target: entry.link.target, from: [...from][0]!, to }] : [];
+  });
 }

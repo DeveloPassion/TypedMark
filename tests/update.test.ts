@@ -156,6 +156,20 @@ test("storage changes move notes and rewrite their links (ME-9)", async () => {
   expect(read(root, "Tasks/Call.md")).toBe(CALL.replace("[[People/Ann]]", "[[Contacts/Ann]]"));
 });
 
+test("an update does not send a link to another note when its field admits other types (ER-10, FDR-163)", async () => {
+  const from = system();
+  const to = system({
+    version: "0.2.0",
+    task: [TASK[0]!, TASK[1]!.replace("[person]", "[task]"), ...TASK.slice(2)],
+    changes: ["      - {op: change_field, note_type: task, field: owner}"],
+  });
+  const call = CALL.replace("[[People/Ann]]", "[[Ann]]");
+  const root = await collection(from, { "People/Ann.md": ANN, "Tasks/Ann.md": "---\nnote_type: task\ntitle: Ann\n---\n", "Tasks/Call.md": call });
+  expect(problems(plan(root, from, to))).toEqual([
+    "ER-10 Tasks/Call.md: the link to Ann would go to Tasks/Ann.md instead of People/Ann.md; give it the full path of the note first",
+  ]);
+});
+
 test("retyped values convert only without loss, and required values are asked for (ME-17, ME-36, MN-306)", async () => {
   const from = system();
   const retyped = (type: string, changes: string[] = [], fields: string[] = []) =>
