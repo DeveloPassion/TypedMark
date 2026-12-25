@@ -659,3 +659,8 @@ The several-sources increment (specification `61fe472`, adapter `fd54cf2`) lets
 that change, and adds no golden vectors. The corpus still reports 120 discovered,
 118 passed and 32 queries passed, with the two precondition skips. See
 [decision 061](../../docs/decisions/061-update-several-sources.md).
+The inverse-link increment (specification `61fe472`, adapter `97fbbdf`) keeps the
+other side of an `inverse` field in step when `edit` changes one side, and adds no
+golden vectors. The corpus still reports 120 discovered, 118 passed and 32 queries
+passed, with the two precondition skips. See
+[decision 062](../../docs/decisions/062-inverse-links-on-edit.md).
