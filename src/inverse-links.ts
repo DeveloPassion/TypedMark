@@ -2,9 +2,8 @@ import { posix } from "node:path";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
 import { parseNoteLink, resolveNoteLink } from "./note-links";
-import { validateRelationships } from "./relationships";
+import { validateRelationships, type RelationshipFinding } from "./relationships";
 import { matchesNoteType } from "./reuse";
-import type { ValidationResult } from "./types";
 
 type Data = Record<string, unknown>;
 
@@ -12,7 +11,8 @@ export interface InverseChange {
   field: string;
   /** The whole new value. Its links resolve in the collection as it is before the edit. */
   value: unknown;
-  added: string[];
+  /** Each added link, with the path of the note that it reaches. */
+  added: Map<string, string>;
   removed: string[];
 }
 export interface InversePlan {
@@ -22,10 +22,18 @@ export interface InversePlan {
 }
 
 const stem = (path: string) => path.replace(/\.md$/u, "");
+/** A null item is an empty place in a list, which some editors write. */
+const isLink = (item: unknown) => {
+  const link = typeof item === "string" ? parseNoteLink(item) : undefined;
+  return item === null || (!!link && !link.embed);
+};
 const listed = (value: unknown): unknown[] => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
 
-/** A link from `source` that reaches `target`, shortest form first. */
-function linkTo(target: string, reaches: (link: string) => boolean): string | undefined {
+/** Whether the collection gives a finding less than error severity. */
+export const lowered = (model: CollectionModel, code: string) => ["off", "info", "warn"].includes(model.config.validation_defaults?.[code]);
+
+/** The first link that reaches `target`: its name, its path, or a Markdown link. */
+export function linkTo(target: string, reaches: (link: string) => boolean): string | undefined {
   const name = posix.basename(stem(target));
   const encoded = stem(target)
     .split("/")
@@ -43,7 +51,8 @@ function linkTo(target: string, reaches: (link: string) => boolean): string | un
  * The changes that keep both sides of an inverse pair in step (RHT-296, RHT-299)
  * when an edit assigns `set` on `note`: the notes that a link leaves lose their
  * back-link, and the notes that a link reaches gain one. Links that the edit
- * does not change stay as they are, also when they were one-sided before.
+ * does not change stay as they are, also when they were one-sided before. When
+ * the edit restores a deleted note, all links of the note count as new.
  */
 export function planInverse(model: CollectionModel, note: ManagedNote, set: Data, values: Data): InversePlan {
   const plan: InversePlan = { changes: new Map(), issues: [] };
@@ -53,15 +62,20 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
   const timezone = String(model.config.timezone ?? "UTC");
   const refuse = (rule: string, message: string) => plan.issues.push({ rule, message });
 
+  const admits = (definition: FieldDefinition, candidate: ManagedNote) => {
+    const types = (definition.type === "list" ? definition.items : definition)?.targets;
+    return !types || types.some((type) => matchesNoteType(model.schemas, candidate.noteType, type));
+  };
   const target = (source: ManagedNote, definition: FieldDefinition, item: unknown): string | undefined => {
     const link = typeof item === "string" ? parseNoteLink(item) : undefined;
     if (!link || link.embed) return undefined;
-    const types = (definition.type === "list" ? definition.items : definition)?.targets;
-    const admitted = (candidate: ManagedNote) => !types || types.some((type) => matchesNoteType(model.schemas, candidate.noteType, type));
+    const admitted = (candidate: ManagedNote) => admits(definition, candidate);
     try {
-      const resolution = resolveNoteLink(link, source.path, model, types ? admitted : undefined);
+      const resolution = resolveNoteLink(link, source.path, model, admitted);
       const reached = resolution.kind === "note" ? notes.get(resolution.path) : undefined;
-      return reached && admitted(reached) && reached.values.deleted !== true && !model.schemaIssues?.has(reached.noteType) ? reached.path : undefined;
+      return reached && admitted(reached) && (reached === note ? values : reached.values).deleted !== true && !model.schemaIssues?.has(reached.noteType)
+        ? reached.path
+        : undefined;
     } catch {
       return undefined;
     }
@@ -72,29 +86,33 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
     const planned = plan.changes.get(owner.path)?.get(field);
     return planned ? planned.value : owner === note ? values[field] : owner.values[field];
   };
-  const change = (owner: ManagedNote, field: string, value: unknown, added: string[], removed: string[]) => {
+  const change = (owner: ManagedNote, field: string, value: unknown, removed: string[], link?: string, path?: string) => {
     if (owner === note && Object.hasOwn(set, field))
       return refuse("RHT-299", `${owner.path}: the new values of ${field} and ${owner.fields[field]!.inverse} contradict each other`);
     const fields = plan.changes.get(owner.path) ?? new Map<string, InverseChange>();
     plan.changes.set(owner.path, fields);
     const earlier = fields.get(field);
-    fields.set(field, { field, value, added: [...(earlier?.added ?? []), ...added], removed: [...(earlier?.removed ?? []), ...removed] });
+    const added = new Map(earlier?.added);
+    if (link !== undefined) added.set(link, path!);
+    fields.set(field, { field, value, added, removed: [...(earlier?.removed ?? []), ...removed] });
   };
-  const writable = (owner: ManagedNote, field: string | undefined): field is string =>
-    field !== undefined && Object.hasOwn(owner.fields, field) && !Object.hasOwn(owner.fields[field]!, "computed");
+  // Only the field that names `from` as its inverse is the other side (RHT-297).
+  const paired = (owner: ManagedNote, field: string | undefined, from: string): field is string =>
+    field !== undefined && Object.hasOwn(owner.fields, field) && owner.fields[field]!.inverse === from && !Object.hasOwn(owner.fields[field]!, "computed");
 
-  const drop = (owner: ManagedNote, field: string | undefined, path: string) => {
-    if (!writable(owner, field)) return;
+  const drop = (owner: ManagedNote, field: string | undefined, from: string, path: string) => {
+    if (!paired(owner, field, from)) return;
     const definition = owner.fields[field]!;
     const value = current(owner, field);
     const leaves = (item: unknown) => target(owner, definition, item) === path;
     const removed = listed(value).filter(leaves) as string[];
     if (!removed.length) return;
-    change(owner, field, Array.isArray(value) ? value.filter((item) => !leaves(item)) : null, [], removed);
+    change(owner, field, Array.isArray(value) ? value.filter((item) => !leaves(item)) : null, removed);
   };
-  const add = (owner: ManagedNote, field: string | undefined, path: string) => {
-    if (!writable(owner, field)) return;
+  const add = (owner: ManagedNote, field: string | undefined, from: string, path: string, replace: boolean) => {
+    if (!paired(owner, field, from)) return;
     const definition = owner.fields[field]!;
+    if (!admits(definition, notes.get(path)!)) return;
     const value = current(owner, field);
     if (targets(owner, field, value).has(path)) return;
     const list = definition.type === "list";
@@ -102,19 +120,32 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
       return refuse("RHT-299", `${owner.path}: ${field} has a value of the wrong type, so it cannot link back to ${path}`);
     const link = linkTo(path, (candidate) => target(owner, definition, candidate) === path && target(owner, {} as FieldDefinition, candidate) === path);
     if (link === undefined) return refuse("RHT-299", `${owner.path}: no link in ${field} can reach ${path}`);
-    if (list) return change(owner, field, [...listed(value), link], [link], []);
+    if (list) return change(owner, field, [...listed(value), link], [], link, path);
+    if (!replace && value !== undefined && value !== null) return;
     // One link only: the note that it reached before loses its own link to this one.
     const left = target(owner, definition, value);
-    change(owner, field, link, [link], listed(value).filter((item) => typeof item === "string") as string[]);
-    if (left !== undefined) drop(notes.get(left)!, definition.inverse, owner.path);
+    change(owner, field, link, listed(value).filter((item) => typeof item === "string") as string[], link, path);
+    if (left !== undefined) drop(notes.get(left)!, from, field, owner.path);
   };
 
-  for (const field of Object.keys(set)) {
-    const inverse = note.fields[field]?.inverse;
+  const restored = note.values.deleted === true;
+  for (const field of restored ? Object.keys(note.fields) : Object.keys(set)) {
+    const definition = note.fields[field];
+    const inverse = definition?.inverse;
     if (inverse === undefined) continue;
+    const value = values[field];
+    const assigned = Object.hasOwn(set, field);
+    const wrong = value !== undefined && value !== null && (Array.isArray(value) !== (definition!.type === "list") || !listed(value).every(isLink));
+    if (assigned && wrong) {
+      refuse(
+        "RHT-299",
+        `${note.path}: ${field} must hold ${definition!.type === "list" ? "a list of note links" : "one note link"}, so that the other side can follow`,
+      );
+      continue;
+    }
     const [before, after] = [targets(note, field, note.values[field]), targets(note, field, values[field])];
-    for (const path of before) if (!after.has(path)) drop(notes.get(path)!, inverse, note.path);
-    for (const path of after) if (!before.has(path)) add(notes.get(path)!, inverse, note.path);
+    for (const path of before) if (!after.has(path)) drop(notes.get(path)!, inverse, field, note.path);
+    for (const path of after) if (restored || !before.has(path)) add(notes.get(path)!, inverse, field, note.path, assigned);
   }
   if (!plan.changes.size) return plan;
 
@@ -123,16 +154,20 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
       const owner = notes.get(path)!;
       const definition = owner.fields[field]!;
       if (value === null) {
-        if (definition.nullable !== true)
+        if (definition.nullable !== true && !lowered(model, "missing_required_field"))
           refuse("MN-99", `${path}: ${field} needs a value. Give ${field} its new value on that note instead, and ${note.path} changes with it`);
         continue;
       }
-      const failure = validateFieldValue(value, definition, timezone, model.config.vocabularies);
-      if (failure && validateFieldValue(owner.values[field], definition, timezone, model.config.vocabularies)?.rule !== failure.rule)
+      const failure = lowered(model, "invalid_field_value") ? undefined : validateFieldValue(value, definition, timezone, model.config.vocabularies);
+      if (!failure) continue;
+      // A bound that the note already missed stops only an edit that moves further away from it.
+      const grows = listed(value).length - listed(owner.values[field]).length;
+      const worse = (failure.rule === "FDR-193" && grows > 0) || (failure.rule === "FDR-187" && grows < 0);
+      if (worse || validateFieldValue(owner.values[field], definition, timezone, model.config.vocabularies)?.rule !== failure.rule)
         refuse(failure.rule, `${path}: ${field} ${failure.message}`);
     }
   // The bounds of a relationship and the ban on dependency cycles hold for the other side too (RHT-31, RHT-294).
-  if (["off", "info", "warn"].includes(model.config.validation_defaults?.invalid_relationship_instance)) return plan;
+  if (lowered(model, "invalid_relationship_instance")) return plan;
   const failures = (candidate: CollectionModel) =>
     validateRelationships(candidate).filter((result) => result.code === "invalid_relationship_instance" && plan.changes.has(result.path));
   const changed = {
@@ -146,9 +181,9 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
       return { ...managed, stored, values: { ...(managed === note ? values : managed.values), ...other } };
     }),
   };
-  const key = (result: ValidationResult) => JSON.stringify([result.path, result.rule_id, result.message]);
+  const key = (result: RelationshipFinding) => JSON.stringify([result.path, result.rule_id, result.relationship, result.bound?.target]);
   const found = failures(changed);
-  const known = found.length ? new Set(failures(model).map(key)) : new Set();
-  for (const result of found) if (!known.has(key(result))) refuse(result.rule_id, `${result.path}: ${result.message}`);
+  const known = new Map((found.length ? failures(model) : []).map((result) => [key(result), result.bound?.excess ?? 0]));
+  for (const result of found) if ((result.bound?.excess ?? 0) > (known.get(key(result)) ?? -1)) refuse(result.rule_id, `${result.path}: ${result.message}`);
   return plan;
 }

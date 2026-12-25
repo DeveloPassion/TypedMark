@@ -3,8 +3,11 @@ import { buildRelationshipGraph } from "./note-links";
 import { matchesNoteType } from "./reuse";
 import { RELATIONSHIP_KINDS, type ValidationResult } from "./types";
 
-export function validateRelationships(model: CollectionModel): ValidationResult[] {
-  const results: ValidationResult[] = [];
+/** A finding on a bound also says how far the count is outside of it. */
+export type RelationshipFinding = ValidationResult & { bound?: { target: string; excess: number } };
+
+export function validateRelationships(model: CollectionModel): RelationshipFinding[] {
+  const results: RelationshipFinding[] = [];
   const graph = buildRelationshipGraph(model, (actual, requested) => matchesNoteType(model.schemas, actual, requested));
   const notes = new Map(model.notes.map((note) => [note.path, note]));
   for (const note of model.notes) {
@@ -50,6 +53,7 @@ export function validateRelationships(model: CollectionModel): ValidationResult[
             relationship: kind,
             rule_id: "RHT-31",
             message: `${kind} target ${target} has ${count} resolved instances`,
+            bound: { target, excess: Math.max((range.min ?? 0) - count, count - (range.max ?? Infinity)) },
           });
       }
     }

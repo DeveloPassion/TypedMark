@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { isMap, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
+import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
 import { sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
-import { planInverse, type InversePlan } from "./inverse-links";
+import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import { inspectBodyLinks, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
+import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
 import { readCollectionModel } from "./validator";
 
@@ -140,8 +141,11 @@ function joinNote(split: SplitNote): string {
 const rendered = (text: string) => text.replace(/\n$/u, "").split("\n");
 const serialize = (key: string, value: unknown): string[] => rendered(stringify({ [key]: value }, { version: "1.2", lineWidth: 0 }));
 
+/** The comment on the line of the key, when the value starts on the next line. */
+const keyComment = (line: string, width: number): string | undefined => /^\s*:\s+#(.*)$/u.exec(line.slice(width))?.[1];
+
 /** A list, or a block mapping, changes in place: the items that stay keep their comments and quotes. Undefined for any other change, and for a list in flow style without a comment. */
-function grown(lines: readonly string[], key: string, value: unknown): string[] | undefined {
+function grown(lines: readonly string[], key: string, value: unknown, width: number): string[] | undefined {
   const document: Document = parseDocument(lines.join("\n"), YAML);
   const node = document.get(key, true);
   if (
@@ -160,12 +164,24 @@ function grown(lines: readonly string[], key: string, value: unknown): string[] 
   }
   if (Array.isArray(current) && Array.isArray(value)) {
     if (!value.length) return undefined;
+    // The parser gives the list the comment of the key and the comment above the first item. Each stays with its owner.
+    const own = node.flow ? undefined : keyComment(lines[0]!, width);
+    const first = node.items[0];
+    if (!node.flow && node.commentBefore && isNode(first)) {
+      const above = own === undefined ? node.commentBefore : node.commentBefore.split("\n").slice(1).join("\n");
+      if (above) first.commentBefore = above;
+      node.commentBefore = undefined;
+    }
     const old = current.map((item, index) => ({ item, node: node.items[index] }));
     const take = (item: unknown) => {
       const index = old.findIndex((candidate) => sameData(candidate.item, item));
       return index < 0 ? document.createNode(item) : old.splice(index, 1)[0]!.node;
     };
     node.items = value.map(take) as typeof node.items;
+    if (own !== undefined) {
+      const [head, ...rest] = rendered(document.toString({ lineWidth: 0 }));
+      return [`${head} #${own}`, ...rest];
+    }
   } else if (isMap(node) && value !== null && typeof value === "object" && !Array.isArray(value)) {
     const [old, next] = [current as Data, value as Data];
     for (const name of Object.keys(old)) if (!Object.hasOwn(next, name)) node.delete(name);
@@ -220,17 +236,17 @@ export function editFrontmatter(text: string, changes: Record<string, unknown>, 
     const lines = serialize(key, value);
     if (index >= 0) {
       const entry = split.entries[index]!;
-      const larger = grown(entry.lines, key, value);
+      const larger = grown(entry.lines, key, value, entry.width);
       if (larger) {
         entry.lines = larger;
         continue;
       }
-      // A trailing comment on a single-line entry survives a single-line value (ER-2).
+      // The comment on the line of the key survives the new value (ER-2).
       const comment =
         entry.lines.length === 1
           ? (parseDocument(entry.lines[0]!).contents as { items?: Array<{ value?: { comment?: string } }> })?.items?.[0]?.value?.comment
-          : undefined;
-      entry.lines = comment && lines.length === 1 ? [`${lines[0]} #${comment}`] : lines;
+          : keyComment(entry.lines[0]!, entry.width);
+      entry.lines = comment && (lines.length === 1 || lines[0]!.endsWith(":")) ? [`${lines[0]} #${comment}`, ...lines.slice(1)] : lines;
       continue;
     }
     const position = order.indexOf(key);
@@ -326,7 +342,7 @@ function withTarget(link: ParsedNoteLink, raw: string, target: string): string |
 function candidates(link: ParsedNoteLink, source: string, target: string): string[] {
   const extension = link.target.endsWith(".md") ? ".md" : "";
   const relative = () => {
-    const path = posix.relative(posix.dirname(source), stem(target)) + extension;
+    const path = relativePath(source, target) + extension;
     return path.startsWith("../") ? path : `./${path}`;
   };
   const rooted = (leading: boolean) => (leading || !stem(target).includes("/") ? "/" : "") + stem(target) + extension;
@@ -336,13 +352,17 @@ function candidates(link: ParsedNoteLink, source: string, target: string): strin
     return [rooted(link.target.startsWith("/"))];
   }
   if (link.target.startsWith("/")) return [rooted(true)];
-  const path = posix.relative(posix.dirname(source), stem(target)) + extension;
-  return [path];
+  return [relativePath(source, target) + extension];
 }
+// A note can be beside the folder that has its name, such as `P.md` and `P/`.
+const relativePath = (source: string, target: string) => posix.join(posix.relative(posix.dirname(source), posix.dirname(target)), posix.basename(stem(target)));
 
-function resolved(link: ParsedNoteLink, source: string, model: CollectionModel): string | undefined {
+type Admitted = (note: ManagedNote) => boolean;
+/** The path that a link reaches. In a field with `targets`, a name reaches the note of an admitted type first. */
+function resolved(link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted): string | undefined {
   try {
-    const resolution = resolveNoteLink(link, source, model);
+    let resolution = resolveNoteLink(link, source, model, admitted);
+    if (admitted && resolution.kind === "unresolved") resolution = resolveNoteLink(link, source, model);
     // Links to other files must keep resolving too (ER-10, ER-17).
     return resolution.kind === "note" || resolution.kind === "asset" ? resolution.path : undefined;
   } catch {
@@ -387,11 +407,12 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
   const moves = new Map<string, string>();
   if (request.renameTo !== undefined && request.renameTo !== request.path) moves.set(request.path, request.renameTo);
   for (const { from, to } of request.alsoRename ?? []) moves.set(from, to);
-  const requested = new Set([request.path, ...moves.keys()]);
+  const requested = new Set(moves.keys());
   const assetMoves = new Map<string, string>();
   const mapped = (path: string) => moves.get(path) ?? assetMoves.get(path) ?? path;
   // A linked placeholder reads the parent's new path through its old link (ER-13).
-  const refiled = (managed: ManagedNote, values: Data, current: string): string | undefined => {
+  // The name part always comes from the path and the values before the change, so that each round gives the same name.
+  const refiled = (managed: ManagedNote, values: Data): string | undefined => {
     const schema = model.schemas.get(managed.noteType);
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     if (!storage) return undefined;
@@ -400,23 +421,34 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
       const target = before(field, value);
       return target === undefined ? undefined : mapped(target);
     };
-    const source = namePart(storage, current, managed.values, managed.fields, timezone, linked);
+    const source = namePart(storage, managed.path, managed.values, managed.fields, timezone, before);
     // The note folder is judged under the contract the note is filed by now, so archiving keeps it (NTS-191).
     const filedBy = managed.values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
-    const sourcePart = filedBy === storage ? source : namePart(filedBy, current, managed.values, managed.fields, timezone, before);
+    const sourcePart = filedBy === storage ? source : namePart(filedBy, managed.path, managed.values, managed.fields, timezone, before);
     const carried = {
       prefix: !!source.prefix && storage.note_name_prefix?.optional === true,
       suffix: !!source.suffix && storage.note_name_suffix?.optional === true,
-      folder: filedBy?.note_folder !== undefined && inNoteFolder(current, sourcePart.name),
+      folder: filedBy?.note_folder !== undefined && inNoteFolder(managed.path, sourcePart.name),
     };
     const resolution = resolveStoragePath(storage, values, managed.fields, timezone, source.name, linked, carried);
     return "failure" in resolution ? undefined : resolution.path;
   };
   // Only notes that conformed before the change follow a moved note (ER-13).
-  const conformed = new Map(model.notes.map((managed) => [managed.path, refiled(managed, managed.values, managed.path) === managed.path]));
-  if (note && request.renameTo === undefined && Object.keys(set).length) {
-    const target = refiled(note, valuesOf(note), note.path);
+  const conformed = new Map(model.notes.map((managed) => [managed.path, refiled(managed, managed.values) === managed.path]));
+  const editedInPlace = note !== undefined && request.renameTo === undefined && Object.keys(set).length > 0;
+  if (editedInPlace) {
+    const target = refiled(note, valuesOf(note));
     if (target !== undefined && target !== note.path) moves.set(note.path, target);
+  }
+  // A changed back-link files its note again when the storage reads it (ER-12).
+  const refiling = new Set<string>(editedInPlace ? [request.path] : []);
+  for (const path of inverse?.changes.keys() ?? []) {
+    const managed = model.notes.find((candidate) => candidate.path === path)!;
+    const [old, next] = [refiled(managed, managed.values), refiled(managed, valuesOf(managed))];
+    if (old === next || path === request.path) continue;
+    refiling.add(path);
+    if (next === undefined && conformed.get(path) && !lowered(model, "path"))
+      unresolved("NTS-130", `${path}: its place in the collection depends on ${[...inverse!.changes.get(path)!.keys()].join(", ")}`);
   }
   // Whether a managed note at `path` sits in its own folder under the contract `values` select (NTS-198).
   const ownFolder = (managed: ManagedNote, values: Data, path: string): boolean => {
@@ -454,8 +486,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     for (let changed = true, rounds = 0; changed && rounds <= model.notes.length; rounds++) {
       changed = false;
       for (const managed of model.notes) {
-        if (requested.has(managed.path) || !conformed.get(managed.path)) continue;
-        const target = refiled(managed, valuesOf(managed), mapped(managed.path));
+        if (requested.has(managed.path) || !(refiling.has(managed.path) || (managed.path !== request.path && conformed.get(managed.path)))) continue;
+        const target = refiled(managed, valuesOf(managed));
         if (target !== undefined && target !== mapped(managed.path)) {
           moves.set(managed.path, target);
           changed = true;
@@ -480,16 +512,18 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
   const after: CollectionModel = {
     ...model,
     documents: model.documents.map((candidate) => ({ ...candidate, path: mapped(candidate.path) })),
-    notes: model.notes.map((managed) => ({ ...managed, path: mapped(managed.path) })),
+    // Links resolve by the id and the aliases that the edit assigns.
+    notes: model.notes.map((managed) => ({ ...managed, path: mapped(managed.path), ...(managed === note ? { stored: { ...managed.stored, ...set } } : {}) })),
     assets: new Set([...model.assets].map(mapped)),
   };
   // Rewrite a link that must keep reaching `expected` from its note's new path (ER-7 to ER-10).
-  const keep = (link: ParsedNoteLink, raw: string, source: string, expected: string): string | undefined => {
-    if (resolved(link, mapped(source), after) === expected) return raw;
+  const keep = (link: ParsedNoteLink, raw: string, source: string, expected: string, admitted?: Admitted): string | undefined => {
+    if (resolved(link, mapped(source), after, admitted) === expected) return raw;
     for (const target of candidates(link, mapped(source), expected)) {
       const rewritten = withTarget(link, raw, target);
       const parsed = rewritten === undefined ? undefined : parseNoteLink(rewritten);
-      if (parsed && resolved(parsed, mapped(source), after) === expected) return rewritten;
+      // A name that only the field can resolve is not enough: a reader that ignores the field would open another note.
+      if (parsed && [admitted, undefined].every((by) => resolved(parsed, mapped(source), after, by) === expected)) return rewritten;
     }
     return undefined;
   };
@@ -498,41 +532,68 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     // The body only: a note that this edit does not change can have frontmatter that cannot be read.
     const split = locate(text)?.split;
     let rewrites = 0;
-    const relink = (raw: string, counted = true): string => {
+    const managedNote = model.notes.find((managed) => managed.path === candidate.path);
+    const admittedBy = (field: string): Admitted | undefined => {
+      const definition = managedNote?.fields[field];
+      const types = (definition?.type === "list" ? definition.items : definition)?.targets;
+      return types && ((target) => types.some((type) => matchesNoteType(model.schemas, target.noteType, type)));
+    };
+    const relink = (raw: string, admitted?: Admitted): string => {
       const link = parseNoteLink(raw);
-      const before = link && resolved(link, candidate.path, model);
+      const before = link && resolved(link, candidate.path, model, admitted);
       if (!link || before === undefined) return raw;
-      const kept = keep(link, raw, candidate.path, mapped(before));
+      const kept = keep(link, raw, candidate.path, mapped(before), admitted);
       if (kept === undefined) {
         unresolved("ER-10", `${candidate.path}: ${raw} cannot keep resolving to ${mapped(before)}`);
         return raw;
       }
-      if (kept !== raw && counted) rewrites++;
+      if (kept !== raw) rewrites++;
       return kept;
     };
     // Frontmatter link values, as whole strings or list items.
     const changes: Data = candidate.path === request.path ? { ...set } : {};
     const synced = [...(inverse?.changes.get(candidate.path)?.values() ?? [])];
     for (const { field, value } of synced) changes[field] = value;
-    // Assigned links resolve before the change too, so a move takes them along.
-    const added = new Set<unknown>(synced.flatMap((change) => change.added));
+    // Assigned links resolve before the change too, so a move takes them along. A new back-link is written for the new paths.
     for (const [key, value] of Object.entries(changes)) {
-      const follow = (item: unknown) => (typeof item === "string" ? relink(item, !added.has(item)) : item);
+      const [change, admitted] = [inverse?.changes.get(candidate.path)?.get(key), admittedBy(key)];
+      const written: string[] = [];
+      const follow = (item: unknown) => {
+        if (typeof item !== "string") return item;
+        const path = change?.added.get(item);
+        if (path === undefined) return relink(item, admitted);
+        const reaches = (link: string, by?: Admitted) => {
+          const parsed = parseNoteLink(link);
+          return !!parsed && resolved(parsed, mapped(candidate.path), after, by) === mapped(path);
+        };
+        const link = linkTo(mapped(path), (text) => reaches(text) && reaches(text, admitted));
+        if (link === undefined) unresolved("ER-10", `${candidate.path}: no link in ${key} can reach ${mapped(path)}`);
+        else written.push(link);
+        return link ?? item;
+      };
       changes[key] = Array.isArray(value) ? value.map(follow) : follow(value);
+      if (change) plan.inverse.push({ path: mapped(candidate.path), field: key, added: written, removed: change.removed });
     }
-    const stored = (model.notes.find((managed) => managed.path === candidate.path)?.stored ?? {}) as Data;
+    // Links in frontmatter that cannot be read cannot follow a move either (ER-7).
+    if (candidate.frontmatterValid === false && plan.moves.length)
+      for (const { text: line } of locate(text)?.lines ?? [])
+        for (const { source } of inspectBodyLinks(line.trim()).links) {
+          const count = rewrites;
+          if (relink(source.raw) !== source.raw) unresolved("ER-7", `${candidate.path}: ${source.raw} must change, but the frontmatter cannot be read`);
+          rewrites = count;
+        }
+    const stored: Data = candidate.stored;
     for (const [key, value] of Object.entries(stored)) {
       if (Object.hasOwn(changes, key)) continue;
       if (typeof value === "string") {
-        const next = relink(value);
+        const next = relink(value, admittedBy(key));
         if (next !== value) changes[key] = next;
       } else if (Array.isArray(value) && value.some((item) => typeof item === "string")) {
-        const next = value.map((item) => (typeof item === "string" ? relink(item) : item));
+        const next = value.map((item) => (typeof item === "string" ? relink(item, admittedBy(key)) : item));
         if (next.some((item, index) => item !== value[index])) changes[key] = next;
       }
     }
     // A note archived only by a marker stays archived when it leaves every marker (ARC-12).
-    const managedNote = model.notes.find((managed) => managed.path === candidate.path);
     if (managedNote?.values.archived === true && mapped(candidate.path) !== candidate.path && !Object.hasOwn(changes, "archived")) {
       const storedAfter: Data = { ...managedNote.stored };
       for (const [key, value] of Object.entries(changes)) {
@@ -566,7 +627,6 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, reques
     if (content !== text || target !== candidate.path) plan.files.push({ path: target, content });
     if (target !== candidate.path) plan.removed.push(candidate.path);
     if (rewrites) plan.rewrites.push({ path: target, links: rewrites });
-    for (const { field, added, removed } of synced) plan.inverse.push({ path: target, field, added: added.map((link) => relink(link, false)), removed });
   }
   if (plan.unresolved.length) {
     plan.files = [];

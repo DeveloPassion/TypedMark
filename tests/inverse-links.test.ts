@@ -283,6 +283,120 @@ test("a note with unreadable frontmatter elsewhere does not stop an edit, and an
   expect(planned.files.map((file) => file.path).sort()).toEqual(["Projects/Q.md", "Tasks/A.md"]);
 });
 
+test("a note that its back-link moves gets its new name once (ER-12)", () => {
+  const root = collection(
+    { "Projects/P.md": project("P", { tasks: ["[[P - A]]"] }), "Projects/Q.md": project("Q"), "Tasks/P - A.md": task("A", { project: "[[P]]" }) },
+    { storage: { folder_pattern: "Tasks", note_name_prefix: { pattern: "{project:name} - " }, note_name_pattern: undefined } },
+  );
+  expect(edit(root, "Projects/Q.md", { tasks: ["[[P - A]]"] }).moves).toEqual([{ from: "Tasks/P - A.md", to: "Tasks/Q - A.md" }]);
+  expect(results(root)).toEqual([]);
+  // Its name needs a project, so no project can drop it.
+  expect(plan(root, "Projects/Q.md", { tasks: [] })).toMatchObject({ unresolved: [{ rule: "NTS-130" }], files: [] });
+});
+
+test("a name that two types share follows the note that the field admits (ER-10)", () => {
+  const root = collection({ "Projects/Launch.md": project("Launch"), "Tasks/Launch.md": task("Launch") });
+  edit(root, "Projects/Launch.md", { title: "Go-live", tasks: ["[[Launch]]"] });
+  expect(read(root, "Projects/Go-live.md")).toContain('- "[[Launch]]"');
+  expect(read(root, "Tasks/Launch.md")).toContain('project: "[[Go-live]]"');
+  expect(results(root)).toEqual([]);
+});
+
+test("a field with the name of the inverse on another type is not the other side (RHT-297)", () => {
+  const root = collection(
+    { "Projects/P.md": project("P"), "Notes/Ann.md": { note_type: "contract", title: "Ann", project: "Paid until March" } },
+    {
+      project: { tasks: { type: "list", items: { type: "link", format: "note_link" }, default_value: [], relationship_kind: "contains", inverse: "project" } },
+    },
+  );
+  write(root, ".typedmark/schemas/contract.md", {
+    specification_version: "0.1.0",
+    description: "Contract.",
+    storage: { folder_pattern: "Notes", note_name_pattern: "{title}" },
+    frontmatter: { project: { type: "text" } },
+  });
+  expect(plan(root, "Projects/P.md", { tasks: ["[[Ann]]"] })).toMatchObject({ unresolved: [], inverse: [] });
+});
+
+test("a value that is not a link, or not the right number of links, changes nothing", () => {
+  const root = collection({ "Projects/P.md": project("P", { tasks: ["[[A]]"] }), "Tasks/A.md": task("A", { project: "[[P]]" }) });
+  for (const value of [[["Q"]], "Q", ["[[P]]"], "![[P]]", 3])
+    expect(plan(root, "Tasks/A.md", { project: value })).toMatchObject({ unresolved: [{ rule: "RHT-299" }], files: [] });
+  expect(plan(root, "Projects/P.md", { tasks: "[[A]]" })).toMatchObject({ unresolved: [{ rule: "RHT-299" }], files: [] });
+  expect(plan(root, "Projects/P.md", { tasks: [null, "[[A]]"] }).unresolved).toEqual([]);
+});
+
+test("a bound that a note already misses stops only the edits that make it worse (RHT-31)", () => {
+  const bounds = (range: Data) => ({ projectRelations: { contains: { allowed_note_types: { task: range } } } });
+  const full = collection(
+    {
+      "Projects/P.md": project("P", { tasks: ["[[A]]", "[[B]]", "[[C]]"] }),
+      ...Object.fromEntries(["A", "B", "C"].map((title) => [`Tasks/${title}.md`, task(title, { project: "[[P]]" })])),
+      "Tasks/D.md": task("D"),
+    },
+    bounds({ max: 1 }),
+  );
+  expect(plan(full, "Tasks/A.md", { project: null }).unresolved).toEqual([]);
+  expect(plan(full, "Tasks/D.md", { project: "[[P]]" }).unresolved).toMatchObject([{ rule: "RHT-31" }]);
+  const empty = collection({ "Projects/P.md": project("P"), "Tasks/A.md": task("A") }, bounds({ min: 2 }));
+  expect(plan(empty, "Tasks/A.md", { project: "[[P]]" }).unresolved).toEqual([]);
+});
+
+test("a finding that the collection lowers does not stop an edit", () => {
+  const config = { validation_defaults: { missing_required_field: "warn", invalid_field_value: "warn" } };
+  const required = { project: link(["project"], { relationship_kind: "belongs_to", inverse: "tasks" }) };
+  const root = collection({ "Projects/P.md": project("P", { tasks: ["[[A]]"] }), "Tasks/A.md": task("A", { project: "[[P]]" }) }, { config, task: required });
+  expect(plan(root, "Projects/P.md", { tasks: [] }).unresolved).toEqual([]);
+});
+
+test("a restored note gets its back-links again, but takes no place that another note has (RHT-300)", () => {
+  const notes = {
+    "Projects/P.md": project("P", { tasks: ["[[A]]", "[[B]]"], deleted: true }),
+    "Projects/Q.md": project("Q", { tasks: ["[[B]]"] }),
+    "Tasks/A.md": task("A"),
+    "Tasks/B.md": task("B", { project: "[[Q]]" }),
+  };
+  const root = collection(notes);
+  expect(edit(root, "Projects/P.md", { deleted: undefined }).inverse).toEqual([{ path: "Tasks/A.md", field: "project", added: ["[[P]]"], removed: [] }]);
+  expect(results(root)).toEqual(["inverse_mismatch:Tasks/B.md"]);
+});
+
+test("comments of the other note stay with their key or their item (ER-2)", () => {
+  const note = (tasks: string) => `---\nnote_type: project\ntitle: P\n${tasks}---\n`;
+  const tasks = Object.fromEntries(["A", "B"].map((title) => [`Tasks/${title}.md`, task(title, { project: "[[P]]" })]));
+  const [one, two] = ['  # for A\n  - "[[A]]" # a\n', '  # for B\n  - "[[B]]" # b\n'];
+  const root = collection({ ...tasks, "Projects/P.md": note(`tasks: # open work\n${one}${two}`) });
+  edit(root, "Tasks/A.md", { project: null });
+  expect(read(root, "Projects/P.md")).toBe(note(`tasks: # open work\n${two}`));
+  edit(root, "Tasks/B.md", { project: null });
+  expect(read(root, "Projects/P.md")).toBe(note("tasks: [] # open work\n"));
+  edit(root, "Tasks/A.md", { project: "[[P]]" });
+  expect(read(root, "Projects/P.md")).toBe(note('tasks: # open work\n  - "[[A]]"\n'));
+});
+
+test("a back-link is written for the new name of its note (ER-9)", () => {
+  const root = collection({ "Projects/P.md": project("P"), "Tasks/A.md": task("A"), "Tasks/C#.md": task("C#"), "Tasks/Old.md": task("Old") });
+  expect(edit(root, "Tasks/A.md", { title: "Learn C#", project: "[[P]]" }).inverse[0]!.added).toEqual(["[Learn C#](/Tasks/Learn%20C%23.md)"]);
+  edit(root, "Tasks/C#.md", { title: "Csharp", project: "[[P]]" });
+  edit(root, "Tasks/Old.md", { title: "New", id: "new", project: "[[P]]" });
+  expect(read(root, "Projects/P.md")).toContain('  - "[[Csharp]]"\n  - "[[New]]"\n');
+  expect(results(root)).toEqual([]);
+});
+
+test("links follow a rename in frontmatter without a type, beside a folder of the same name, and unreadable ones are reported (ER-7)", () => {
+  const notes = {
+    "Projects/P.md": project("P"),
+    "Projects/P/Log.md": "See [the project](../P.md).\n",
+    "Notes/Free.md": '---\nabout: "[[P]]"\n---\n',
+  };
+  const root = collection(notes);
+  edit(root, "Projects/P.md", { title: "Q" });
+  expect(read(root, "Projects/P/Log.md")).toBe("See [the project](../Q.md).\n");
+  expect(read(root, "Notes/Free.md")).toContain('about: "[[Q]]"');
+  write(root, "Notes/Broken.md", '---\nabout: "[[Q]]"\na: [\n---\n');
+  expect(plan(root, "Projects/Q.md", { title: "R" })).toMatchObject({ unresolved: [{ rule: "ER-7" }], files: [] });
+});
+
 /** Ten random edits; after each one the collection must have no finding. */
 function series(seed: number) {
   const random = (limit: number) => {
