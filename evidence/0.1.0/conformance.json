@@ -1,8 +1,8 @@
 {
-  "specification_revision": "e0805fab52a5ae8dc913cc22b902deafafd7330c",
-  "adapter_revision": "99d449adaafc30d81fe5a15650eb1d8c3f0512c3",
-  "started_at": "2026-12-25T17:26:14.076Z",
-  "finished_at": "2026-12-25T17:26:58.737Z",
+  "specification_revision": "ce673e1f613962ff6de8ade5b0042bc5d79d05a1",
+  "adapter_revision": "47e49dbf98336ffb6ee8bd2813df8c085d547489",
+  "started_at": "2026-12-25T20:36:55.180Z",
+  "finished_at": "2026-12-25T20:39:10.912Z",
   "capabilities": {
     "core": {
       "0.1": "0.1.0"
@@ -26,9 +26,9 @@
     }
   },
   "summary": {
-    "discovered": 120,
-    "executed": 118,
-    "passed": 118,
+    "discovered": 152,
+    "executed": 150,
+    "passed": 150,
     "failed": 0,
     "skipped": 2,
     "changed": 0
@@ -385,6 +385,114 @@
       }
     },
     {
+      "name": "automation-references-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:automation": "0.1.0",
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:automation": "0.1.0",
+          "typedmark:reuse": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/age-of-text.md",
+            "rule_id": "CM-557",
+            "message": "older_than needs a date or datetime field, but memo.due is text",
+            "field": "due",
+            "note_type": "memo"
+          },
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/change-without-states.md",
+            "rule_id": "CM-562",
+            "message": "memo.status declares no states",
+            "field": "status",
+            "note_type": "memo"
+          },
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/create-abstract-type.md",
+            "rule_id": "CM-274",
+            "message": "create_note requires a known concrete type"
+          },
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/create-unknown-type.md",
+            "rule_id": "CM-274",
+            "message": "create_note requires a known concrete type"
+          },
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/date-into-datetime.md",
+            "rule_id": "CM-563",
+            "message": "trigger_date needs a date field, but closed_at is datetime",
+            "field": "closed_at",
+            "note_type": "task"
+          },
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/datetime-into-date.md",
+            "rule_id": "CM-563",
+            "message": "trigger_datetime needs a datetime field, but due is date",
+            "field": "due",
+            "note_type": "task"
+          },
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/scope-abstract-type.md",
+            "rule_id": "CM-253",
+            "message": "Scope type record does not resolve to a concrete schema"
+          },
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/scope-unknown-type.md",
+            "rule_id": "CM-253",
+            "message": "Scope type meeting does not resolve to a concrete schema"
+          },
+          {
+            "code": "invalid_automation",
+            "severity": "error",
+            "path": ".typedmark/automations/state-without-states.md",
+            "rule_id": "CM-560",
+            "message": "memo.status declares no states",
+            "field": "status",
+            "note_type": "memo"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "board-lanes-invalid",
       "status": "passed",
       "collection_changed": false,
@@ -657,6 +765,146 @@
             "path": "typedmark.md",
             "rule_id": "CM-131",
             "message": "Composition cannot reference its own collection identity"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "computed-definitions-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:expressions": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expressions": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/chained-reference.md",
+            "rule_id": "FDR-228",
+            "message": "Invalid computed dependency initial"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/date-part.md",
+            "rule_id": "FDR-294",
+            "message": "YYYY-MM needs a text field"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/date-source.md",
+            "rule_id": "FDR-293",
+            "message": "from_date source day is not a sibling date or datetime field"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/escape.md",
+            "rule_id": "FND-63",
+            "message": "Unsupported expression escape"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/integer-reference.md",
+            "rule_id": "FDR-229",
+            "message": "Computed dependency rank is not text"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/missing-reference.md",
+            "rule_id": "FDR-228",
+            "message": "Invalid computed dependency first"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/transform.md",
+            "rule_id": "FND-73",
+            "message": "Invalid placeholder or unknown transform"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/unclosed.md",
+            "rule_id": "FND-73",
+            "message": "Invalid placeholder or unknown transform"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "computed-values-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:expressions": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expressions": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Digits in result.md",
+            "rule_id": "FDR-235",
+            "message": "Computed result does not match the declared regular expression",
+            "note_type": "person",
+            "field": "code"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Null source.md",
+            "rule_id": "FDR-232",
+            "message": "Reference name has no concrete text value",
+            "note_type": "person",
+            "field": "code"
           }
         ]
       },
@@ -1363,6 +1611,97 @@
       }
     },
     {
+      "name": "dataset-columns-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:queries": "0.1.0",
+          "typedmark:views": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:queries": "0.1.0",
+          "typedmark:views": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/absent-default.md",
+            "rule_id": "CM-529",
+            "message": "CM-529: Column priority can be absent but its common definition is not nullable",
+            "dataset": "absent-default"
+          },
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/list-identity.md",
+            "rule_id": "CM-509",
+            "message": "CM-509: Row identity must be a non-null scalar",
+            "dataset": "list-identity"
+          },
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/mixed-definitions.md",
+            "rule_id": "CM-528",
+            "message": "CM-528: Column estimate has heterogeneous definitions; use mapped_field",
+            "dataset": "mixed-definitions"
+          },
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/null-identity.md",
+            "rule_id": "CM-509",
+            "message": "CM-509: Row identity must be a non-null scalar",
+            "dataset": "null-identity"
+          },
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/partly-declared.md",
+            "rule_id": "CM-529",
+            "message": "CM-529: Column severity can be absent but its common definition is not nullable",
+            "dataset": "partly-declared"
+          },
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/undeclared-field.md",
+            "rule_id": "CM-515",
+            "message": "CM-515: Column owner has no effective field definition",
+            "dataset": "undeclared-field"
+          },
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/unknown-identity.md",
+            "rule_id": "CM-508",
+            "message": "CM-508: row_identity is not a projected alias",
+            "dataset": "unknown-identity"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "date-parts-invalid",
       "status": "passed",
       "collection_changed": false,
@@ -1430,6 +1769,46 @@
         },
         "valid": true,
         "results": []
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "default-property-set-missing",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_property_set",
+            "severity": "error",
+            "path": "typedmark.md",
+            "rule_id": "CM-137",
+            "message": "Unknown default property set missing"
+          }
+        ]
       },
       "requested_extensions": {
         "typedmark:template-tracking": "0.1.0",
@@ -1549,6 +1928,366 @@
       }
     },
     {
+      "name": "duplicate-ids-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "duplicate_unique_value",
+            "severity": "error",
+            "path": "Dune film.md",
+            "rule_id": "MN-48",
+            "message": "id duplicates Dune book.md",
+            "note_type": "film",
+            "field": "id"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "expansion-markers-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:expressions": "0.1.0",
+          "typedmark:expansion": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expansion": "0.1.0",
+          "typedmark:expressions": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Double hyphen.md",
+            "rule_id": "RHT-175",
+            "message": "Expansion descriptor contains a double hyphen"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Missing descriptor key.md",
+            "rule_id": "RHT-98",
+            "message": " must have required property 'state'",
+            "expansion": "name"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Nested.md",
+            "rule_id": "RHT-100",
+            "message": "Content expansions cannot be nested"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/No closing marker.md",
+            "rule_id": "RHT-101",
+            "message": "Expansion start marker has no closing marker",
+            "expansion": "name"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/No start marker.md",
+            "rule_id": "RHT-102",
+            "message": "Expansion closing marker has no start"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Repeated id.md",
+            "rule_id": "RHT-103",
+            "message": "Duplicate expansion identifier",
+            "expansion": "name"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Text after closing marker.md",
+            "rule_id": "RHT-96",
+            "message": "Invalid expansion closing marker"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Text after start marker.md",
+            "rule_id": "RHT-95",
+            "message": "Invalid expansion start marker"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Unknown descriptor key.md",
+            "rule_id": "RHT-98",
+            "message": " must NOT have additional properties",
+            "expansion": "name"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "expansion-sources-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:expressions": "0.1.0",
+          "typedmark:expansion": "0.1.0",
+          "typedmark:queries": "0.1.0",
+          "typedmark:views": "0.1.0",
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expansion": "0.1.0",
+          "typedmark:expressions": "0.1.0",
+          "typedmark:queries": "0.1.0",
+          "typedmark:reuse": "0.1.0",
+          "typedmark:views": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "No frontmatter.md",
+            "rule_id": "RHT-169",
+            "message": "self_field requires valid frontmatter",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/External link.md",
+            "rule_id": "RHT-122",
+            "message": "Unsupported note-field link",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Link to untyped note.md",
+            "rule_id": "RHT-123",
+            "message": "note_field must resolve to one managed note",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Mapping value.md",
+            "rule_id": "RHT-120",
+            "message": "Expansion values must be scalars or flat non-null scalar lists",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Nested list.md",
+            "rule_id": "RHT-120",
+            "message": "Expansion values must be scalars or flat non-null scalar lists",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Null list entry.md",
+            "rule_id": "RHT-120",
+            "message": "Expansion values must be scalars or flat non-null scalar lists",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Undeclared linked field.md",
+            "rule_id": "RHT-172",
+            "message": "Undeclared source field role",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Undeclared own field.md",
+            "rule_id": "RHT-171",
+            "message": "Undeclared source field colour",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Undeclared target field.md",
+            "rule_id": "RHT-173",
+            "message": "Undeclared source field role",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Unknown query column.md",
+            "rule_id": "RHT-249",
+            "message": "Source column must resolve to one query projection",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Unknown target type.md",
+            "rule_id": "RHT-170",
+            "message": "Unknown relationship filter type robot",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Unknown view column.md",
+            "rule_id": "RHT-262",
+            "message": "Unknown projected expansion column",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Unresolved link.md",
+            "rule_id": "RHT-123",
+            "message": "note_field must resolve to one managed note",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Untyped.md",
+            "rule_id": "RHT-125",
+            "message": "Relationship sources require a managed note",
+            "expansion": "source"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "expansion-states-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:expressions": "0.1.0",
+          "typedmark:expansion": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expansion": "0.1.0",
+          "typedmark:expressions": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": ".typedmark/templates/note.md",
+            "rule_id": "RHT-146",
+            "message": "Pending expansion region must be empty",
+            "expansion": "pending-with-text"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": ".typedmark/templates/note.md",
+            "rule_id": "RHT-150",
+            "message": "Template expansions must be pending",
+            "expansion": "materialized"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Other reference name.md",
+            "rule_id": "RHT-141",
+            "message": "Expansion rendering exposes only value",
+            "expansion": "name"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Notes/Pending in a note.md",
+            "rule_id": "RHT-162",
+            "message": "Persisted notes cannot contain pending expansions",
+            "expansion": "name"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "explicit-type-property-set-valid",
       "status": "passed",
       "collection_changed": false,
@@ -1585,6 +2324,201 @@
       }
     },
     {
+      "name": "field-constraints-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Above maximum.md",
+            "rule_id": "FDR-193",
+            "message": "score exceeds the maximum",
+            "note_type": "sample",
+            "field": "score"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "After last instant.md",
+            "rule_id": "FDR-193",
+            "message": "ends_at exceeds the maximum",
+            "note_type": "sample",
+            "field": "ends_at"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Before first date.md",
+            "rule_id": "FDR-187",
+            "message": "starts_on is below the minimum",
+            "note_type": "sample",
+            "field": "starts_on"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Below minimum.md",
+            "rule_id": "FDR-187",
+            "message": "score is below the minimum",
+            "note_type": "sample",
+            "field": "score"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Blank.md",
+            "rule_id": "FDR-176",
+            "message": "summary must not be blank",
+            "note_type": "sample",
+            "field": "summary"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Empty object.md",
+            "rule_id": "FDR-171",
+            "message": "empty_shape must not be empty",
+            "note_type": "sample",
+            "field": "empty_shape"
+          },
+          {
+            "code": "missing_declared_field",
+            "severity": "error",
+            "path": "Missing owner.md",
+            "rule_id": "MN-98",
+            "message": "owner has no conforming effective value",
+            "note_type": "strict",
+            "field": "owner"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Partial regex match.md",
+            "rule_id": "FDR-181",
+            "message": "code does not match the declared regular expression",
+            "note_type": "sample",
+            "field": "code"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Slug.md",
+            "rule_id": "FDR-139",
+            "message": "slug must use slug format",
+            "note_type": "sample",
+            "field": "slug"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "field-definitions-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/equal-instants.md",
+            "rule_id": "FDR-197",
+            "message": "slot: Allowed values are not unique under field-value equality"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/equal-text.md",
+            "rule_id": "FDR-197",
+            "message": "place: Allowed values are not unique under field-value equality"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/maximum-type.md",
+            "rule_id": "FDR-193",
+            "message": "due: Field bound does not conform to its type"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/minimum-type.md",
+            "rule_id": "FDR-187",
+            "message": "size: Field bound does not conform to its type"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/null-default.md",
+            "rule_id": "FDR-119",
+            "message": "reason: A null default requires nullable: true"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/range.md",
+            "rule_id": "FDR-195",
+            "message": "due: Field minimum exceeds maximum"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/target.md",
+            "rule_id": "FDR-158",
+            "message": "Unknown field target missing"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/vocabulary.md",
+            "rule_id": "FDR-205",
+            "message": "status: Unknown vocabulary in a field definition"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "field-states-invalid",
       "status": "passed",
       "collection_changed": false,
@@ -1603,6 +2537,204 @@
             "path": ".typedmark/schemas/project.md",
             "rule_id": "FDR-288",
             "message": "status: State done is not an allowed value"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "field-types-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Integer.md",
+            "rule_id": "FDR-9",
+            "message": "integer_value must satisfy the integer value contract",
+            "note_type": "sample",
+            "field": "integer_value"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Link.md",
+            "rule_id": "FDR-19",
+            "message": "link_value must satisfy the link value contract",
+            "note_type": "sample",
+            "field": "link_value"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "List.md",
+            "rule_id": "FDR-20",
+            "message": "list_value must satisfy the list value contract",
+            "note_type": "sample",
+            "field": "list_value"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Number.md",
+            "rule_id": "FDR-11",
+            "message": "number_value must satisfy the number value contract",
+            "note_type": "sample",
+            "field": "number_value"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Object.md",
+            "rule_id": "FDR-28",
+            "message": "object_value must satisfy the object value contract",
+            "note_type": "sample",
+            "field": "object_value"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Tags.md",
+            "rule_id": "FDR-21",
+            "message": "tags_value must satisfy the tags value contract",
+            "note_type": "sample",
+            "field": "tags_value"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Text.md",
+            "rule_id": "FDR-8",
+            "message": "text_value must satisfy the text value contract",
+            "note_type": "sample",
+            "field": "text_value"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Time.md",
+            "rule_id": "FDR-14",
+            "message": "time_value must satisfy the time value contract",
+            "note_type": "sample",
+            "field": "time_value"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "fixed-mapping-targets-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_mapping",
+            "severity": "error",
+            "path": "typedmark.md",
+            "rule_id": "CM-83",
+            "message": "Mapping target base is not a known concrete note type"
+          },
+          {
+            "code": "invalid_note_type_mapping",
+            "severity": "error",
+            "path": "typedmark.md",
+            "rule_id": "CM-83",
+            "message": "Mapping target missing is not a known concrete note type"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "heading-declarations-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/both-lists.md",
+            "rule_id": "RHT-286",
+            "message": "Required and optional headings overlap"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/capture.md",
+            "rule_id": "RHT-302",
+            "message": "capture_h2 Inbox is not a declared H2 heading"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/repeated.md",
+            "rule_id": "RHT-285",
+            "message": "Heading entries are not unique under string equality"
           }
         ]
       },
@@ -1894,6 +3026,46 @@
       }
     },
     {
+      "name": "history-version-mismatch",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "system_definition",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:systems": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:systems": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_history",
+            "severity": "error",
+            "path": ".typedmark/history.md",
+            "rule_id": "SCE-100",
+            "message": "The last history version must equal the system version"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "html-body-links-invalid",
       "status": "passed",
       "collection_changed": false,
@@ -2034,6 +3206,42 @@
       }
     },
     {
+      "name": "mandatory-tags-collection-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_collection_configuration",
+            "severity": "error",
+            "path": "typedmark.md",
+            "rule_id": "CM-226",
+            "message": "/mandatory_tags must NOT have duplicate items (items ## 0 and 1 are identical)"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "mandatory-tags-missing",
       "status": "passed",
       "collection_changed": false,
@@ -2058,6 +3266,42 @@
               "kind": "add_tag",
               "tag": "project"
             }
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "mandatory-tags-type-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/repeated.md",
+            "rule_id": "NTS-170",
+            "message": "/mandatory_tags must NOT have duplicate items (items ## 0 and 1 are identical)"
           }
         ]
       },
@@ -2179,6 +3423,85 @@
       }
     },
     {
+      "name": "newer-version-unknown-construct",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "incomplete",
+        "required_extensions": {
+          "typedmark:expansion": "0.1.0",
+          "typedmark:expressions": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expansion": "0.1.0",
+          "typedmark:expressions": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "unknown_field",
+            "severity": "warn",
+            "path": "Marker.md",
+            "rule_id": "FND-11",
+            "message": "Unrecognized best-effort construct /render/tone",
+            "expansion": "newer"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "note-encoding-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_frontmatter",
+            "severity": "error",
+            "path": "Latin-1.md",
+            "rule_id": "FND-28",
+            "message": "Markdown is not valid UTF-8"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "note-link-entities-invalid",
       "status": "passed",
       "collection_changed": false,
@@ -2228,6 +3551,88 @@
         "evaluated_extensions": {},
         "valid": true,
         "results": []
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "note-link-fields-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_link",
+            "severity": "error",
+            "path": "Ambiguous body.md",
+            "rule_id": "NL-19",
+            "message": "NL-19: Ambiguous note or asset name",
+            "note_type": "note"
+          },
+          {
+            "code": "invalid_note_link",
+            "severity": "error",
+            "path": "Ambiguous field.md",
+            "rule_id": "NL-19",
+            "message": "NL-19: Ambiguous note or asset name",
+            "note_type": "note",
+            "field": "target"
+          },
+          {
+            "code": "invalid_note_link",
+            "severity": "error",
+            "path": "Embed.md",
+            "rule_id": "NL-7",
+            "message": "NL-7: A note-link field stores one non-embed internal link",
+            "note_type": "note",
+            "field": "target"
+          },
+          {
+            "code": "invalid_note_link",
+            "severity": "error",
+            "path": "External link.md",
+            "rule_id": "NL-7",
+            "message": "NL-7: A note-link field stores one non-embed internal link",
+            "note_type": "note",
+            "field": "target"
+          },
+          {
+            "code": "invalid_note_link",
+            "severity": "error",
+            "path": "Plain text.md",
+            "rule_id": "NL-7",
+            "message": "NL-7: A note-link field stores one non-embed internal link",
+            "note_type": "note",
+            "field": "target"
+          },
+          {
+            "code": "invalid_note_link",
+            "severity": "error",
+            "path": "Two links.md",
+            "rule_id": "NL-7",
+            "message": "NL-7: A note-link field stores one non-embed internal link",
+            "note_type": "note",
+            "field": "target"
+          }
+        ]
       },
       "requested_extensions": {
         "typedmark:template-tracking": "0.1.0",
@@ -2968,6 +4373,276 @@
       }
     },
     {
+      "name": "property-set-references-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_property_set",
+            "severity": "error",
+            "path": ".typedmark/property-sets/renamed.md",
+            "rule_id": "CM-144",
+            "message": "Property set identity differs from renamed"
+          },
+          {
+            "code": "invalid_property_set",
+            "severity": "error",
+            "path": ".typedmark/schemas/applied-twice.md",
+            "rule_id": "CM-167",
+            "message": "Property set base is both default and opt-in",
+            "note_type": "applied-twice"
+          },
+          {
+            "code": "invalid_property_set",
+            "severity": "error",
+            "path": ".typedmark/schemas/excluded-opt-in.md",
+            "rule_id": "CM-166",
+            "message": "Excluded property set extra is not a collection default",
+            "note_type": "excluded-opt-in"
+          },
+          {
+            "code": "invalid_property_set",
+            "severity": "error",
+            "path": ".typedmark/schemas/missing-set.md",
+            "rule_id": "CM-165",
+            "message": "Unknown property set missing",
+            "note_type": "missing-set"
+          },
+          {
+            "code": "invalid_property_set",
+            "severity": "error",
+            "path": ".typedmark/schemas/removed-local.md",
+            "rule_id": "CM-171",
+            "message": "Removed field local has no inherited contribution",
+            "note_type": "removed-local"
+          },
+          {
+            "code": "invalid_property_set",
+            "severity": "error",
+            "path": ".typedmark/schemas/removed-opt-in.md",
+            "rule_id": "CM-171",
+            "message": "Removed field rating has no inherited contribution",
+            "note_type": "removed-opt-in"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "query-errors",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:queries": "0.1.0",
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:queries": "0.1.0",
+          "typedmark:reuse": "0.1.0"
+        },
+        "valid": true,
+        "results": []
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      },
+      "query_results": [
+        {
+          "name": "unsupported-descriptor-line",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-405"
+        },
+        {
+          "name": "unknown-note-type",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-311"
+        },
+        {
+          "name": "unknown-related-note-type",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-311"
+        },
+        {
+          "name": "path-through-object",
+          "status": "passed",
+          "differences": [],
+          "actual_result": {
+            "evaluation": "complete",
+            "rows": [
+              {
+                "path": "Tasks/Paint.md"
+              }
+            ],
+            "provenance": [
+              {
+                "path": null
+              }
+            ]
+          }
+        },
+        {
+          "name": "path-through-list",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-328"
+        },
+        {
+          "name": "invalid-field-regex",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-339"
+        },
+        {
+          "name": "equal-count-bounds",
+          "status": "passed",
+          "differences": [],
+          "actual_result": {
+            "evaluation": "complete",
+            "rows": [
+              {
+                "path": "Tasks/Paint.md"
+              }
+            ],
+            "provenance": [
+              {
+                "path": null
+              }
+            ]
+          }
+        },
+        {
+          "name": "reversed-count-bounds",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-356"
+        },
+        {
+          "name": "repeated-alias",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-361"
+        },
+        {
+          "name": "lossless-conversion",
+          "status": "passed",
+          "differences": [],
+          "actual_result": {
+            "evaluation": "complete",
+            "rows": [
+              {
+                "value": 3
+              }
+            ],
+            "provenance": [
+              {
+                "value": {
+                  "path": "Tasks/Paint.md",
+                  "field": "estimate",
+                  "source_backed": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "name": "undeclared-conversion",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-484"
+        },
+        {
+          "name": "wrong-conversion-class",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-483"
+        },
+        {
+          "name": "overlapping-sources",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-480"
+        },
+        {
+          "name": "undeclared-source-field",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-481"
+        },
+        {
+          "name": "default-in-mapped-definition",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-489"
+        },
+        {
+          "name": "repeated-order-column",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-368"
+        },
+        {
+          "name": "order-by-list",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-374"
+        },
+        {
+          "name": "unknown-group-column",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-380"
+        },
+        {
+          "name": "group-by-list",
+          "status": "passed",
+          "differences": [],
+          "error_rule": "CM-402"
+        }
+      ]
+    },
+    {
       "name": "query-pilot-valid",
       "status": "passed",
       "collection_changed": false,
@@ -3337,6 +5012,81 @@
           }
         }
       ]
+    },
+    {
+      "name": "relationship-definitions-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_relationship_definition",
+            "severity": "error",
+            "path": ".typedmark/schemas/both-kinds.md",
+            "rule_id": "RHT-21",
+            "message": "task is declared under both relationship kinds"
+          },
+          {
+            "code": "invalid_relationship_definition",
+            "severity": "error",
+            "path": ".typedmark/schemas/count-range.md",
+            "rule_id": "RHT-26",
+            "message": "Relationship minimum exceeds maximum for topic"
+          },
+          {
+            "code": "invalid_relationship_definition",
+            "severity": "error",
+            "path": ".typedmark/schemas/missing-target.md",
+            "rule_id": "RHT-15",
+            "message": "Unknown relationship target missing"
+          },
+          {
+            "code": "invalid_relationship_definition",
+            "severity": "error",
+            "path": ".typedmark/schemas/one-sided.md",
+            "rule_id": "RHT-297",
+            "message": "topic.members is not a relationship field whose inverse is topics"
+          },
+          {
+            "code": "invalid_relationship_definition",
+            "severity": "error",
+            "path": ".typedmark/schemas/owned.md",
+            "rule_id": "RHT-298",
+            "message": "owners (belongs_to) cannot pair with owner.things (belongs_to)"
+          },
+          {
+            "code": "invalid_relationship_definition",
+            "severity": "error",
+            "path": ".typedmark/schemas/owner.md",
+            "rule_id": "RHT-298",
+            "message": "things (belongs_to) cannot pair with owned.owners (belongs_to)"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
     },
     {
       "name": "relationship-fields-invalid",
@@ -3927,6 +5677,94 @@
       }
     },
     {
+      "name": "schema-inheritance-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/concrete-parent.md",
+            "rule_id": "NTS-36",
+            "message": "Parent valid does not resolve to an abstract schema",
+            "note_type": "concrete-parent"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/condition-field.md",
+            "rule_id": "NTS-87",
+            "message": "Condition field reason is undeclared"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/loop-a.md",
+            "rule_id": "NTS-37",
+            "message": "Schema inheritance is cyclic",
+            "note_type": "loop-a"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/loop-b.md",
+            "rule_id": "NTS-37",
+            "message": "Schema inheritance is cyclic",
+            "note_type": "loop-b"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/loop-self.md",
+            "rule_id": "NTS-37",
+            "message": "Schema inheritance is cyclic",
+            "note_type": "loop-self"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/missing-parent.md",
+            "rule_id": "NTS-36",
+            "message": "Parent missing does not resolve to an abstract schema",
+            "note_type": "missing-parent"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/no-storage.md",
+            "rule_id": "NTS-23",
+            "message": "Concrete type has no effective storage block",
+            "note_type": "no-storage"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "storage-declarations-invalid",
       "status": "passed",
       "collection_changed": false,
@@ -4319,6 +6157,164 @@
       }
     },
     {
+      "name": "storage-paths-unresolved",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "path",
+            "severity": "error",
+            "path": "Home/Untyped log.md",
+            "rule_id": "NTS-186",
+            "message": "Storage field project does not resolve to a managed note",
+            "note_type": "log"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "List area.md",
+            "rule_id": "FDR-8",
+            "message": "area must satisfy the text value contract",
+            "note_type": "area",
+            "field": "area"
+          },
+          {
+            "code": "path",
+            "severity": "error",
+            "path": "List area.md",
+            "rule_id": "NTS-129",
+            "message": "Storage field area has no scalar value",
+            "note_type": "area"
+          },
+          {
+            "code": "path",
+            "severity": "error",
+            "path": "Missing project log.md",
+            "rule_id": "NTS-186",
+            "message": "Storage field project does not resolve to a managed note",
+            "note_type": "log"
+          },
+          {
+            "code": "path",
+            "severity": "error",
+            "path": "Parts/Dot segment.md",
+            "rule_id": "NTS-180",
+            "message": "Resolved note path contains unsafe characters or segments",
+            "note_type": "part"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Word date.md",
+            "rule_id": "FDR-13",
+            "message": "day must satisfy the date value contract",
+            "note_type": "dated",
+            "field": "day"
+          },
+          {
+            "code": "path",
+            "severity": "error",
+            "path": "Word date.md",
+            "rule_id": "NTS-128",
+            "message": "Cannot extract date components from day",
+            "note_type": "dated"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "storage-placeholders-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {},
+        "evaluated_extensions": {},
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/field-name.md",
+            "rule_id": "NTS-117",
+            "message": "Invalid storage placeholder"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/folder-in-name.md",
+            "rule_id": "NTS-185",
+            "message": "A :folder placeholder can only appear in folder_pattern"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/format-on-text.md",
+            "rule_id": "NTS-127",
+            "message": "Invalid storage format for day"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/name-of-uri.md",
+            "rule_id": "NTS-127",
+            "message": "Invalid storage format for site"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/nested-field.md",
+            "rule_id": "NTS-125",
+            "message": "Storage placeholders cannot traverse nested fields"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/unknown-format.md",
+            "rule_id": "NTS-127",
+            "message": "Unknown storage format YY"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "storage-timezone-invalid",
       "status": "passed",
       "collection_changed": false,
@@ -4425,6 +6421,46 @@
         },
         "valid": true,
         "results": []
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "system-fields-missing",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "system_definition",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:systems": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:systems": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_system",
+            "severity": "error",
+            "path": "typedmark.md",
+            "rule_id": "SCE-7",
+            "message": "A system definition requires version and scaffold"
+          }
+        ]
       },
       "requested_extensions": {
         "typedmark:template-tracking": "0.1.0",
@@ -5010,6 +7046,63 @@
       ]
     },
     {
+      "name": "template-files-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:reuse": "0.1.0",
+          "typedmark:systems": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:reuse": "0.1.0",
+          "typedmark:systems": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_template",
+            "severity": "error",
+            "path": ".typedmark/templates/extra-field.md",
+            "rule_id": "RHT-76",
+            "message": "Template field status is undeclared",
+            "field": "status"
+          },
+          {
+            "code": "invalid_template",
+            "severity": "error",
+            "path": ".typedmark/templates/missing-parent.md",
+            "rule_id": "RHT-73",
+            "message": "Explicit template missing-parent.md is missing"
+          },
+          {
+            "code": "invalid_template",
+            "severity": "error",
+            "path": ".typedmark/templates/missing-starter.md",
+            "rule_id": "RHT-73",
+            "message": "Explicit template missing-starter.md is missing"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "template-placeholders-valid",
       "status": "passed",
       "collection_changed": false,
@@ -5022,6 +7115,167 @@
         "evaluated_extensions": {},
         "valid": true,
         "results": []
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "template-receipts-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:template-tracking": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:template-tracking": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": ".typedmark/templates/letter.md",
+            "rule_id": "MN-293",
+            "message": "Template frontmatter cannot store tracking receipts"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Marker without receipt.md",
+            "rule_id": "RHT-211",
+            "message": "Region marker requires a baseline, not a detached or absent receipt",
+            "template_region": "guidance"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Memos/Receipts as a list.md",
+            "rule_id": "MN-287",
+            "message": "Tracking receipts must be a mapping"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Untyped.md",
+            "rule_id": "CR-88",
+            "message": "Tracking state requires an enrolled managed note with valid frontmatter"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "template-region-markers-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:expressions": "0.1.0",
+          "typedmark:expansion": "0.1.0",
+          "typedmark:template-tracking": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expansion": "0.1.0",
+          "typedmark:expressions": "0.1.0",
+          "typedmark:template-tracking": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": ".typedmark/templates/plan.md",
+            "rule_id": "RHT-191",
+            "message": "Template regions and expansions cannot contain one another",
+            "template_region": "guidance"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Extra descriptor key.md",
+            "rule_id": "RHT-184",
+            "message": "Template region descriptor must contain one slug id",
+            "template_region": "guidance"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/No closing marker.md",
+            "rule_id": "RHT-187",
+            "message": "Region start marker has no closing marker",
+            "template_region": "guidance"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/No start marker.md",
+            "rule_id": "RHT-188",
+            "message": "Region closing marker has no start"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Region inside an expansion.md",
+            "rule_id": "RHT-192",
+            "message": "Template regions and expansions cannot contain one another",
+            "template_region": "guidance"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Repeated id.md",
+            "rule_id": "RHT-189",
+            "message": "Duplicate region identifier",
+            "template_region": "guidance"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Text after closing marker.md",
+            "rule_id": "RHT-182",
+            "message": "Invalid template-region closing marker",
+            "template_region": "guidance"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Text after start marker.md",
+            "rule_id": "RHT-181",
+            "message": "Invalid template-region start marker"
+          }
+        ]
       },
       "requested_extensions": {
         "typedmark:template-tracking": "0.1.0",
@@ -5749,6 +8003,202 @@
       ]
     },
     {
+      "name": "version-mismatch-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "incomplete",
+        "required_extensions": {
+          "typedmark:expressions": "0.1.0",
+          "typedmark:expansion": "0.1.0",
+          "typedmark:queries": "0.1.0",
+          "typedmark:views": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expansion": "0.1.0",
+          "typedmark:expressions": "0.1.0",
+          "typedmark:queries": "0.1.0",
+          "typedmark:views": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/newer-dataset.md",
+            "rule_id": "CM-506",
+            "message": "CM-506: Query and artifact specification versions differ",
+            "dataset": "newer-dataset"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/newer-than-dataset.md",
+            "rule_id": "CM-521",
+            "message": "CM-521: View and dataset specification versions differ",
+            "view": "newer-than-dataset"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/newer-view.md",
+            "rule_id": "CM-420",
+            "message": "CM-420: Query and artifact specification versions differ",
+            "view": "newer-view"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Drafts/Older dataset.md",
+            "rule_id": "RHT-275",
+            "message": "Source and expansion specification versions differ",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Drafts/Older query.md",
+            "rule_id": "RHT-247",
+            "message": "Query version differs from inherited expansion version",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Drafts/Older view.md",
+            "rule_id": "RHT-260",
+            "message": "Source and expansion specification versions differ",
+            "expansion": "source"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "view-columns-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:authoring": "0.1.0",
+          "typedmark:queries": "0.1.0",
+          "typedmark:views": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:authoring": "0.1.0",
+          "typedmark:queries": "0.1.0",
+          "typedmark:views": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_dataset",
+            "severity": "error",
+            "path": ".typedmark/datasets/no-identity.md",
+            "rule_id": "CM-508",
+            "message": "CM-508: row_identity is not a projected alias",
+            "dataset": "no-identity"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/fixed-rank.md",
+            "rule_id": "CM-579",
+            "message": "CM-579: A writable board rank must project an assignable stored field",
+            "view": "fixed-rank"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/foreign-board-value.md",
+            "rule_id": "CM-437",
+            "message": "CM-437: Declared board value is incompatible with its projected field",
+            "view": "foreign-board-value"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/invalid-dataset.md",
+            "rule_id": "CM-421",
+            "message": "CM-421: Referenced dataset could not be evaluated",
+            "view": "invalid-dataset"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/list-board-column.md",
+            "rule_id": "CM-435",
+            "message": "CM-435: Board values must be scalar or null",
+            "view": "list-board-column"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/repeated-board-value.md",
+            "rule_id": "CM-438",
+            "message": "CM-438: Declared board values are not unique",
+            "view": "repeated-board-value"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/repeated-column.md",
+            "rule_id": "CM-426",
+            "message": "CM-426: Presented column path is duplicated",
+            "view": "repeated-column"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/undeclared-field.md",
+            "rule_id": "CM-449",
+            "message": "CM-449: Projected column owner has no declared source field",
+            "view": "undeclared-field"
+          },
+          {
+            "code": "invalid_view",
+            "severity": "error",
+            "path": ".typedmark/views/unknown-board-column.md",
+            "rule_id": "CM-435",
+            "message": "CM-435: Board column does not resolve to a typed projected column",
+            "view": "unknown-board-column"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "views-invalid",
       "status": "passed",
       "collection_changed": false,
@@ -6060,8 +8510,8 @@
     }
   ],
   "query_summary": {
-    "executed": 32,
-    "passed": 32,
+    "executed": 51,
+    "passed": 51,
     "failed": 0
   }
 }

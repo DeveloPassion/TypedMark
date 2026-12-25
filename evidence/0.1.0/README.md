@@ -670,3 +670,8 @@ everywhere, and moves dependent notes on a rename by path. It adds no golden vec
 The corpus still reports 120 discovered, 118 passed and 32 queries passed, with the
 two precondition skips. See
 [decision 063](../../docs/decisions/063-specification-lines.md).
+The rule coverage increment (specification `ce673e1`, adapter `47e49db`) adds golden
+vectors for the rules that no expected report named, and a test that asks a vector or a
+reason for each reported rule. The corpus reports 152 discovered, 150 passed and 51
+queries passed, with the two precondition skips. See
+[decision 065](../../docs/decisions/065-rule-coverage.md).
