@@ -31,7 +31,10 @@ test("two real systems combine into one valid collection, and two runs are ident
   expect(first.report).toMatchObject({ evaluation: "complete", valid: true, results: [] });
   expect(first.validateOffline().valid).toBe(true);
   expect(first.collisions).toEqual([]);
-  expect(first.settings).toEqual([{ setting: "mandatory_tags", value: "typedmark/example", declared_by: ["@developassion/typedmark-example"] }]);
+  // The specification version is in the list only when the two releases declare different ones.
+  expect(first.settings.filter(({ setting }) => setting !== "specification_version")).toEqual([
+    { setting: "mandatory_tags", value: "typedmark/example", declared_by: ["@developassion/typedmark-example"] },
+  ]);
   expect(config(first.root).composition.sources.map((source: { name: string }) => source.name)).toEqual([
     "@developassion/meeting-management",
     "@developassion/typedmark-example",

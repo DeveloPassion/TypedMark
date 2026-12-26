@@ -45,13 +45,13 @@ test("each source of a real collection updates, whether it was instantiated, add
   ) as [string, string];
   const next = folder();
   for (const [path, content] of Object.entries({ ...snapshot(join(meetings, ".typedmark"), "") })) write(next, `.typedmark/${path}`, content);
-  write(next, "typedmark.md", read(meetings, "typedmark.md").replace(/^version: 0\.1\.0/mu, "version: 0.2.0"));
+  write(next, "typedmark.md", read(meetings, "typedmark.md").replace(/^version: .*$/mu, "version: 9.0.0"));
   const history = read(next, ".typedmark/history.md").replace(/\r\n/gu, "\n");
   const end = history.indexOf("\n---\n", 4);
   write(
     next,
     ".typedmark/history.md",
-    `${history.slice(0, end)}\n  - version: 0.2.0\n    changes:\n      - {op: add_field, note_type: person, field: nickname}${history.slice(end)}`,
+    `${history.slice(0, end)}\n  - version: 9.0.0\n    changes:\n      - {op: add_field, note_type: person, field: nickname}${history.slice(end)}`,
   );
   write(next, PERSON, read(next, PERSON).replace(/^frontmatter:\r?\n/mu, "frontmatter:\n  nickname: {type: text, nullable: true}\n"));
 
@@ -62,13 +62,13 @@ test("each source of a real collection updates, whether it was instantiated, add
   expect(actions(first)).toEqual({ ".typedmark/history.md": "replace", [PERSON]: "replace" });
   expect(first.operations.map(({ notes }) => notes)).toEqual([2]);
   expect(data(added, "People/Alex Martin.md")).toHaveProperty("nickname", null);
-  expect(data(added, "typedmark.md").composition.sources.map(({ version }: { version: string }) => version)).toEqual(["0.2.0", "0.1.0"]);
+  expect(data(added, "typedmark.md").composition.sources.map(({ version }: { version: string }) => version)).toEqual(["9.0.0", "0.1.0"]);
 
   const both = await composed([meetings, example]);
   const license = ".typedmark/licenses/@developassion/meeting-management/source.md";
   expect(actions(update(both, meetings, next, [example]))).toEqual({ [license]: "replace", [PERSON]: "replace" });
   expect(existsSync(join(both, ".typedmark/history.md"))).toBe(false);
-  expect(read(both, license)).toContain("version: 0.2.0");
+  expect(read(both, license)).toContain("version: 9.0.0");
 });
 
 test("a single source that joined with add updates without false conflicts", async () => {
