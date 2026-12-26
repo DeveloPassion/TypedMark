@@ -2,7 +2,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { arrangeCalendar, arrangeTimeline } from "./calendar-views";
-import type { CollectionModel } from "./collection-model";
+import type { CollectionModel, ManagedNote } from "./collection-model";
 import { compareFieldValues, equalFieldValues, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
 import { namesOnDisk } from "./names-on-disk";
@@ -10,7 +10,7 @@ import { compareUnicodeCodePoints } from "./order";
 import { evaluateQueryWithColumns, folderRegex, type Descriptor, type LeftOutReason, type QueryEvaluation } from "./query-engine";
 import { matchesNoteType } from "./reuse";
 import { SchemaRegistry } from "./schema-registry";
-import { inNoteFolder } from "./storage";
+import { inNoteFolder, namePart } from "./storage";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
 import { readCollectionModel } from "./validator";
 import { validateViews } from "./views";
@@ -99,7 +99,12 @@ function untypedNotes(model: CollectionModel, types?: string[]): string[] {
     .map((pattern) => new RegExp(`^${folderRegex(pattern)}/`, "u"));
   const modeled = new Set(model.notes.map(({ path }) => path));
   // A note folder holds other files of its note (NTS-198).
-  const noteFolders = new Set(model.notes.filter(({ path }) => inNoteFolder(path, posix.basename(path, ".md"))).map(({ path }) => posix.dirname(path)));
+  const ownsFolder = ({ noteType, values, fields, path }: ManagedNote): boolean => {
+    const declared = model.schemas.get(noteType)?.storage;
+    const storage = values.archived === true && declared?.archive ? declared.archive : declared;
+    return !!storage?.note_folder && inNoteFolder(path, namePart(storage, path, values, fields, model.config.timezone ?? "UTC").name);
+  };
+  const noteFolders = new Set(model.notes.filter(ownsFolder).map(({ path }) => posix.dirname(path)));
   const beside = (path: string): boolean => {
     for (let folder = posix.dirname(path); folder !== "."; folder = posix.dirname(folder)) if (noteFolders.has(folder)) return true;
     return false;

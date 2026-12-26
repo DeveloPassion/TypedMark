@@ -9,8 +9,8 @@ Someone who used a system for the first time made the mistakes that everyone mak
 the tool did not help to repair them (#81, #82, #83).
 
 - **Messages name the value.** A value that is not allowed is shown with the allowed
-  values, up to twelve of them. A link that does not resolve is shown as it is written,
-  with the types that its field admits. A link to a note of another type names that type.
+  values, up to twelve of them. A link that does not resolve is shown as it is written
+  (a long one without its middle), with the types that its field admits. A link to a note of another type names that type.
   The codes, the rules and the fields stay the same, and a consumer never reads a message
   as an identifier (`CR-36`).
 - **An edit reports what it makes worse.** The report of `edit` and `rename` has

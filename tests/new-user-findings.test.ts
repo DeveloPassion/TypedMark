@@ -59,8 +59,8 @@ test("a value that is not allowed is named with the values that are", () => {
   expect(check("finished", { type: "text", allowed_values: ["todo", "done"] })).toBe('is "finished"; allowed: todo, done');
   expect(check(["a", "x"], { type: "list", items: { type: "text" }, allowed_values: ["a", "b"] })).toBe('contains "x"; allowed: a, b');
   const many = Array.from({ length: 14 }, (_, index) => `v${index}`);
-  expect(check("x\ny".repeat(50), { type: "text", allowed_values: many })).toMatch(/^is "x\\ny.*…; allowed: v0, .*v11, and 2 more$/u);
-  expect(check("a\u202eb", { type: "text", allowed_values: ["y".repeat(200)] })).toBe(`is "a\\u202eb"; allowed: ${"y".repeat(79)}…`);
+  expect(check("x\ny".repeat(50), { type: "text", allowed_values: many })).toMatch(/^is "x\\ny.*….*x\\ny"; allowed: v0, .*v11, and 2 more$/u);
+  expect(check("a\u202eb", { type: "text", allowed_values: ["y".repeat(200)] })).toBe(`is "a\\u202eb"; allowed: ${"y".repeat(49)}…${"y".repeat(30)}`);
 });
 
 test("a link that does not resolve, and one to another type, are named with the types of the field", () => {
@@ -115,10 +115,17 @@ test("a view names the notes without a type in the folders of its types", () => 
     "Tasks/Home/Plain.md": "Text.\n",
     "Ideas/Other.md": "Text.\n",
     "README.md": "Text.\n",
-    "Tasks/Big/Big.md": NOTE("task", "Big"),
-    "Tasks/Big/Side note.md": "Text.\n",
+    ".typedmark/schemas/project.md": schema("project", "Projects").replace(
+      "frontmatter:",
+      '  note_folder: optional\n  note_name_suffix: {pattern: " (P)"}\nfrontmatter:',
+    ),
+    "Projects/Big/Big (P).md": NOTE("project", "Big"),
+    "Projects/Big/Side note.md": "Text.\n",
+    "Tasks/Tasks.md": NOTE("task", "Tasks"),
     "Tasks/Wrong.md": "---\nnote_type: 3\ntitle: Wrong\n---\n",
   });
+  const view = join(root, ".typedmark/views/tasks.md");
+  writeFileSync(view, readFileSync(view, "utf8").replace("[task]", "[task, project]"));
   const presentation = presentView(root, schemaDirectory, "tasks");
   expect(presentation.untyped).toEqual(["Tasks/Call the plumber.md", "Tasks/Home/Plain.md"]);
   expect(renderPresentation(presentation)).toContain("2 notes have no type, so no view shows them: Tasks/Call the plumber.md, Tasks/Home/Plain.md");
