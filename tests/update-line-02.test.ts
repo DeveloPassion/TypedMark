@@ -1,12 +1,12 @@
 import { expect } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { getCapabilities } from "../src/adapter";
 import { planAddition } from "../src/add-system";
 import { parseMarkdown } from "../src/frontmatter";
 import { applyUpdate, planUpdate, type UpdateOptions } from "../src/update";
 import { validateCollection } from "../src/validator";
-import { composed, instantiated, line02, propertySet, raise, release, REUSE, system, test02, type } from "./compose-fixture";
+import { composed, instantiated, line02, LISTING, listing, propertySet, raise, release, REUSE, system, test02, type } from "./compose-fixture";
 import { read, schemaDirectory, snapshot, write } from "./update-fixture";
 
 const test = test02;
@@ -122,17 +122,35 @@ test("a template of the other source returns with its schema, unless the collect
   const [first, second] = [release("first", { files: person(EMAIL, "First\n") }), release("second", { files: person(PHONE) })].map((root) => line02(root));
   const gone = release("second", { files: person(PHONE) }, ["{op: remove_note_type, note_type: person}"]);
   const next = line02(gone);
-  const { rmSync } = await import("node:fs");
   rmSync(join(next, PERSON));
   const make = () => composed([first!, second!]);
   const taken = await make();
   expect(actions(update(taken, second!, next, [first!], { take: [PERSON] }))).toMatchObject({ [PERSON]: "replace", [TEMPLATE]: "add" });
   const kept = await make();
-  update(kept, second!, next, [first!], { keep: [PERSON] });
+  const apart = update(kept, second!, next, [first!], { keep: [PERSON] });
+  expect(apart.left_out_templates).toEqual([{ path: TEMPLATE, note_type: "person", sources: ["first"], replaced_by: "the collection" }]);
   expect(existsSync(join(kept, TEMPLATE))).toBe(false);
+  // The user can still ask for it.
+  const asked = await make();
+  update(asked, second!, next, [first!], { keep: [PERSON], take: [TEMPLATE] });
+  expect(read(asked, TEMPLATE)).toBe("First\n");
 });
 
-// Versions of the specification (FND-7, SCE-67, SCE-196).
+test("a new template does not join a schema of the collection without a word (SCE-188, SCE-195)", async () => {
+  const from = line02(release("first"));
+  const to = line02(release("first", { files: person(EMAIL, "Hello\n") }, ["{op: add_note_type, note_type: person}", added("title"), added("email")]));
+  const own = { [PERSON]: raise(type("person", [PHONE])) };
+  const root = await instantiated(from, own);
+  const result = update(root, from, to, [], { keep: [PERSON] });
+  expect(result.left_out_templates).toEqual([{ path: TEMPLATE, note_type: "person", sources: ["first"], replaced_by: "the collection" }]);
+  expect(read(root, PERSON)).toBe(own[PERSON]!);
+  expect(existsSync(join(root, TEMPLATE))).toBe(false);
+  const asked = await instantiated(from, own);
+  update(asked, from, to, [], { keep: [PERSON], take: [TEMPLATE] });
+  expect(read(asked, TEMPLATE)).toBe("Hello\n");
+});
+
+// Versions of the specification (FND-7, SCE-67, SCE-196, SCE-197).
 
 const VIEWS = '"typedmark:queries": 0.1.0, "typedmark:views": 0.1.0, ';
 const view = (name: string, direction = "asc") =>
@@ -190,11 +208,37 @@ test("a collection of line 0.2 follows releases that stay in 0.1, and no version
   const result = update(root, from, to);
   expect(actions(result)).toEqual({ ".typedmark/history.md": "replace", ".typedmark/views/all.md": "replace", ".typedmark/views/more.md": "add" });
   for (const name of ["all", "more"]) expect(read(root, `.typedmark/views/${name}.md`)).toBe(raise(read(to, `.typedmark/views/${name}.md`)));
+  // A reviewed file does not go back either (SCE-197).
+  const reviewed = line02(await instantiated(from));
+  const path = ".typedmark/views/all.md";
+  update(reviewed, from, to, [], { replace: { [path]: Buffer.from(view("all", "desc")) } });
+  expect(read(reviewed, path)).toBe(raise(view("all", "desc")));
   // In a composed collection of both lines, a new file keeps the line of its source.
   const other = line02(release("other"));
   const mixed = await composed([from, other]);
   update(mixed, from, to, [other]);
   expect(data(mixed, ".typedmark/views/more.md").specification_version).toBe("0.1.0");
+});
+
+test("a schema that comes from another source is never lowered, and its template follows (SCE-197, RHT-247)", async () => {
+  const gone = "{op: remove_note_type, note_type: person}";
+  for (const template of [undefined, listing("person")]) {
+    const first = release("first", { extensions: LISTING, files: person(EMAIL, template) });
+    const make = (changes?: string[]) => release("second", { extensions: LISTING, files: person(PHONE) }, changes);
+    const [second, next] = [line02(make()), line02(make([gone]))];
+    rmSync(join(next, PERSON));
+    const mixed = await composed([first, second]);
+    const raised = line02(await composed([first, second]));
+    for (const [root, version] of [
+      [mixed, "0.1.0"],
+      [raised, "0.2.0"],
+    ] as const) {
+      expect(data(root, ".typedmark/schemas/first.md").specification_version).toBe(version);
+      update(root, second, next, [first], { take: [PERSON] });
+      expect(data(root, PERSON)).toMatchObject({ specification_version: "0.2.0", frontmatter: { email: {} } });
+      if (template) expect(read(root, TEMPLATE)).toBe(raise(template));
+    }
+  }
 });
 
 test("a file that the user changed is compared without its version, and keeps it (SCE-196)", async () => {
@@ -313,6 +357,25 @@ test("a removal on an abstract type asks for the values, by the concrete or the 
   expect(problems((await migrate(dated(), changes, { drop: ["dated.nope"] })).result)).toContain("dated.nope names no field");
 });
 
+test("every --drop that a plan advises is accepted, also for a field between two operations (ME-50, SCE-113)", async () => {
+  // The name `lead` is in neither release.
+  const changes = ["{op: rename_field, note_type: dated, from: due, to: lead}", "{op: remove_field, note_type: dated, field: lead}"];
+  const { result } = await migrate(dated(), changes);
+  const advised = [...problems(result).matchAll(/--drop (\S+?),? /gu)].map((match) => match[1]!);
+  expect(advised).toEqual(["task.lead", "dated.lead"]);
+  for (const name of advised) {
+    const { root, apply } = await migrate(dated(), changes, { drop: [name] });
+    apply();
+    expect(read(root, "notes/T.md")).toBe(note("task", "T"));
+  }
+  expect(problems((await migrate(dated(), changes, { drop: ["task.nope"] })).result)).toContain("task.nope names no field");
+  // Removed and added again in one abstract type, it is another field (ME-52).
+  const own = ["{op: remove_field, note_type: dated, field: due}", "{op: add_field, note_type: dated, field: due}"];
+  const added = await migrate(dated("due: {type: integer, nullable: true}"), own, { drop: ["dated.due"] });
+  added.apply();
+  expect(data(added.root, "notes/T.md")).toHaveProperty("due", null);
+});
+
 test("a field that is added to an abstract type reaches the types that take it from there (ME-3, ME-51)", async () => {
   const meeting = { ...FIRST.meeting, fields: [...FIRST.meeting.fields, "place: {type: text, nullable: true}"] };
   const add = "{op: add_field, note_type: dated, field: place}";
@@ -365,6 +428,33 @@ test("a field that moves from an abstract type down to a concrete one keeps its 
     expect(read(root, "notes/T.md")).toBe(NOTES["notes/T.md"]);
     if (changes[0] === remove) expect(read(root, "notes/Empty.md")).toBe(notes["notes/Empty.md"]);
   }
+});
+
+test("a field that moves from a concrete type up to an abstract one keeps its values (ME-52)", async () => {
+  const due = "due: {type: date, nullable: true}";
+  const first = { dated: { ...DATED, fields: [TITLE] }, task: { ...TASK, fields: [due] }, meeting: TASK };
+  const [remove, add] = ["{op: remove_field, note_type: task, field: due}", "{op: add_field, note_type: dated, field: due}"];
+  const notes = { "notes/T.md": note("task", "T", DAY), "notes/M.md": note("meeting", "M"), "notes/Empty.md": note("task", "Empty") };
+  const from = line02(typed(first));
+  const up = { dated: { ...DATED, fields: [TITLE, due] }, task: TASK };
+  for (const changes of [
+    [remove, add],
+    [add, remove],
+  ]) {
+    const root = await instantiated(from, notes);
+    update(root, from, line02(typed(first, { types: up, changes })));
+    expect(read(root, "notes/T.md")).toBe(notes["notes/T.md"]);
+    expect(read(root, "notes/Empty.md")).toBe(notes["notes/Empty.md"]);
+    // A type that did not have the field gets it.
+    expect(data(root, "notes/M.md")).toHaveProperty("due", null);
+  }
+  // Removed and added again in one type, it is another field.
+  const again = line02(typed(first, { types: { task: { ...TASK, fields: [due] } }, changes: [remove, "{op: add_field, note_type: task, field: due}"] }));
+  const root = await instantiated(from, notes);
+  expect(problems(plan(root, from, again))).toContain("ME-4 notes/T.md: 1.1.0 removes due, which holds a value");
+  // A value that the new definition does not take is not kept without a word.
+  const typedUp = { ...up, dated: { ...DATED, fields: [TITLE, "due: {type: integer, nullable: true}"] } };
+  expect(problems(plan(root, from, line02(typed(first, { types: typedUp, changes: [remove, add] }))))).toContain("ME-17 notes/T.md");
 });
 
 test("a field that another field replaces by name never mixes the values (ME-5, ME-52)", async () => {

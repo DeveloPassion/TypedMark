@@ -365,6 +365,8 @@ export function disputedKeys(versions: { data?: Data }[]): string[] {
 /** The note type that a schema path declares. */
 export const typeOf = (path: string, metadataDirectory: string): string | undefined =>
   posix.dirname(path) === `${metadataDirectory}/schemas` && path.endsWith(".md") ? posix.basename(path, ".md") : undefined;
+/** The local collection, where a source is named: its own artifacts come after those of every source (SCE-55). */
+export const COLLECTION = "the collection";
 /** The conventional path of the template of a type. */
 export const templateOf = (type: string, metadataDirectory: string): string => `${metadataDirectory}/templates/${type}.md`;
 
@@ -467,8 +469,9 @@ export function schemasOf(files: Map<string, Entry>, metadataDirectory: string):
 /**
  * Templates merge by path, apart from the schemas (SCE-56). A type or a starter
  * note must not end with a template that another source wrote for something else,
- * and must not name one that the merge leaves out (SCE-190, SCE-195). Under line 0.1
- * nothing is left out; `raise` then names what to raise to 0.2.0 as the way out.
+ * and must not name one that the merge leaves out (SCE-190, SCE-195). A schema of the
+ * collection takes any template that the user gave it. Under line 0.1 nothing is left
+ * out; `raise` then names what to raise to 0.2.0 as the way out.
  */
 export function checkTemplates(
   files: Map<string, Entry>,
@@ -514,6 +517,7 @@ export function checkTemplates(
       owner = layer;
       break;
     }
+    if (!raise && owner.winner === COLLECTION) continue;
     const used = template(owner.data!.template?.file ?? `${type}.md`);
     if (used && !used.same.some((name) => owner.same.includes(name)))
       mismatch(`The type ${type} comes from ${owner.winner}, but its template ${used.path} comes from ${used.winner}`, used.path);

@@ -2,7 +2,6 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { recoverFiles } from "../src/journal";
 import { regionDigest } from "../src/template-drift";
 import { applyUpgrade, planUpgrade } from "../src/upgrade";
 import { validateCollection } from "../src/validator";
@@ -161,6 +160,25 @@ test("an artifact behind a link stops the upgrade", () => {
   expect(plan(root).unresolved).toMatchObject([{ rule: "ER-14", message: expect.stringContaining(".typedmark/views is a link") }]);
 });
 
+test("a folder in another case is upgraded where the validator reads it, and nowhere else", () => {
+  const root = collection({
+    "typedmark.md": configuration,
+    ".typedmark/Schemas/note.md": schema("note"),
+    ".typedmark/Templates/note.md": marker(query("0.1.0"), "pending"),
+    ".typedmark/History.md": "---\nspecification_version: 0.1.0\nhistory: []\n---\n",
+  });
+  const reads = existsSync(join(root, ".typedmark/schemas"));
+  const planned = plan(root);
+  expect(planned.files.map(({ path }) => path)).toEqual(
+    reads ? [".typedmark/History.md", ".typedmark/Schemas/note.md", ".typedmark/Templates/note.md", "typedmark.md"] : ["typedmark.md"],
+  );
+  if (!reads) return;
+  expect(planned.unresolved).toEqual([]);
+  applyUpgrade(root, planned);
+  expect(Object.keys(contents(root)).sort()).toContain(".typedmark/Schemas/note.md");
+  expect(plan(root).files).toEqual([]);
+});
+
 test("a system is evaluated as a system, and what is not of the collection stays", () => {
   const system = configuration.replace("name: upgrade\n", "name: upgrade\nversion: 1.0.0\nscaffold: {}\nexclude_paths: [drafts/**]\n");
   const root = collection({
@@ -227,7 +245,9 @@ test("a write that stops puts every file back, also after a crash", () => {
   writeFileSync(join(work, "journal.json"), JSON.stringify({ entries, moved: [], recased: [], folders: [] }));
   for (const index of [0, 1, 2]) renameSync(join(work, `${index}.new`), join(root, planned.files[index]!.path));
   expect(plan(root).unresolved).toMatchObject([{ rule: "ER-14", message: expect.stringContaining("--recover") }]);
-  recoverFiles(root);
+  const recovery = Bun.spawnSync(["bun", cli, "update", root, "--recover"]);
+  expect(recovery.exitCode).toBe(0);
+  expect(JSON.parse(recovery.stdout.toString())).toMatchObject({ recovered: true });
   expect(contents(root)).toEqual(before);
   expect(existsSync(work)).toBe(false);
   const run = () => JSON.parse(Bun.spawnSync(["bun", cli, "upgrade", root, "--schemas", schemaDirectory, "--write"]).stdout.toString());

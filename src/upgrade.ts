@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, parseDocument, type Document } from "yaml";
@@ -127,6 +127,25 @@ function markerPlaces(text: string): Array<{ start: number; end: number }> {
   });
 }
 
+/**
+ * The files and folders that the format names, by their names on the disk. A disk that
+ * ignores case finds `schemas` in a folder `Schemas`, and so does the validator. On any
+ * other disk, that folder is not one of the format.
+ */
+function namesOfFormat(root: string, metadata: string): Map<string, string> {
+  const folder = readdirSync(root).find((name) => name.normalize("NFC") === metadata) ?? metadata;
+  const names = [...Object.keys(ARTIFACTS), "templates", "history.md"].map((name) => [folder, name] as const);
+  return new Map(
+    [["", "typedmark.md"] as const, ...names].flatMap(([parent, name]) => {
+      if (!existsSync(join(root, parent, name))) return [];
+      const present = readdirSync(join(root, parent));
+      const found = present.includes(name) ? name : present.find((other) => other.toLowerCase() === name);
+      const prefix = parent && `${metadata}/`;
+      return found === undefined ? [] : [[`${prefix}${found}`, `${prefix}${name}`] as const];
+    }),
+  );
+}
+
 /** What the upgrade reads in a file: the versions of an artifact, those of the markers in a text, or nothing. */
 function kindOf(path: string, metadata: string): { queries: string[][] } | "text" | undefined {
   if (path === "typedmark.md" || path === `${metadata}/history.md`) return { queries: [] };
@@ -171,8 +190,13 @@ export function planUpgrade(collectionRoot: string, schemaDirectory: string): Up
     const metadata = (typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark").normalize("NFC");
     // An artifact behind a link would stay in the earlier line without a word.
     for (const path of blockedPaths) unresolved("ER-14", `${path} is a link, and the upgrade changes only files of the collection itself`);
+    const names = namesOfFormat(snapshot, metadata);
     for (const name of markdownFiles(snapshot).sort(compareUnicodeCodePoints)) {
-      const kind = kindOf(name.normalize("NFC"), metadata);
+      // The name of the format replaces the one on the disk, for a file or for the folder that holds it.
+      const kind = kindOf(
+        name.normalize("NFC").replace(/^(?:[^/]+\/)?[^/]+/u, (start) => names.get(start) ?? start),
+        metadata,
+      );
       if (!kind) continue;
       const bytes = readFileSync(join(snapshot, name));
       const text = bytes.toString("utf8");

@@ -5,6 +5,7 @@ import type { CollectionModel } from "./collection-model";
 import {
   checkPathCase,
   checkTemplates,
+  COLLECTION,
   CONCATENATED,
   contributedFiles,
   governedFolder,
@@ -88,7 +89,6 @@ export interface AddPlan extends Pick<UpdatePlan, "warnings" | "files" | "remove
   unresolved: EditIssue[];
 }
 
-const COLLECTION = "the collection";
 const same = sameData;
 type Settle = (path: string, present: boolean, detail?: Pick<AddPlan["artifacts"][number], "value" | "lost_vendor_keys">) => boolean;
 interface Choices {
@@ -161,7 +161,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       lines = [String(local.specification_version), String(system.config.specification_version)];
       const { settle, leaves, finish } = choices(system.name, options, plan, unresolved);
       const changes = mergeConfiguration(local, system.config, system.name, settle, plan, unresolved);
-      const entries = mergeFiles(original, system, metadataDirectory, options, settle, plan, unresolved);
+      const entries = mergeFiles(original, system, metadataDirectory, followsLine02(lines[0]), options, settle, plan, unresolved);
       const outdated = replacedTemplates(original, entries, system, metadataDirectory, plan);
       const removed = followsLine02(lines[0]) ? leaveOutTemplates(outdated, entries, leaves, plan) : [];
       finish();
@@ -360,6 +360,7 @@ function mergeFiles(
   original: Files,
   system: Source,
   metadataDirectory: string,
+  line02: boolean,
   options: AddOptions,
   settle: Settle,
   plan: AddPlan,
@@ -401,10 +402,7 @@ function mergeFiles(
       const license = path.startsWith(`${metadataDirectory}/licenses/`);
       if (license) plan.artifacts.push({ path, action: "add" });
       if (license || settle(path, false)) entries.set(path, entry);
-    } else if (
-      equal(folder, present.content, content) &&
-      !(options.take?.map(nfc).includes(path) && declaredVersion(present.content) !== declaredVersion(content))
-    ) {
+    } else if (equal(folder, present.content, content) && !(options.take?.map(nfc).includes(path) && otherVersion(present.content, content))) {
       present.same.push(system.name);
       plan.artifacts.push({ path, action: "identical" });
     } else {
@@ -413,7 +411,50 @@ function mergeFiles(
       if (settle(path, true, missing.length ? { lost_vendor_keys: missing } : {})) entries.set(path, { ...entry, path: present.path });
     }
   }
+  followSchemas(entries, brought, system, metadataDirectory, line02, options, settle, plan);
   return entries;
+}
+
+const otherVersion = (left: Buffer, right: Buffer): boolean => declaredVersion(left) !== declaredVersion(right);
+/**
+ * The queries of a template have the version of its type (RHT-247). So a template that
+ * differs from that of the system in this version only comes with the schema of the
+ * system, unless the user keeps it. A template that the system wrote for its own schema
+ * stays out when the collection has another one, unless the user takes it (SCE-188).
+ */
+function followSchemas(
+  entries: Map<string, Entry>,
+  brought: ReturnType<typeof contributedFiles>,
+  system: Source,
+  metadataDirectory: string,
+  line02: boolean,
+  options: AddOptions,
+  settle: Settle,
+  plan: AddPlan,
+): void {
+  const open = new Set(plan.artifacts.filter(({ action }) => action === "conflict").map(({ path }) => path));
+  for (const [type, schema] of schemasOf(entries, metadataDirectory)) {
+    const path = templateOf(type, metadataDirectory);
+    const arriving = plan.artifacts.findIndex((artifact) => artifact.path === path && artifact.action === "add");
+    if (line02 && arriving >= 0 && !schema.same.includes(system.name) && !open.has(nfc(schema.path)) && !options.take?.map(nfc).includes(path)) {
+      plan.artifacts.splice(arriving, 1);
+      plan.left_out_templates.push({ path, note_type: type, sources: [system.name], replaced_by: COLLECTION });
+      entries.delete(path);
+      continue;
+    }
+    const index = plan.artifacts.findIndex((artifact) => artifact.path === path && artifact.action === "identical");
+    const template = brought.find((file) => file.path === path);
+    if (index < 0 || !template || otherVersion(schema.content, template.content)) continue;
+    const present = entries.get(path)!;
+    if (!otherVersion(present.content, template.content)) continue;
+    plan.artifacts.splice(index, 1);
+    if (options.keep?.map(nfc).includes(path)) settle(path, true);
+    else {
+      plan.artifacts.push({ path, action: "replace" });
+      const { content, data, body } = template;
+      entries.set(path, { path: present.path, content, data, body, winner: system.name, same: [system.name] });
+    }
+  }
 }
 
 /** The templates of the collection whose type gets another schema from the system, and none of its templates. */

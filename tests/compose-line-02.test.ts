@@ -5,7 +5,7 @@ import { type AddOptions, planAddition } from "../src/add-system";
 import { composeSystems, CompositionError } from "../src/compose";
 import { parseMarkdown } from "../src/frontmatter";
 import { applyUpdate } from "../src/update";
-import { composed, folder, instantiated, line02, raise, REUSE, system, test02, type, type Options } from "./compose-fixture";
+import { composed, folder, instantiated, line02, LISTING, listing, raise, REUSE, system, test02, type, type Options } from "./compose-fixture";
 import { read, schemaDirectory, snapshot, write } from "./update-fixture";
 
 const test = test02;
@@ -126,6 +126,62 @@ test("a system of another line joins a collection, whose own version stays (SCE-
     expect(read(root, PERSON)).toBe(before);
     expect(data(root, "typedmark.md").specification_version).toBe(version);
   }
+});
+
+test("the template of a system stays out when the collection keeps its own schema, and the plan says so (SCE-188, SCE-195)", async () => {
+  const [first, next] = [new_("first", { files: person(EMAIL) }), new_("next", { files: person(PHONE, "Next\n") })];
+  const root = await instantiated(first);
+  const result = plan(root, next, { keep: [PERSON] });
+  expect(problems(result)).toBe("");
+  expect(result.left_out_templates).toEqual([{ path: TEMPLATE, note_type: "person", sources: ["next"], replaced_by: "the collection" }]);
+  expect(result.artifacts.filter(({ path }) => path === TEMPLATE)).toEqual([]);
+  applyUpdate(root, result);
+  expect(existsSync(join(root, TEMPLATE))).toBe(false);
+  // The user can take it all the same, and a type of the system that names it needs that choice.
+  const taken = plan(await instantiated(first), next, { keep: [PERSON], take: [TEMPLATE] });
+  expect(problems(taken)).toBe("");
+  expect(taken.artifacts).toContainEqual({ path: TEMPLATE, action: "add" });
+  const friend = { ".typedmark/schemas/friend.md": type("friend", [], "template: {file: person.md}\n") };
+  const naming = new_("next", { files: { ...person(PHONE, "Next\n"), ...friend } });
+  expect(problems(plan(await instantiated(first), naming, { keep: [PERSON] }))).toContain("SCE-190 The type friend names the template");
+  // The template of the system comes with the schema of the system.
+  expect(plan(await instantiated(first), next, { take: [PERSON] }).artifacts).toContainEqual({ path: TEMPLATE, action: "add" });
+});
+
+test("a name that a template of another source still has is no reason to stop (SCE-190)", async () => {
+  const friend = { ".typedmark/schemas/friend.md": type("friend", [], "template: {file: person.md}\n") };
+  const second = new_("second", { files: { ...person(PHONE, "Second\n"), ...friend } });
+  const { root, left_out_templates } = await compose(new_("first", { files: person(EMAIL, "First\n") }), second);
+  expect(left_out_templates).toMatchObject([{ sources: ["first"], replaced_by: "second" }]);
+  expect(read(root, TEMPLATE)).toBe("Second\n");
+});
+
+test("a template that differs in the version of its queries comes with the schema of its type (RHT-247)", async () => {
+  const next = new_("next", { extensions: LISTING, files: person(EMAIL, listing("person")) });
+  // The collection has the template without a schema of that type.
+  const alone = async () => {
+    const root = await instantiated(system("first", { extensions: LISTING }));
+    write(root, TEMPLATE, listing("person"));
+    return root;
+  };
+  const root = await alone();
+  const result = plan(root, next);
+  expect(problems(result)).toBe("");
+  expect(result.artifacts.filter(({ path }) => path === TEMPLATE)).toEqual([{ path: TEMPLATE, action: "replace" }]);
+  applyUpdate(root, result);
+  expect(read(root, TEMPLATE)).toBe(raise(listing("person")));
+  const kept = plan(await alone(), next, { keep: [TEMPLATE] });
+  expect(kept.artifacts).toContainEqual({ path: TEMPLATE, action: "keep" });
+  expect(problems(kept)).toContain("RHT-247");
+  expect(problems(kept)).not.toContain("SCE-113");
+  // A schema that stays keeps its template, and the choice of the schema covers the template.
+  const both = await instantiated(system("first", { extensions: LISTING, files: person(EMAIL, listing("person")) }));
+  expect(plan(both, next).artifacts).toContainEqual({ path: TEMPLATE, action: "identical" });
+  const taken = plan(both, next, { take: [PERSON] });
+  expect(problems(taken)).toBe("");
+  applyUpdate(both, taken);
+  expect(read(both, PERSON)).toContain("specification_version: 0.2.0");
+  expect(read(both, TEMPLATE)).toBe(read(next, TEMPLATE));
 });
 
 test("a system that replaces a schema never removes the template of the collection without a choice (SCE-188)", async () => {

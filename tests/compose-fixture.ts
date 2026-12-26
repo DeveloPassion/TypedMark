@@ -63,6 +63,14 @@ export async function composed(sources: string[], files: Record<string, string> 
   return root;
 }
 
+/** A template that lists the notes of a type, with its extensions. */
+export const LISTING = '"typedmark:queries": 0.1.0, "typedmark:expansion": 0.1.0, "typedmark:expressions": 0.1.0, ';
+export const listing = (noteType: string) => {
+  const query = { specification_version: "0.1.0", note_types: [noteType], select: [{ kind: "path", as: "path" }] };
+  const descriptor = { id: "all", mode: "manual", state: "pending", source: { kind: "query", query, column: "path" }, render: { item: "- ${value}" } };
+  return `<!-- typedmark:expansion ${JSON.stringify(descriptor)} -->\n<!-- /typedmark:expansion -->\n`;
+};
+
 /** A test that needs a validator for line 0.2 of the specification. */
 export const test02 = test.skipIf(!Object.hasOwn(getCapabilities().core, "0.2"));
 /** Raise every version of a system or collection, as the upgrade command does. */

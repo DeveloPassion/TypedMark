@@ -15,11 +15,19 @@ they also say that raising the version with `upgrade` is the way out.
 A source wrote `templates/<type>.md` for its own schema. When another source has a
 different schema for that type and wins, that template is left out (`SCE-188`). The
 report lists it in `left_out_templates` (`SCE-189`). A schema that names it, or a
-starter note that names it in `from_template`, stops the composition (`SCE-190`). A
-template of an unrelated source still stops it (`SCE-195`).
+starter note that names it in `from_template`, stops the composition when nothing else
+brings a template at that path (`SCE-190`). A template of an unrelated source still stops
+it (`SCE-195`).
 
 Two schemas that differ only in `specification_version` count as the same schema,
 because the template fits both.
+
+Only the sources decide this. A schema of the collection itself does not count as the
+winner, and `SCE-195` does not stop a collection that has its own schema. The text allows
+that such a schema gets the template of a source. The tool does not do that without a word:
+the template stays out, `left_out_templates` names it with `the collection` as
+`replaced_by`, and `--take <template>` brings it. The exception is a source from which the
+schema of the collection comes: its new template arrives as before.
 
 The commands that change a collection never remove a file that the user could miss:
 
@@ -46,9 +54,14 @@ stop a composition.
   (`SCE-196`). This includes the version of an embedded query, in a view, a dataset, or
   a template. A file with a real local change is compared without its versions, and
   keeps its own.
-- When the user raised a file before its source did, a new release does not lower it.
-  When all files of a source were raised, its new files are raised too, because a
-  view and its dataset need one version (`CM-521`).
+- An update never lowers the version of a file (`SCE-197`), also when the file comes from
+  another source after it, or when `--replace` gives an older version. When all files of a
+  source were raised, its new files are raised too, because a view and its dataset need
+  one version (`CM-521`). A template that arrives gets at least the version of its type
+  (`RHT-247`).
+- `add` leaves a template alone that differs from that of the system in the version of its
+  queries only, when the schema stays. When the schema of the system arrives, its template
+  comes with it. `--keep` still wins.
 - The history needs no operation for a new version.
 - `src/version-merge.ts` holds every version comparison of these commands.
 
@@ -67,21 +80,21 @@ that declares the field itself is not affected. An operation on a schema that th
 collection keeps reaches no note (`SCE-116`). A concrete schema that the collection
 keeps still inherits, so its notes follow the abstract type.
 
-A field that moves from an abstract type down to a concrete one keeps its values
-(`ME-52`). When another field takes the name and the note has both values, the plan
-asks for `--drop`.
+A field that moves between an abstract type and a concrete one, down or up, keeps its
+values without a question (`ME-52`). The order of the two operations makes no difference,
+and the new definition must still take the value (`ME-17`). A field that is removed and
+added again in one type is another field, and so is one that gets the name by a later
+rename: then the plan asks for `--drop`.
 
 `--drop` and `--value` accept the abstract type: `--drop dated.due` answers for every
-type that takes `due` from `dated`. The name of the concrete type wins.
+type that takes `due` from `dated`. The name of the concrete type wins. Every name that a
+plan advises is accepted, also that of a field that exists only between two operations.
 
 Changes of `storage`, `headings`, `relationships`, and `template` need no step of their
 own: the plan compares the effective schemas before and after.
 
 ## Limits
 
-- A field that moves from a concrete type up to an abstract one keeps its values only
-  when the history adds it before it removes it. Otherwise `ME-4` removes the value,
-  and the plan asks for `--drop` first.
 - The history does not say what `change_note_type` changed. When it is recorded more
   than once for a type, the last one counts as the moment of a new `extends`.
 - Canonical comparison does not write out defaults (`SCE-71`), so a schema that writes

@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getCapabilities } from "./adapter";
 import { plainData, readArtifact, sameData } from "./canonical";
@@ -7,12 +7,14 @@ import type { CollectionModel, ManagedNote } from "./collection-model";
 import {
   checkPathCase,
   checkTemplates,
+  COLLECTION,
   CONCATENATED,
   governedFolder,
   KEYED,
   listEntries,
   nfc,
   serialize,
+  templateOf,
   typeOf,
   type Entry,
   type LeftOutTemplate,
@@ -204,6 +206,11 @@ export function planUpdate(input: {
       const patterns = new Set(exclusionPatterns(after.config.exclude_paths));
       for (const pattern of exclusionPatterns(before.config.exclude_paths))
         if (!patterns.has(pattern)) unresolved("SCE-119", `The release stops excluding ${pattern}; this tool cannot check the files that this adds`);
+      const migrated = new Map(after.notes.map((note) => [note.path, note]));
+      const disk = namesOnDisk(stage);
+      const recorded = String(frontmatter(next.files.get(`${next.metadataDirectory}/history.md`)).specification_version);
+      const inherits = followsLine02(recorded);
+      const reach = reachedTypes(plan.operations, before, after, kept, propertySetFields(stage, nfc(old.metadataDirectory)), inherits);
       for (const name of [...(options.drop ?? []), ...Object.keys(options.values ?? {})]) {
         const [type, field] = name.split(/\.(.*)/su) as [string, string | undefined];
         const known = [before, after].some((model) =>
@@ -214,14 +221,11 @@ export function planUpdate(input: {
                 inheritedFrom(model, note.noteType, field) === type),
           ),
         );
-        if (!known && !changes.some((change) => change.note_type === type && [change.field, change.from, change.to].includes(field)))
+        // A field between two operations is in neither model, and an operation on an abstract type reaches the types below it.
+        const named = [...changes.filter((change) => change.note_type === type), ...(reach.get(type) ?? [])];
+        if (!known && !named.some((change) => [change.field, change.from, change.to].includes(field)))
           unresolved("SCE-113", `${name} names no field of a note in the collection`);
       }
-      const migrated = new Map(after.notes.map((note) => [note.path, note]));
-      const disk = namesOnDisk(stage);
-      const recorded = String(frontmatter(next.files.get(`${next.metadataDirectory}/history.md`)).specification_version);
-      const inherits = followsLine02(recorded);
-      const reach = reachedTypes(plan.operations, before, after, kept, propertySetFields(stage, nfc(old.metadataDirectory)), inherits);
       /** Under line 0.1, an operation on an abstract type has no effect on a note (ME-1), so its author has to raise the history. */
       const stopped = () => {
         if (!plan.unresolved.length) return false;
@@ -234,7 +238,7 @@ export function planUpdate(input: {
         return true;
       };
       for (const note of before.notes)
-        editing(note.path, unresolved, () => migrateNote(stage, disk, note, migrated.get(note.path), before, after, reach, options, unresolved));
+        editing(note.path, unresolved, () => migrateNote(stage, disk, note, migrated.get(note.path), before, after, reach, inherits, options, unresolved));
       if (stopped()) return plan;
 
       refile(stage, schemaDirectory, before, read, plan, unresolved);
@@ -639,6 +643,7 @@ function installArtifacts(
   /** The files that decide which template a type gets; a choice of the user answers for every source. */
   const entries = new Map<string, Entry>();
   const everyone = target.sources.map(({ name }) => name);
+  const line02 = followsLine02(local.specification_version);
   /** A difference in the version of the specification alone is no change to a governed file. */
   const governed = (path: string) => {
     const inner = path.startsWith(`${metadataDirectory}/`) ? path.slice(metadataDirectory.length + 1) : "";
@@ -653,14 +658,27 @@ function installArtifacts(
     });
     return pairs.length && pairs.every(({ own, was }) => newerVersion(own, was)) ? highestVersion(pairs.map(({ own }) => own)) : undefined;
   };
-  /** What the collection gets for a file of the release: a version that the user raised is never lowered. */
-  const arrivingContent = (to: StateFile, from: StateFile | undefined, mine: Buffer | undefined): Buffer => {
+  /** The version that each settled schema declares after the update, by the path of the template of its type. */
+  const typeVersions = new Map<string, string | undefined>();
+  const typeVersion = (template: string): string | undefined => {
+    if (typeVersions.has(template)) return typeVersions.get(template);
+    const schema = present.get(schemaOf(template) ?? "");
+    return schema && declaredVersion(schema.content);
+  };
+  /** What the collection gets for a file of the release: no artifact gets a lower version than it has (SCE-197). */
+  const arrivingContent = (to: Pick<StateFile, "path" | "content" | "winner">, mine: Buffer | undefined): Buffer => {
     const version = governed(to.path) ? declaredVersion(to.content) : undefined;
     if (version === undefined) return to.content;
-    const [own, was] = [mine && declaredVersion(mine), from && declaredVersion(from.content)];
-    const wanted = own === undefined || was === undefined ? raised(to.winner) : newerVersion(own, was) ? own : undefined;
-    return wanted !== undefined && newerVersion(wanted, version) ? atVersion(to.content, wanted) : to.content;
+    // The queries of a template have the version of its type (RHT-247).
+    const wanted = [mine && declaredVersion(mine), raised(to.winner), typeVersion(to.path)].filter((candidate) => candidate !== undefined);
+    const highest = highestVersion([version, ...wanted]);
+    return highest === version ? to.content : atVersion(to.content, highest);
   };
+  /** The schema at whose type the conventional path of a template points. */
+  const schemaOf = (template: string): string | undefined =>
+    posix.dirname(template) === `${metadataDirectory}/templates` ? `${metadataDirectory}/schemas/${posix.basename(template)}` : undefined;
+  /** Templates that do not arrive, because the collection has its own schema for the type. */
+  const apart: LeftOutTemplate[] = [];
   /** What became of each schema: the version of the release, that of the updated source by an earlier choice, or another one. */
   const outcomes = new Map<string, "release" | "unchanged" | "chosen" | "local" | "reviewed">();
   const absent = (state: State, path: string) => !state.files.has(path) && state.leftOut.some((template) => template.path === path);
@@ -705,9 +723,23 @@ function installArtifacts(
       } else if (was && becomes) continue;
       // The template stays with the schema for which it is there.
       else if (becomes && outcome === "local") continue;
-      else if (was && outcome !== "release" && outcome !== "unchanged" && to?.winner !== next.name) continue;
+      else if (was && outcome !== "release" && outcome !== "unchanged" && to?.winner !== next.name && (mine || !to)) continue;
       else if (becomes && outcome !== "release")
         orphan = `The composition leaves it out, because ${template.replaced_by} has another schema for ${template.note_type}`;
+    }
+    const schema = schemaOf(path);
+    if (line02 && schema !== undefined && to && !from && !mine && !replace.has(path)) {
+      const outcome = outcomes.get(posix.basename(schema, ".md")) ?? (present.has(schema) ? "local" : undefined);
+      // The schema of the collection comes from this one; a source that did not bring it wrote its template for another schema.
+      const origin = base.files.get(schema);
+      const own = outcome === "local" || (outcome === "reviewed" && template !== undefined);
+      if (own && !to.same.some((name) => origin?.same.includes(name))) {
+        if (take.has(path)) used.add(path);
+        else {
+          apart.push({ path, note_type: posix.basename(schema, ".md"), sources: to.same, replaced_by: COLLECTION });
+          continue;
+        }
+      }
     }
     if (to) entries.set(path, { path, content: to.content, data: to.data, body: to.body, winner: to.winner, same: [to.winner, ...to.same] });
     // The operations tell nothing about a schema that another source wrote.
@@ -723,9 +755,13 @@ function installArtifacts(
         continue;
       }
       plan.artifacts.push({ path, action: "reviewed" });
-      if (type) outcomes.set(type, "reviewed");
+      const checked = arrivingContent({ path, content: reviewed, winner: COLLECTION }, mine?.content);
+      if (type) {
+        outcomes.set(type, "reviewed");
+        typeVersions.set(templateOf(type, metadataDirectory), declaredVersion(checked));
+      }
       if (to) entries.get(path)!.same = everyone;
-      const content = type ? scope(path, type, reviewed, scopedSets(reviewed, from, to, mine && mineSets, true)) : reviewed;
+      const content = type ? scope(path, type, checked, scopedSets(checked, from, to, mine && mineSets, true)) : checked;
       writes.push([mine?.path ?? place(path), content]);
       continue;
     }
@@ -738,7 +774,7 @@ function installArtifacts(
     const lost = without(to?.lost ?? [], from?.lost ?? []) as string[];
     if (lost.length && equal) plan.warnings.push(`EXT-27 ${path}: ${lost.join(", ")} of the release has no effect, because the version of ${to!.winner} wins`);
     if (disputed && equal) plan.warnings.push(`EXT-28 ${path}: two sources now give ${disputed} different values; the collection keeps that of ${to!.winner}`);
-    const arrives = to && arrivingContent(to, from, mine?.content);
+    const arrives = to && arrivingContent(to, mine?.content);
     const [unchanged, arrived] = [compared(from), compared(to)];
     const wins = settle(path, {
       present: mine !== undefined,
@@ -759,6 +795,7 @@ function installArtifacts(
     if (to && !wins && !compared(to)) entries.get(path)!.same = everyone;
     const content = wins ? arrives : mine?.content;
     if (!content) continue;
+    if (type) typeVersions.set(templateOf(type, metadataDirectory), declaredVersion(content));
     const settled =
       type && readData(content) ? scope(path, type, content, scopedSets(content, from, wins || from ? to : undefined, mine && mineSets, false)) : content;
     if (!wins && settled.equals(content)) continue;
@@ -818,12 +855,11 @@ function installArtifacts(
   const baseline = new Map([...base.files].map(([path, file]) => [path, { ...file } as Entry]));
   const written = new Set(writes.map(([path]) => nfc(path)));
   const holds = (path: string) => written.has(path) || (present.has(path) && !removals.has(present.get(path)!.path));
-  const line02 = followsLine02(local.specification_version);
   if (line02)
-    plan.left_out_templates = target.leftOut.map((template) => ({
-      ...template,
-      ...(!target.files.has(template.path) && holds(template.path) ? { kept: true as const } : {}),
-    }));
+    plan.left_out_templates = [
+      ...target.leftOut.map((template) => ({ ...template, ...(!target.files.has(template.path) && holds(template.path) ? { kept: true as const } : {}) })),
+      ...apart,
+    ];
   const raise = line02 ? undefined : "the collection";
   checkTemplates(
     baseline,
@@ -838,7 +874,7 @@ function installArtifacts(
     [],
     metadataDirectory,
     (rule, message) => void templates.push({ rule, message }),
-    target.leftOut.filter(({ path }) => !line02 || !holds(path)),
+    [...target.leftOut, ...apart].filter(({ path }) => !line02 || !holds(path)),
     raise,
   );
   for (const { rule, message } of templates) if (!known.has(message)) unresolved(rule, `${message}; settle it with --replace`);
@@ -1155,6 +1191,7 @@ function migrateNote(
   before: CollectionModel,
   after: CollectionModel,
   reach: ReadonlyMap<string, Operation[]>,
+  inherits: boolean,
   options: UpdateOptions,
   unresolved: (rule: string, message: string) => void,
 ): void {
@@ -1200,9 +1237,11 @@ function migrateNote(
     if (op === "add_field" && !pushed.has(field)) added.set(field, operation);
     if (op === "remove_field") {
       added.delete(field);
-      // The release can move a field from the abstract type down to this one: then the value stays (ME-52).
-      const taken = own.slice(index + 1).some((later) => later.op === "rename_field" && later.to === field && Object.hasOwn(stored, later.from));
-      if (inherited && Object.hasOwn(fields, field) && !taken) {
+      pushed.delete(field);
+      // The release can move a field between an abstract type and one that extends it: then the value stays (ME-52).
+      const provider = after.fieldOrigins?.get(type)?.[field]?.kind === "local" ? type : inheritedFrom(after, type, field);
+      const taken = own.slice(index + 1).some((later) => later.op === "rename_field" && later.to === field);
+      if (inherits && provider !== undefined && provider !== operation.note_type && !taken) {
         pushed.add(field);
         continue;
       }
@@ -1232,7 +1271,7 @@ function migrateNote(
       }
       definitions[to] = definitions[from];
       delete definitions[from];
-      owners.set(to, owners.get(from));
+      owners.set(to, inherited ? operation.note_type : undefined);
       owners.delete(from);
     }
     if (op === "retype_field" && Object.hasOwn(stored, field)) operation.notes++;

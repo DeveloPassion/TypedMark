@@ -40,9 +40,9 @@ needs a value (`MN-99`), a list or a relationship would leave its bounds (`FDR-1
 `FDR-193`, `RHT-31`), links would form a cycle (`RHT-294`, `RHT-304`), the value has the
 wrong type, the place of the note needs the link (`NTS-130`), or the frontmatter
 cannot be edited. A note that was out of its bounds before can still come closer to
-them. A warning stops an edit as an error does (`ER-26`), and a finding that the collection
-turns off stops nothing. A validation of the planned files finds what only it can know,
-such as a condition of the other note.
+them. Only an error stops an edit (`ER-26`): a finding that the collection reports as a
+warning or a notice, or turns off, stops nothing. A validation of the planned files finds
+what only it can know, such as a condition of the other note.
 An action that needs a meeting cannot be removed from the list of its meeting. The
 edit that works is the one on the action.
 

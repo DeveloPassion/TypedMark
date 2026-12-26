@@ -363,6 +363,18 @@ test("a restored note gets its back-links again, but takes no place that another
   expect(results(root)).toEqual(["inverse_mismatch:Tasks/B.md"]);
 });
 
+test("a link that reaches nothing holds its place too: an edit replaces it, and a restore does not (ER-21, ER-24)", () => {
+  const held = task("B", { project: "[[Gone]]" });
+  const notes = { "Projects/P.md": project("P", { deleted: true, tasks: ["[[B]]"] }), "Tasks/B.md": held };
+  const restored = collection(notes);
+  expect(edit(restored, "Projects/P.md", { deleted: undefined }).inverse).toEqual([]);
+  expect(read(restored, "Tasks/B.md")).toContain("[[Gone]]");
+  const edited = collection({ ...notes, "Projects/P.md": project("P") });
+  expect(edit(edited, "Projects/P.md", { tasks: ["[[B]]"] }).inverse).toEqual([
+    { path: "Tasks/B.md", field: "project", added: ["[[P]]"], removed: ["[[Gone]]"] },
+  ]);
+});
+
 test("comments of the other note stay with their key or their item (ER-2)", () => {
   const note = (tasks: string) => `---\nnote_type: project\ntitle: P\n${tasks}---\n`;
   const tasks = Object.fromEntries(["A", "B"].map((title) => [`Tasks/${title}.md`, task(title, { project: "[[P]]" })]));
