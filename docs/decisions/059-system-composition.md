@@ -1,6 +1,6 @@
 # Compose several systems into one collection
 
-Status: 2026-12-23.
+Status: 2026-12-26.
 
 ## Decision
 
@@ -38,8 +38,9 @@ Each source keeps its license files in `<metadata directory>/licenses/<source>/`
 because two `LICENSE` files collide. `source.md` in that folder records the name,
 version, publisher, and license of the source, which the collection does not
 inherit (`SCE-67`, `SCE-152`), and keeps the body of its `typedmark.md`. Licenses
-that a source got from its own sources stay below its folder. The specification has no rule for the place yet
-(DeveloPassion/TypedMarkSpecification#208).
+that a source got from its own sources stay below its folder, in `licenses/`. Edition
+0.2.0 describes this place (`SCE-191` to `SCE-194`). The composition stops when two
+different files of one source would get the same path.
 
 ### When it stops
 
@@ -50,8 +51,9 @@ Nothing is written, and every reason found at that step is listed, when:
 - a source is named twice, or has the name of the new collection;
 - two sources give different values to a setting without a merge rule;
 - a type or a starter note would use a template that only another source wrote
-  (DeveloPassion/TypedMarkSpecification#207). A source that brings an identical
-  schema counts as an author of it;
+  (`SCE-195`). A source that brings an identical schema counts as an author of it.
+  Under line 0.2, the template of a replaced schema is left out instead, see
+  [decision 072](072-composition-0.2.md);
 - two paths differ only in case, because the result would depend on the disk;
 - two sources give one vendor key different values, in `typedmark.md` or in the
   same governed file (`EXT-28`);
@@ -77,7 +79,7 @@ adding a system to a collection is [decision 060](060-add-a-system.md).
 
 ## Verification
 
-`tests/compose.test.ts` combines the meeting management system with
+`tests/compose-line-02.test.ts` covers line 0.2. `tests/compose.test.ts` combines the meeting management system with
 TypedMarkExample, both pinned in CI, and covers collisions and refusals with
 small fixtures. `tests/canonical.test.ts` checks the writer, also over every
 artifact of the specification fixtures. No golden vectors: writer behavior is

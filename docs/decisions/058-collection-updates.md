@@ -1,6 +1,6 @@
 # Update a collection to a newer release of its system
 
-Status: 2026-12-23.
+Status: 2026-12-26.
 
 ## Decision
 
@@ -18,7 +18,8 @@ source change (`SCE-73`, `SCE-112`). It must match `composition.sources`.
 
 Each file under the metadata directory, each license file, and each key of
 `typedmark.md` is compared in three states: old release, new release,
-collection. Line endings alone are not a change.
+collection. Line endings alone are not a change, and neither is another
+`specification_version`, see [decision 072](072-composition-0.2.md).
 
 - Unchanged in the collection: the new release wins.
 - Changed only in the collection: the collection wins.
@@ -82,10 +83,11 @@ excludes fewer paths, or changes only the case of a note's path, or gives two no
 in case. On Windows, a swap of two such names also stops. A file that
 `exclude_paths` hides stays behind when its note folder moves, and is not listed.
 Removing a key removes the comment lines above it (`ER-4`). A field that notes inherit
-from an abstract type is not migrated either: `ME-1` limits an operation to notes
-of the named type.
+from an abstract type is migrated only when the history of the new release declares
+line 0.2, see [decision 072](072-composition-0.2.md).
 
 ## Verification
 
-`tests/update.test.ts` and `tests/update-edge.test.ts` cover these rules. No golden vectors: writer behavior
+`tests/update.test.ts`, `tests/update-edge.test.ts`, and
+`tests/update-line-02.test.ts` cover these rules. No golden vectors: writer behavior
 is outside the vector contract, as in [decision 040](040-edits-and-renames.md).
