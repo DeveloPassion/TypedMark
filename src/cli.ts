@@ -12,6 +12,7 @@ import { applyRetype, planRetype } from "./retype";
 import { applyEdit, EditError, planEdit } from "./edits";
 import { recoverFiles } from "./journal";
 import { applyUpdate, planUpdate } from "./update";
+import { applyUpgrade, planUpgrade } from "./upgrade";
 import { planAddition } from "./add-system";
 import { findingsOfEdit } from "./added-findings";
 import { applySuggestions, suggestTypes } from "./suggest-types";
@@ -165,6 +166,15 @@ if (command === "capabilities") {
   const { files, removed, ...summary } = plan;
   console.log(json({ ...summary, files: files.map((file) => file.path), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
+} else if (command === "upgrade" && target) {
+  // Dry run unless --write, as for edit; an interrupted write is put back with update --recover.
+  const schemaDirectory = option(rest, "--schemas");
+  if (!schemaDirectory) fail("upgrade requires <collection-or-system> --schemas <directory> [--write]");
+  const plan = applied(() => planUpgrade(resolve(target), resolve(schemaDirectory)));
+  const write = rest.includes("--write") && !plan.unresolved.length && plan.files.length > 0;
+  if (write) applied(() => applyUpgrade(resolve(target), plan));
+  console.log(json({ ...plan, files: plan.files.map(({ path, versions }) => ({ path: path.normalize("NFC"), versions })), written: write }));
+  process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if (command === "effective-schema" && target) {
   // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).
   const type = rest[0];
@@ -249,7 +259,7 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
-    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> [--edition <version>] | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write]| retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
+    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> [--edition <version>] | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | upgrade <collection-or-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
   );
 }
 
