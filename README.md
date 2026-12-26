@@ -3,7 +3,7 @@
 TypedMark tooling for the open [TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification).
 
 The current package provides a read-only semantic validation adapter for the
-`0.1.x` and `0.2.x` compatibility lines. JSON Schema checks are loaded from a local
+`0.1.x`, `0.2.x` and `0.3.x` compatibility lines. JSON Schema checks are loaded from a local
 TypedMarkSpecification checkout so the prose and schema repository remains the
 source of truth.
 
@@ -38,8 +38,11 @@ bun run validate update <collection-directory> --from <old-system-directory> --t
 # Plan adding a system to a collection that exists; add --write to apply
 bun run validate add <collection-directory> --system <system-directory> --schemas <specification-schema-directory>
 
-# Plan raising a collection or a system from specification 0.1 to 0.2; add --write to apply
+# Plan raising a collection or a system from specification 0.1 or 0.2 to 0.3; add --write to apply
 bun run validate upgrade <collection-or-system> --schemas <specification-schema-directory>
+
+# List what a translation file of a language still needs
+bun run validate translations <collection> --language <tag> --schemas <specification-schema-directory>
 
 # Refuse an automatic update when source history cannot classify it
 bun run validate migration-readiness <system-directory> --from <installed-version> --schemas <specification-schema-directory>
@@ -51,7 +54,7 @@ successful Core-only result. Validation runs are read-only; the vector runner
 also hashes every input file before and after evaluation.
 
 Reports identify the implemented version used for evaluation: the declared one, the
-highest implemented version of its line for a newer one, and `0.2.0` for an unsupported or
+highest implemented version of its line for a newer one, and `0.3.0` for an unsupported or
 malformed one. A newer
 compatible root remains best-effort/incomplete; an unsupported root prevents
 child interpretation and querying even when its diagnostic is suppressed.
@@ -265,11 +268,13 @@ Every writer keeps the name that a note has on the disk, in NFC or NFD: see the 
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
-The tooling implements two specification lines: `0.1` up to `0.1.2`, and `0.2` up to
-`0.2.0`. A collection can hold artifacts of both, and the version of each artifact decides
-which rules apply to it. `upgrade` raises the versions of a collection or a system, changes
-nothing else, and stops when the collection would get a new error. See the
-[line 0.2 decision](docs/decisions/071-line-0.2.md).
+The tooling implements three specification lines: `0.1` up to `0.1.2`, `0.2` up to
+`0.2.0`, and `0.3` up to `0.3.0`, which has the rules of `0.2`. A collection can hold
+artifacts of several lines, and the version of each artifact decides which rules apply to
+it. `upgrade` raises the versions of a collection or a system to `0.3.0`, changes nothing
+else, and stops when the collection would get a new error. Use the JSON Schemas of
+edition `0.3.0` for every line. See the [line 0.2 decision](docs/decisions/071-line-0.2.md)
+and the [translations decision](docs/decisions/073-translations.md).
 Relationships now have four kinds (`belongs_to`, `related_to`, `contains`,
 `depends_on`), one field per kind and target type, optional `inverse` fields
 whose one-sided links are `inverse_mismatch` warnings, and acyclic dependencies.
@@ -315,6 +320,56 @@ validation now also implements Queries and Views for datasets, saved views,
 and their embedded queries over supported note models. Reuse, Expressions, and
 Content Expansion, Authoring declarations, Template Tracking, and Automation
 artifact validation are implemented. Writer and executor capabilities remain separate.
+
+## Translations
+
+A collection can show its labels and descriptions in other languages
+(`typedmark:translations`). The schemas and views stay as they are, so a system can be
+translated and still take its next release without a conflict. Stored values are never
+translated.
+
+To make a French translation file:
+
+1. Declare the contract in `typedmark.md`:
+
+   ```yaml
+   extensions:
+     typedmark:translations: 0.1.0
+   ```
+
+2. List what is needed. `missing` has each text without a translation and the files that
+   have it, `unmatched` has the entries that no longer match a text, and `problems` says
+   why a file is not used.
+
+   ```powershell
+   bun run validate translations <collection> --language fr --schemas <schema-directory>
+   ```
+
+3. Write `.typedmark/translations/my-fr.md`. The file name equals `translation`, and each
+   `text` is the text exactly as the list has it:
+
+   ```yaml
+   ---
+   specification_version: 0.3.0
+   translation: my-fr
+   locale: fr
+   texts:
+     - text: Task
+       translation: Tâche
+     - text: due_on
+       translation: Échéance
+   ---
+   ```
+
+4. Check the file with `validate`, and look at a view with `--language`:
+
+   ```powershell
+   bun run validate view <collection> <view-id> --language fr-BE --schemas <schema-directory>
+   ```
+
+A request for `fr-BE` uses the `fr-BE` files first, then the `fr` files, then the text of
+the author. When two files of one language have the same text, the first `translation` in
+code point order wins, so `0-fr` changes one word of `garden-fr` without editing it.
 
 ## Query pilot
 
