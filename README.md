@@ -573,8 +573,8 @@ with exclusive creation, checked under strict validation, and published only
 after the complete scaffold conforms. Instantiation migrates no existing
 collection; `update` and `add` do.
 
-The [0.2.0 evidence](evidence/0.2.0/README.md) records the conformance of tooling 0.8.0
-to both lines. The checked-in [0.1.0 evidence](evidence/0.1.0/README.md) records the exact
+The [0.3.0 evidence](evidence/0.3.0/README.md) records the conformance of tooling 0.9.0,
+and the [0.2.0 evidence](evidence/0.2.0/README.md) that of tooling 0.8.0. The checked-in [0.1.0 evidence](evidence/0.1.0/README.md) records the exact
 specification and adapter revisions used for the current conformance run.
 Each rule that the validator can report has a golden vector in the specification, or a
 reason in `tests/rule-coverage.test.ts`. See the
