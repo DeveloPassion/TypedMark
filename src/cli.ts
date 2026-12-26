@@ -239,10 +239,10 @@ if (command === "capabilities") {
   });
   const plan = planEdit(resolve(target), resolve(schemaDirectory), { path: notePath, set, renameTo, onlyNote: rest.includes("--only-note") });
   const write = rest.includes("--write") && !plan.unresolved.length;
-  // What the change makes worse, before it is written. It does not stop the write: a repair can need several edits.
-  const findings = findingsOfEdit(resolve(target), resolve(schemaDirectory), notePath, plan);
   if (write) applied(() => applyEdit(resolve(target), plan));
-  const { files, read, ...summary } = plan;
+  // What the change makes worse. It does not stop the write: a repair can need several edits.
+  const findings = findingsOfEdit(resolve(target), resolve(schemaDirectory), notePath, plan, Object.keys(set), write);
+  const { files, read, before, ...summary } = plan;
   console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {

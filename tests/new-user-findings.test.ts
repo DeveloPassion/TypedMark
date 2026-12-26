@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { findingsOfEdit } from "../src/added-findings";
+import { applyEdit, planEdit, type EditRequest } from "../src/edits";
 import { validateFieldValue } from "../src/field-values";
 import { presentView, renderPresentation } from "../src/present";
 import { validateCollection } from "../src/validator";
@@ -58,6 +60,7 @@ test("a value that is not allowed is named with the values that are", () => {
   expect(check(["a", "x"], { type: "list", items: { type: "text" }, allowed_values: ["a", "b"] })).toBe('contains "x"; allowed: a, b');
   const many = Array.from({ length: 14 }, (_, index) => `v${index}`);
   expect(check("x\ny".repeat(50), { type: "text", allowed_values: many })).toMatch(/^is "x\\ny.*…; allowed: v0, .*v11, and 2 more$/u);
+  expect(check("a\u202eb", { type: "text", allowed_values: ["y".repeat(200)] })).toBe(`is "a\\u202eb"; allowed: ${"y".repeat(79)}…`);
 });
 
 test("a link that does not resolve, and one to another type, are named with the types of the field", () => {
@@ -96,8 +99,13 @@ test("an edit reports the findings that it adds, in the preview and when it writ
   ];
   expect(repaired.plan.findings).toEqual([]);
   // The title still has the old name.
-  expect(renamed.plan.findings).toMatchObject([{ path: "Tasks/B.md", rule: "NTS-146" }]);
-  expect(readFileSync(join(root, "Projects/photo.png"), "utf8")).toBe("x");
+  expect(renamed.plan.findings).toMatchObject([{ path: "Tasks/C.md", rule: "NTS-146" }]);
+  // A repair that is still wrong is reported, although the note had a finding of that kind before.
+  for (const value of ["finishd", "finished"]) {
+    const again = await edit(root, "edit", "Tasks/A.md", "--set", `status=${value}`, "--write");
+    expect(again.plan.findings.map(({ message }: { message: string }) => message)).toEqual([`invalid_field_value: status is "${value}"; allowed: todo, done`]);
+  }
+  expect((await edit(root, "edit", "Tasks/A.md", "--set", 'parent="[[Nope2]]"')).plan.findings).toMatchObject([{ rule: "FDR-153", field: "parent" }]);
 });
 
 test("a view names the notes without a type in the folders of its types", () => {
@@ -107,13 +115,50 @@ test("a view names the notes without a type in the folders of its types", () => 
     "Tasks/Home/Plain.md": "Text.\n",
     "Ideas/Other.md": "Text.\n",
     "README.md": "Text.\n",
+    "Tasks/Big/Big.md": NOTE("task", "Big"),
+    "Tasks/Big/Side note.md": "Text.\n",
+    "Tasks/Wrong.md": "---\nnote_type: 3\ntitle: Wrong\n---\n",
   });
   const presentation = presentView(root, schemaDirectory, "tasks");
   expect(presentation.untyped).toEqual(["Tasks/Call the plumber.md", "Tasks/Home/Plain.md"]);
   expect(renderPresentation(presentation)).toContain("2 notes have no type, so no view shows them: Tasks/Call the plumber.md, Tasks/Home/Plain.md");
-  expect(findings(root)).toEqual([]);
+  expect(findings(root).map(([rule]) => rule)).not.toContain("CM-72");
   rmSync(join(root, "Tasks/Call the plumber.md"));
   expect(renderPresentation(presentView(root, schemaDirectory, "tasks"))).toContain("1 note has no type, so no view shows it: Tasks/Home/Plain.md\n");
   rmSync(join(root, "Tasks/Home/Plain.md"));
   expect(presentView(root, schemaDirectory, "tasks").untyped).toBeUndefined();
+});
+
+test("the preview of a change has the findings of the written change", () => {
+  const files = {
+    ".typedmark/schemas/project.md": schema("project", "Projects").replace("frontmatter:", "  note_folder: optional\nfrontmatter:"),
+    ".typedmark/schemas/code.md": schema("code", "Codes", "  code: {type: text, unique: true, nullable: true}\n"),
+    "Codes/A.md": NOTE("code", "A", "code: x\n"),
+    "Codes/B.md": NOTE("code", "B", "code: x\n"),
+    "Codes/C.md": NOTE("code", "C", "code: y\n"),
+    "Projects/P/P.md": NOTE("project", "P"),
+    "Projects/P/plan.md": "![[photo.png]]\n",
+    "Projects/P/photo.png": "x",
+    "Tasks/A.md": NOTE("task", "A", 'parent: "[[Projects/P/P]]"\n'),
+  };
+  const cases: Array<[EditRequest, string[]]> = [
+    // A and B share a value before the change too, so only the name is new.
+    [{ path: "Codes/A.md", renameTo: "Codes/Z.md" }, ["Codes/Z.md NTS-146"]],
+    [{ path: "Codes/B.md", renameTo: "Codes/0.md" }, ["Codes/0.md NTS-146"]],
+    [{ path: "./Codes/C.md", set: { code: "x" } }, ["Codes/C.md FDR-83"]],
+    [{ path: "Codes/C.md", set: { title: "D" } }, []],
+    [{ path: "Projects/P/P.md", renameTo: "Projects/Q/Q.md" }, ["Projects/Q/Q.md NTS-146"]],
+    [{ path: "Projects/P/P.md", renameTo: "Projects/p/p.md" }, ["Projects/p/p.md NTS-146"]],
+    [{ path: "Tasks/A.md", set: { parent: null, status: "x" } }, ["Tasks/A.md FDR-198"]],
+  ];
+  for (const [request, expected] of cases) {
+    const root = collection(files);
+    const plan = planEdit(root, schemaDirectory, request);
+    expect(plan.unresolved).toEqual([]);
+    const found = (written: boolean) => findingsOfEdit(root, schemaDirectory, request.path, plan, Object.keys(request.set ?? {}), written);
+    const preview = found(false);
+    applyEdit(root, plan);
+    expect(found(true)).toEqual(preview);
+    expect(preview!.map(({ path, rule }) => `${path} ${rule}`)).toEqual(expected);
+  }
 });

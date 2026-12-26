@@ -1,26 +1,22 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { applyEdit, EditError, type EditPlan } from "./edits";
+import type { PlannedFiles } from "./collection-model";
+import type { EditPlan } from "./edits";
+import { logicalPath } from "./names-on-disk";
 import type { Severity, ValidationResult } from "./types";
-import { validateCollection } from "./validator";
+import { readCollectionModel } from "./validator";
 
 export interface AddedFinding {
-  /** The path of the note before the change. */
+  /** The path of the note after the change. */
   path: string;
   severity: Severity;
   rule: string;
   field?: string;
   message: string;
 }
+type Move = { from: string; to: string };
 
 /** The findings of `after` without a counterpart in `before`, on the path that each note has before the moves. */
-export function addedFindings(
-  before: ValidationResult[],
-  after: ValidationResult[],
-  change: { path: string; targetPath: string; moves: Array<{ from: string; to: string }> },
-): ValidationResult[] {
-  const origin = new Map(change.moves.map(({ from, to }) => [to, from]));
+export function addedFindings(before: ValidationResult[], after: ValidationResult[], moves: readonly Move[]): ValidationResult[] {
+  const origin = new Map(moves.map(({ from, to }) => [to, from]));
   // A message can name a path that changes, so it does not make a finding new.
   const key = ({ message: _, fix: __, ...rest }: ValidationResult) => JSON.stringify(Object.entries(rest).sort());
   const known = new Map<string, string[]>();
@@ -41,53 +37,71 @@ export function addedFindings(
     after.map((result) => ({ ...result, path: origin.get(result.path) ?? result.path })),
     (message, other) => message === other,
   );
-  // A duplicate is reported on the last of its notes, and a new path can make that another note.
-  const moved = (result: ValidationResult) =>
-    result.code === "duplicate_unique_value" &&
-    result.message.endsWith(` ${change.targetPath}`) &&
-    before.some(
-      ({ code, field, path, message }) => code === result.code && field === result.field && path === change.path && message.endsWith(` ${result.path}`),
-    );
-  return without(changed, () => true).filter((result) => !moved(result));
+  // A duplicate is reported on the later of its notes, and a new path can make that another note of the same group.
+  const first = ({ field, message }: ValidationResult) => message.slice(`${field} duplicates `.length);
+  const group = (field: string | undefined, path: string) => JSON.stringify([field, path]);
+  const groups = new Map<string, string>();
+  for (const result of before)
+    if (result.code === "duplicate_unique_value") {
+      groups.set(group(result.field, result.path), first(result));
+      groups.set(group(result.field, first(result)), first(result));
+    }
+  const duplicated = (result: ValidationResult) => {
+    if (result.code !== "duplicate_unique_value") return false;
+    const other = first(result);
+    const known = groups.get(group(result.field, result.path));
+    return known !== undefined && known === groups.get(group(result.field, origin.get(other) ?? other));
+  };
+  return without(changed, () => true).filter((result) => !duplicated(result));
 }
 
-/** The errors and warnings that an edit or a rename adds to the collection; undefined when a copy cannot show them. */
-export function findingsOfEdit(collectionRoot: string, schemaDirectory: string, notePath: string, plan: EditPlan): AddedFinding[] | undefined {
-  if (plan.unresolved.length) return undefined;
-  if (!plan.files.length && !plan.removed.length && !plan.carried.length && !plan.recased?.length) return [];
-  const stage = mkdtempSync(join(tmpdir(), "typedmark-edit-"));
+const visible = (results: ValidationResult[]) => results.filter(({ severity }) => severity !== "info");
+
+/** The files of the collection as the plan leaves them, for a model of a change that is not written yet. */
+export function plannedFiles(plan: EditPlan): PlannedFiles {
+  return {
+    content: new Map(plan.files.map(({ path, content }) => [path, Buffer.from(content)])),
+    removed: new Set(plan.removed),
+    moved: new Map(plan.carried.map(({ from, to }) => [from, to])),
+    folders: (plan.recased ?? []).map(({ from, to }) => ({ from, to })),
+  };
+}
+
+/**
+ * What an edit or a rename makes worse: the errors and warnings that it adds, and
+ * each one that is left on a field that it sets. Undefined when the plan is not complete,
+ * or when the collection cannot be read any more: that never stops a write.
+ */
+export function findingsOfEdit(
+  collectionRoot: string,
+  schemaDirectory: string,
+  notePath: string,
+  plan: EditPlan,
+  set: readonly string[] = [],
+  written = false,
+): AddedFinding[] | undefined {
+  if (plan.unresolved.length || !plan.before) return undefined;
+  const note = logicalPath(notePath);
+  const target = new Map(plan.moves.map(({ from, to }) => [from, to]));
+  let after: ValidationResult[];
   try {
-    copyNotes(realpathSync(collectionRoot), stage);
-    const validate = () =>
-      validateCollection({ collectionRoot: stage, schemaDirectory, mode: "instantiated_collection" }).results.filter(({ severity }) => severity !== "info");
-    const before = validate();
-    applyEdit(stage, plan);
-    const path = notePath.normalize("NFC");
-    const targetPath = plan.moves.find(({ from }) => from === path)?.to ?? path;
-    return addedFindings(before, validate(), { path, targetPath, moves: plan.moves }).map(({ path, severity, rule_id, field, code, message }) => ({
+    after = visible(readCollectionModel({ collectionRoot, schemaDirectory }, written ? {} : { planned: plannedFiles(plan) }).report.results);
+  } catch {
+    return undefined;
+  }
+  const added = new Set(
+    addedFindings(visible(plan.before), after, plan.moves).map((result) =>
+      JSON.stringify([target.get(result.path) ?? result.path, result.rule_id, result.field, result.message]),
+    ),
+  );
+  const assigned = ({ path, field }: ValidationResult) => path === (target.get(note) ?? note) && field !== undefined && set.includes(field.split(".")[0]!);
+  return after
+    .filter((result) => assigned(result) || added.has(JSON.stringify([result.path, result.rule_id, result.field, result.message])))
+    .map(({ path, severity, rule_id, field, code, message }) => ({
       path,
       severity,
       rule: rule_id,
       ...(field === undefined ? {} : { field }),
       message: `${code}: ${message}`,
     }));
-  } catch (error) {
-    // The write itself says why it stops.
-    if (error instanceof EditError) return undefined;
-    throw error;
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
-  }
-}
-
-/** Copies the Markdown files. A link needs only the name of another file, so that one is empty in the copy. */
-function copyNotes(source: string, target: string): void {
-  mkdirSync(target, { recursive: true });
-  for (const entry of readdirSync(source, { withFileTypes: true })) {
-    if (entry.name === ".git" || entry.isSymbolicLink()) continue;
-    const [from, to] = [join(source, entry.name), join(target, entry.name)];
-    if (entry.isDirectory()) copyNotes(from, to);
-    else if (/\.md$/iu.test(entry.name)) copyFileSync(from, to);
-    else if (entry.isFile()) writeFileSync(to, "");
-  }
 }

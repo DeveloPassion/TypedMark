@@ -21,6 +21,15 @@ export interface ManagedNote extends CollectionNote {
   fields: Record<string, FieldDefinition>;
   problems: ValidationResult[];
 }
+/** A change that is not written yet, by normalized path. */
+export interface PlannedFiles {
+  content: ReadonlyMap<string, Buffer>;
+  removed: ReadonlySet<string>;
+  /** Files that move as they are, old path to new path. */
+  moved: ReadonlyMap<string, string>;
+  /** Folders that change their case, with everything in them. */
+  folders: ReadonlyArray<{ from: string; to: string }>;
+}
 export interface CollectionModel {
   report: ValidationReport;
   config: Data;

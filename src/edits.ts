@@ -25,6 +25,7 @@ import {
 import { exclusionPatterns, isExcluded } from "./paths";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
+import type { ValidationResult } from "./types";
 import { readCollectionModel } from "./validator";
 
 type Data = Record<string, unknown>;
@@ -314,6 +315,8 @@ export interface EditPlan {
   leftBehind: string[];
   /** Folders that change only their case, on a disk that ignores it. */
   recased?: Recased[];
+  /** The findings of the collection before the change. */
+  before?: ValidationResult[];
   unresolved: EditIssue[];
 }
 export interface EditRequest {
@@ -513,6 +516,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
   const disk = namesOnDisk(collectionRoot);
   const plan: EditPlan = { moves: [], rewrites: [], inverse: [], files: [], removed: [], read: new Map(), carried: [], leftBehind: [], unresolved: [] };
+  plan.before = model.report.results;
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   if (interrupted) {
     unresolved("ER-14", interrupted);

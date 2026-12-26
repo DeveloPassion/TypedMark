@@ -15,20 +15,21 @@ the tool did not help to repair them (#81, #82, #83).
   as an identifier (`CR-36`).
 - **An edit reports what it makes worse.** The report of `edit` and `rename` has
   `findings`: the errors and warnings that the collection does not have before the change,
-  in the preview too. They come from a validation of a copy, before and after the change.
-  The copy holds the Markdown files, and an empty file for each other one, because a link
-  needs only its name.
+  in the preview too. A finding that stays on a field that the edit sets is in the list as
+  well, because a repair that is still wrong is not done. The plan has the findings from
+  before. For a preview, the validator reads the planned files from memory; after a write,
+  it reads the collection. No copy is made, and the write does not wait for the findings.
 - **An edit still writes.** The findings do not stop it, and the exit code stays 0. A
   repair can need several edits, and a rename that comes before the new title is one of
   them. `retype` stops, because it changes what other notes mean.
 - **A view names the notes without a type.** `untyped` in the presentation lists the notes
-  that have no type and are stored below the folder of a type that the view shows. A note
-  may have no type (`CM-72`), so the validation report says nothing about it. The query
-  result does not change. A type without a storage folder adds no note to the list.
+  that have no type and are stored below the folder or the archive folder of a type that
+  the view shows. A note may have no type (`CM-72`), so the validation report says nothing
+  about it. The query result does not change. A type without a folder of its own adds no
+  note to the list, and neither do the other files in the folder of a note.
 
 ## Limits
 
-- `findings` is absent when the copy cannot take the change. The write then says why it
-  stops.
-- Two validations take time. On a collection of 2,000 notes, an edit takes about as long
-  as two runs of `validate`.
+- `findings` is absent when the plan is not complete, or when the collection cannot be read
+  after the change. That never stops a write.
+- An edit reads the collection once more. On 2,000 notes, that adds less than a second.

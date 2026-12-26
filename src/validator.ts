@@ -16,7 +16,7 @@ import {
   managedFieldFailures,
   type FieldDefinition,
 } from "./field-values";
-import { aliasValueFailure, noteFieldDefinitions, type CollectionModel, type CollectionNote, type ManagedNote } from "./collection-model";
+import { aliasValueFailure, noteFieldDefinitions, type CollectionModel, type CollectionNote, type ManagedNote, type PlannedFiles } from "./collection-model";
 import { ARCHIVE_MARKERS, markerArchived } from "./archive-markers";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 import { readStableCollection } from "./snapshot";
@@ -86,7 +86,7 @@ function validationMode(value: unknown): ValidationReport["mode"] {
 
 export function readCollectionModel(
   input: ValidateCollectionInput,
-  options: { diagnosticPolicy?: "configured" | "strict"; blockedPaths?: ReadonlySet<string> } = {},
+  options: { diagnosticPolicy?: "configured" | "strict"; blockedPaths?: ReadonlySet<string>; planned?: PlannedFiles } = {},
 ): CollectionModel {
   if (input.referenceEdition !== undefined && input.referenceEdition !== IMPLEMENTED_CORE) {
     throw new RangeError(`Only referenceEdition ${IMPLEMENTED_CORE} is implemented`);
@@ -532,7 +532,8 @@ export function readCollectionModel(
 
   // Publishing checks do not read collection notes. Broken mapping declarations
   // also cannot safely associate notes, but do not prevent static artifact checks.
-  const files = mode === "system_definition" ? [] : discoverFiles(root, metadataDirectory, exclusionPatterns(config.exclude_paths));
+  const found = mode === "system_definition" ? [] : discoverFiles(root, metadataDirectory, exclusionPatterns(config.exclude_paths));
+  const { files, read } = withPlanned(root, found, options.planned);
   const notes = files.filter((path) => path.endsWith(".md"));
   for (const path of files) if (!path.endsWith(".md")) assets.add(path.normalize("NFC"));
   for (const name of associationIssue ? [] : notes) {
@@ -540,7 +541,7 @@ export function readCollectionModel(
     const notePath = name.normalize("NFC");
     let document;
     let bodyLine = 1;
-    const bytes = readFileSync(join(root, name));
+    const bytes = read(name);
     try {
       document = parseMarkdown(bytes, { preserveBodyLineEndings: true });
       // The body is the file's tail, so its first line follows every line before it (ITM-10).
@@ -1110,6 +1111,23 @@ function discoverFiles(root: string, metadataDirectory: string, excludes: string
   };
   visit(root);
   return result.sort();
+}
+
+/** The files that a change leaves, and how to read each one. A file that is not in the change is read under its name on the disk. */
+function withPlanned(root: string, found: string[], planned: PlannedFiles | undefined): { files: string[]; read: (name: string) => Buffer } {
+  if (!planned) return { files: found, read: (name) => readFileSync(join(root, name)) };
+  const source = new Map<string, string>();
+  for (const name of found) {
+    const path = name.normalize("NFC");
+    if (planned.removed.has(path) || planned.content.has(path)) continue;
+    const folder = planned.folders.find(({ from }) => path.startsWith(`${from}/`));
+    const target = planned.moved.get(path) ?? (folder ? `${folder.to}${path.slice(folder.from.length)}` : name);
+    source.set(target, name);
+  }
+  return {
+    files: [...new Set([...source.keys(), ...planned.content.keys()])].sort(),
+    read: (name) => planned.content.get(name) ?? readFileSync(join(root, source.get(name)!)),
+  };
 }
 
 type Association = { matched: false } | { matched: true; candidate: unknown };

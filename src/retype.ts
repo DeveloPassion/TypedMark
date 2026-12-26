@@ -328,7 +328,7 @@ function stageAndValidate(
     for (const { path, severity, rule_id, code, message } of results)
       if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);
     const others = results.filter(({ path, severity }) => path !== plan.targetPath && severity !== "info");
-    if (others.length) plan.affected = addedFindings(validate(root), others, plan).map(affected);
+    if (others.length) plan.affected = addedFindings(validate(root), others, plan.moves).map(affected);
     plan.affected.push(...lostLinks(before, plan));
     const accepted = new Set(accept.map((path) => path.normalize("NFC")));
     for (const { path, stops, rule, field, message } of plan.affected)

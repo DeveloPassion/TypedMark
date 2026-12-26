@@ -208,18 +208,19 @@ function tagsFailure(value: unknown): ValueFailure | undefined {
   if (new Set(tags).size !== tags.length) return { rule: "FDR-26", message: "must not contain a tag twice" };
 }
 
-/** A value in a message: exact, on one line, and not too long. */
-function shown(value: unknown): string {
-  const text = JSON.stringify(value, (_, item) => (typeof item === "bigint" ? String(item) : item));
+/** Text in a message: on one line, without characters that hide or turn text, and not too long. */
+export function oneLine(text: string): string {
   const characters = [...text];
-  return characters.length > 80 ? `${characters.slice(0, 79).join("")}…` : text;
+  const cut = characters.length > 80 ? `${characters.slice(0, 79).join("")}…` : text;
+  return cut.replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
+const shown = (value: unknown): string => oneLine(JSON.stringify(value, (_, item) => (typeof item === "bigint" ? String(item) : item)));
 /** The first values of a list, for a message. */
 function listed(values: readonly unknown[]): string {
   const more = values.length > 12 ? `, and ${values.length - 12} more` : "";
   return `${values
     .slice(0, 12)
-    .map((value) => (typeof value === "string" ? value : shown(value)))
+    .map((value) => (typeof value === "string" ? oneLine(value) : shown(value)))
     .join(", ")}${more}`;
 }
 

@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import { Lexer, Marked, type Token, type TokenizerExtension } from "marked";
 import type { CollectionModel, ManagedNote } from "./collection-model";
-import type { FieldDefinition } from "./field-values";
+import { oneLine, type FieldDefinition } from "./field-values";
 import { matchesNoteType, type SchemaIssue } from "./reuse";
 import { markdownBlockSources, type MarkdownBlockSource } from "./markdown-block-sources";
 import { markdownLinkDestination } from "./markdown-link-destination";
@@ -382,7 +382,8 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
       const allowed = targets ? (candidate: ManagedNote) => targets.some((type) => matchesType(candidate.noteType, type)) : undefined;
       const resolved = resolveNoteLink(link, note.path, model, allowed);
       if (resolved.kind === "unresolved") {
-        if (validateExists) throw new NoteLinkError("FDR-153", `${link.raw} does not reach a note${targets ? ` of type ${targets.join(" or ")}` : ""}`);
+        if (validateExists)
+          throw new NoteLinkError("FDR-153", `${oneLine(link.raw)} does not reach a note${targets ? ` of type ${targets.join(" or ")}` : ""}`);
         return;
       }
       if (resolved.kind === "asset") {
@@ -398,7 +399,7 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
       }
       if (allowed && (!target || !allowed(target))) {
         const reached = target ? `a note of type ${target.noteType}` : "a note without a type";
-        throw new NoteLinkError("FDR-160", `${link.raw} reaches ${reached}; allowed: ${targets!.join(", ")}`);
+        throw new NoteLinkError("FDR-160", `${oneLine(link.raw)} reaches ${reached}; allowed: ${targets!.join(", ")}`);
       }
       if (!target || !kind || target.values.deleted === true) return;
       if (fieldName) fieldEdges.set(fieldName, (fieldEdges.get(fieldName) ?? new Set()).add(target.path));

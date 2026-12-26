@@ -1,6 +1,6 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { arrangeCalendar, arrangeTimeline } from "./calendar-views";
 import type { CollectionModel } from "./collection-model";
 import { compareFieldValues, equalFieldValues, type FieldDefinition } from "./field-values";
@@ -10,6 +10,7 @@ import { compareUnicodeCodePoints } from "./order";
 import { evaluateQueryWithColumns, folderRegex, type Descriptor, type LeftOutReason, type QueryEvaluation } from "./query-engine";
 import { matchesNoteType } from "./reuse";
 import { SchemaRegistry } from "./schema-registry";
+import { inNoteFolder } from "./storage";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
 import { readCollectionModel } from "./validator";
 import { validateViews } from "./views";
@@ -89,15 +90,31 @@ export function presentView(collectionRoot: string, schemaDirectory: string, vie
   return arrange(model, data, source.query, source.evaluation);
 }
 
+/** A folder pattern of only placeholders names no folder, so a note below it is not expected to have the type. */
 function untypedNotes(model: CollectionModel, types?: string[]): string[] {
   const folders = [...model.schemas]
     .filter(([type, schema]) => !schema.abstract && (!types || types.some((requested) => matchesNoteType(model.schemas, type, requested))))
-    .flatMap(([, schema]) => (schema.storage?.folder_pattern ? [new RegExp(`^${folderRegex(schema.storage.folder_pattern)}/`, "u")] : []));
+    .flatMap(([, schema]) => [schema.storage?.folder_pattern, schema.storage?.archive?.folder_pattern])
+    .filter((pattern): pattern is string => typeof pattern === "string" && /[^/]/u.test(pattern.replace(/\{[^{}]*\}/gu, "")))
+    .map((pattern) => new RegExp(`^${folderRegex(pattern)}/`, "u"));
   const modeled = new Set(model.notes.map(({ path }) => path));
+  // A note folder holds other files of its note (NTS-198).
+  const noteFolders = new Set(model.notes.filter(({ path }) => inNoteFolder(path, posix.basename(path, ".md"))).map(({ path }) => posix.dirname(path)));
+  const beside = (path: string): boolean => {
+    for (let folder = posix.dirname(path); folder !== "."; folder = posix.dirname(folder)) if (noteFolders.has(folder)) return true;
+    return false;
+  };
+  // A type that does not exist has its own finding (CM-114).
+  const reported = new Set(model.report.results.filter(({ code }) => code === "invalid_note_type_mapping").map(({ path }) => path));
   return model.documents
     .filter(
       ({ path, frontmatterValid, candidates }) =>
-        frontmatterValid !== false && !candidates?.length && !modeled.has(path) && folders.some((folder) => folder.test(path)),
+        frontmatterValid !== false &&
+        !candidates?.length &&
+        !modeled.has(path) &&
+        !reported.has(path) &&
+        folders.some((folder) => folder.test(path)) &&
+        !beside(path),
     )
     .map(({ path }) => path)
     .sort(compareUnicodeCodePoints);
