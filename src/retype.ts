@@ -2,6 +2,7 @@ import { chmodSync, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
+import { addedFindings } from "./added-findings";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { applyEdit, blockedTargets, planEdit, type EditPlan } from "./edits";
@@ -327,7 +328,7 @@ function stageAndValidate(
     for (const { path, severity, rule_id, code, message } of results)
       if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);
     const others = results.filter(({ path, severity }) => path !== plan.targetPath && severity !== "info");
-    if (others.length) plan.affected = addedFindings(validate(root), others, plan);
+    if (others.length) plan.affected = addedFindings(validate(root), others, plan).map(affected);
     plan.affected.push(...lostLinks(before, plan));
     const accepted = new Set(accept.map((path) => path.normalize("NFC")));
     for (const { path, stops, rule, field, message } of plan.affected)
@@ -336,39 +337,6 @@ function stageAndValidate(
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
-}
-
-/** The findings of `after` without a counterpart in `before`, on the path that each note has before the moves. */
-function addedFindings(before: ValidationResult[], after: ValidationResult[], plan: RetypePlan): AffectedNote[] {
-  const origin = new Map(plan.moves.map(({ from, to }) => [to, from]));
-  // A message can name a path that changes, so it does not make a finding new.
-  const key = ({ message: _, fix: __, ...rest }: ValidationResult) => JSON.stringify(Object.entries(rest).sort());
-  const known = new Map<string, string[]>();
-  for (const result of before) {
-    const messages = known.get(key(result));
-    if (messages) messages.push(result.message);
-    else known.set(key(result), [result.message]);
-  }
-  const without = (results: ValidationResult[], same: (known: string, message: string) => boolean) =>
-    results.filter((result) => {
-      const messages = known.get(key(result)) ?? [];
-      const index = messages.findIndex((message) => same(message, result.message));
-      if (index >= 0) messages.splice(index, 1);
-      return index < 0;
-    });
-  // Equal messages pair up first, so that the finding that is left is the new one.
-  const changed = without(
-    after.map((result) => ({ ...result, path: origin.get(result.path) ?? result.path })),
-    (message, other) => message === other,
-  );
-  // A duplicate is reported on the last of its notes, and a new path can make that another note.
-  const moved = (result: ValidationResult) =>
-    result.code === "duplicate_unique_value" &&
-    result.message.endsWith(` ${plan.targetPath}`) &&
-    before.some(
-      ({ code, field, path, message }) => code === result.code && field === result.field && path === plan.path && message.endsWith(` ${result.path}`),
-    );
-  return without(changed, () => true).flatMap((result) => (moved(result) ? [] : [affected(result)]));
 }
 
 /** An expansion that is out of date is text to generate again, not a note that breaks. */

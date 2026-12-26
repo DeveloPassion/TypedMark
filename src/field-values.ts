@@ -208,6 +208,21 @@ function tagsFailure(value: unknown): ValueFailure | undefined {
   if (new Set(tags).size !== tags.length) return { rule: "FDR-26", message: "must not contain a tag twice" };
 }
 
+/** A value in a message: exact, on one line, and not too long. */
+function shown(value: unknown): string {
+  const text = JSON.stringify(value, (_, item) => (typeof item === "bigint" ? String(item) : item));
+  const characters = [...text];
+  return characters.length > 80 ? `${characters.slice(0, 79).join("")}…` : text;
+}
+/** The first values of a list, for a message. */
+function listed(values: readonly unknown[]): string {
+  const more = values.length > 12 ? `, and ${values.length - 12} more` : "";
+  return `${values
+    .slice(0, 12)
+    .map((value) => (typeof value === "string" ? value : shown(value)))
+    .join(", ")}${more}`;
+}
+
 function valueFailures(
   value: unknown,
   definition: FieldDefinition,
@@ -354,21 +369,23 @@ function valueFailures(
   const allowed = definition.allowed_values ?? vocabulary;
   if (allowed) {
     const candidates = type === "list" || type === "tags" ? (value as unknown[]) : [value];
-    if (
-      candidates.some(
-        (candidate) =>
-          !(template && type === "list" && isTemplatePlaceholder(candidate, definition.items!)) &&
-          !allowed.some((entry) =>
-            type === "tags"
-              ? String(candidate).normalize("NFC") === String(entry).normalize("NFC") ||
-                String(candidate)
-                  .normalize("NFC")
-                  .startsWith(`${String(entry).normalize("NFC")}/`)
-              : equalFieldValues(candidate, entry, type === "list" ? definition.items! : definition, timezone),
-          ),
-      )
-    )
-      return fail(type === "list" ? "FDR-200" : type === "tags" ? "FDR-209" : "FDR-198", "is not in the allowed values");
+    const wrong = candidates.find(
+      (candidate) =>
+        !(template && type === "list" && isTemplatePlaceholder(candidate, definition.items!)) &&
+        !allowed.some((entry) =>
+          type === "tags"
+            ? String(candidate).normalize("NFC") === String(entry).normalize("NFC") ||
+              String(candidate)
+                .normalize("NFC")
+                .startsWith(`${String(entry).normalize("NFC")}/`)
+            : equalFieldValues(candidate, entry, type === "list" ? definition.items! : definition, timezone),
+        ),
+    );
+    if (wrong !== undefined)
+      return fail(
+        type === "list" ? "FDR-200" : type === "tags" ? "FDR-209" : "FDR-198",
+        `${type === "list" || type === "tags" ? "contains" : "is"} ${shown(wrong)}; allowed: ${listed(allowed)}`,
+      );
   }
   if (Object.hasOwn(definition, "const_value") && !equalFieldValues(value, definition.const_value, definition, timezone))
     return fail("FDR-213", "does not equal const_value");

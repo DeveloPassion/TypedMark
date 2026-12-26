@@ -6,7 +6,9 @@ import type { CollectionModel } from "./collection-model";
 import { compareFieldValues, equalFieldValues, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
 import { namesOnDisk } from "./names-on-disk";
-import { evaluateQueryWithColumns, type Descriptor, type LeftOutReason, type QueryEvaluation } from "./query-engine";
+import { compareUnicodeCodePoints } from "./order";
+import { evaluateQueryWithColumns, folderRegex, type Descriptor, type LeftOutReason, type QueryEvaluation } from "./query-engine";
+import { matchesNoteType } from "./reuse";
 import { SchemaRegistry } from "./schema-registry";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
 import { readCollectionModel } from "./validator";
@@ -62,6 +64,8 @@ export interface Presentation {
   skipped_details?: Array<{ path: string; results: LeftOutReason[] }>;
   /** Notes whose frontmatter cannot be parsed and whose type cannot be known (QRY-5, QRY-6). */
   unreadable?: Array<{ path: string; results: LeftOutReason[] }>;
+  /** Notes without a type below the folder of a type that the view shows. A note may have no type (CM-72), so this is no finding. */
+  untyped?: string[];
 }
 
 /**
@@ -85,6 +89,20 @@ export function presentView(collectionRoot: string, schemaDirectory: string, vie
   return arrange(model, data, source.query, source.evaluation);
 }
 
+function untypedNotes(model: CollectionModel, types?: string[]): string[] {
+  const folders = [...model.schemas]
+    .filter(([type, schema]) => !schema.abstract && (!types || types.some((requested) => matchesNoteType(model.schemas, type, requested))))
+    .flatMap(([, schema]) => (schema.storage?.folder_pattern ? [new RegExp(`^${folderRegex(schema.storage.folder_pattern)}/`, "u")] : []));
+  const modeled = new Set(model.notes.map(({ path }) => path));
+  return model.documents
+    .filter(
+      ({ path, frontmatterValid, candidates }) =>
+        frontmatterValid !== false && !candidates?.length && !modeled.has(path) && folders.some((folder) => folder.test(path)),
+    )
+    .map(({ path }) => path)
+    .sort(compareUnicodeCodePoints);
+}
+
 function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluation: QueryEvaluation): Presentation {
   const presentation = data.presentation as Data;
   const timezone = model.config.timezone ?? "UTC";
@@ -96,6 +114,7 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
     ...(evaluation.lines ? { line: evaluation.lines[index] } : {}),
     values: presented(values),
   }));
+  const untyped = untypedNotes(model, query.note_types);
   const base: Presentation = {
     view: data.view,
     label: data.label ?? data.view,
@@ -105,6 +124,7 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
     ...(evaluation.result.skipped ? { skipped: evaluation.result.skipped } : {}),
     ...(evaluation.result.skipped_details ? { skipped_details: evaluation.result.skipped_details } : {}),
     ...(evaluation.result.unreadable ? { unreadable: evaluation.result.unreadable } : {}),
+    ...(untyped.length ? { untyped } : {}),
   };
   // Calendar and timeline placement keys rows by index, so item rows of one note stay distinct.
   const dated = evaluation.result.rows.map((values, index) => ({ path: String(index), values }));
@@ -354,6 +374,13 @@ export function renderPresentation(presentation: Presentation): string {
       "",
       `${unreadable.length} note${unreadable.length === 1 ? "" : "s"} could not be read, so ${unreadable.length === 1 ? "its type is" : "their types are"} unknown: ${shown}${more}`,
     );
+  }
+  // A forgotten note_type hides a note from every view, and nothing else says so.
+  const untyped = presentation.untyped ?? [];
+  if (untyped.length) {
+    const more = untyped.length > 5 ? `, and ${untyped.length - 5} more` : "";
+    const one = untyped.length === 1;
+    out.push("", `${untyped.length} note${one ? " has" : "s have"} no type, so no view shows ${one ? "it" : "them"}: ${untyped.slice(0, 5).join(", ")}${more}`);
   }
   return `${out.join("\n").trimEnd()}\n`;
 }

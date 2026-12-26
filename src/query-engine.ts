@@ -398,7 +398,7 @@ export function usesContextNote(query: Descriptor): boolean {
 }
 
 /** A storage folder pattern as a regular expression: literal text, and each placeholder matching any non-empty text (QRY-7). */
-function folderRegex(pattern: string): string {
+export function folderRegex(pattern: string): string {
   return pattern
     .split(/(\{[^{}]*\})/u)
     .map((part) => (/^\{[^{}]*\}$/u.test(part) ? ".+" : part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")))

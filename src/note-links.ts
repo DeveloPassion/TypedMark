@@ -382,7 +382,7 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
       const allowed = targets ? (candidate: ManagedNote) => targets.some((type) => matchesType(candidate.noteType, type)) : undefined;
       const resolved = resolveNoteLink(link, note.path, model, allowed);
       if (resolved.kind === "unresolved") {
-        if (validateExists) throw new NoteLinkError("FDR-153", "Required note link does not resolve");
+        if (validateExists) throw new NoteLinkError("FDR-153", `${link.raw} does not reach a note${targets ? ` of type ${targets.join(" or ")}` : ""}`);
         return;
       }
       if (resolved.kind === "asset") {
@@ -396,7 +396,10 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
         const possible = !!kind && mayMatch(model, target.noteType, Object.keys(schema.relationships?.[kind]?.allowed_note_types ?? {}));
         throw Object.assign(new NoteLinkError("CM-308", targetIssue.message, targetIssue), possible ? { relationship: { kind, type: target.noteType } } : {});
       }
-      if (allowed && (!target || !allowed(target))) throw new NoteLinkError("FDR-160", "Link target does not satisfy its field targets");
+      if (allowed && (!target || !allowed(target))) {
+        const reached = target ? `a note of type ${target.noteType}` : "a note without a type";
+        throw new NoteLinkError("FDR-160", `${link.raw} reaches ${reached}; allowed: ${targets!.join(", ")}`);
+      }
       if (!target || !kind || target.values.deleted === true) return;
       if (fieldName) fieldEdges.set(fieldName, (fieldEdges.get(fieldName) ?? new Set()).add(target.path));
       const declarations = Object.keys(schema.relationships?.[kind]?.allowed_note_types ?? {});

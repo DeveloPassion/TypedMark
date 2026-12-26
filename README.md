@@ -229,6 +229,8 @@ A note whose frontmatter cannot be parsed and whose type therefore cannot be
 known is listed in `unreadable` when it lies in a storage folder of an admitted
 type, and views say how many. See the
 [unreadable-notes decision](docs/decisions/056-unreadable-notes.md).
+A view also names the notes without a type in the storage folders of its types. See
+the [repair decision](docs/decisions/070-findings-that-help-a-repair.md).
 A note-type schema of the wrong shape cites `NTS-23`, and only a name that differs
 from its file cites `NTS-4`. See the
 [schema-shape decision](docs/decisions/057-schema-shape-rule.md).
@@ -252,6 +254,8 @@ re-file notes whose storage reads an edited value. See the
 `edit` also keeps the other side of an `inverse` field in step: notes that a link
 leaves lose their back-link, notes that it reaches gain one, and the plan lists both.
 See the [inverse-link decision](docs/decisions/062-inverse-links-on-edit.md).
+The report of `edit` and `rename` lists the errors and warnings that the change adds
+to the collection, in the preview too. They do not stop the write.
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `edit`, `rename`, `retype`, `update`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and

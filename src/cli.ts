@@ -12,6 +12,7 @@ import { applyEdit, EditError, planEdit } from "./edits";
 import { recoverFiles } from "./journal";
 import { applyUpdate, planUpdate } from "./update";
 import { planAddition } from "./add-system";
+import { findingsOfEdit } from "./added-findings";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "./effective-schema";
 import { presentView, renderPresentation, ViewPresentationError } from "./present";
@@ -238,9 +239,11 @@ if (command === "capabilities") {
   });
   const plan = planEdit(resolve(target), resolve(schemaDirectory), { path: notePath, set, renameTo, onlyNote: rest.includes("--only-note") });
   const write = rest.includes("--write") && !plan.unresolved.length;
+  // What the change makes worse, before it is written. It does not stop the write: a repair can need several edits.
+  const findings = findingsOfEdit(resolve(target), resolve(schemaDirectory), notePath, plan);
   if (write) applied(() => applyEdit(resolve(target), plan));
   const { files, read, ...summary } = plan;
-  console.log(json({ ...summary, written: write }));
+  console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
