@@ -162,7 +162,10 @@ test("a type or a starter note never ends with the template of another source (S
   const first = (extra: Record<string, string> = {}, scaffold?: string) =>
     system("first", { scaffold, files: { ".typedmark/schemas/person.md": person(EMAIL), ".typedmark/templates/person.md": "First\n", ...extra } });
   const without = system("second", { files: { ".typedmark/schemas/person.md": person("phone: {type: text, nullable: true}") } });
-  expect(await refused([first(), without])).toContain("The type person comes from second, but its template .typedmark/templates/person.md comes from first");
+  // Line 0.1 stops, and 0.2.0 leaves the template out (FND-97, SCE-188).
+  expect(await refused([first(), without])).toBe(
+    "SCE-56 The type person comes from second, but its template .typedmark/templates/person.md comes from first; specification 0.2.0 leaves that template out, so raise one of the sources to 0.2.0 with the upgrade command first",
+  );
   // The same schema in both sources is the one the template was written for.
   const equal = system("second", { files: { ".typedmark/schemas/person.md": person(EMAIL) } });
   expect((await compose([first(), equal])).report.valid).toBe(true);
@@ -200,6 +203,34 @@ test("licenses that a source inherited do not replace those of a source (SCE-152
   expect(read(result.root, ".typedmark/licenses/b/LICENSE")).toBe("New\n");
   expect(read(result.root, ".typedmark/licenses/a/licenses/b/LICENSE")).toBe("Old\n");
   expect(read(result.root, ".typedmark/licenses/a/source.md")).toContain("Copyright Ann.");
+});
+
+test("license files keep their names and content, and never pass for artifacts (SCE-191 to SCE-194)", async () => {
+  const names = [
+    "LICENSE",
+    "licenses/MIT.txt",
+    "Licence.md",
+    "LICENCES-old/a/b.txt",
+    "Notice_1",
+    "NOTICES",
+    "copying.LESSER",
+    "COPYRIGHT",
+    "Authors",
+    "ATTRIBUTION",
+  ];
+  const kept = Object.fromEntries(names.map((name) => [name, `${name}  \r\n`]));
+  // Files that would be broken artifacts in another place.
+  const inherited = { ".typedmark/licenses/b/schemas/x.md": "---\n[\n---\n", ".typedmark/licenses/b/typedmark.md": "---\nname: [\n---\n" };
+  const a = system("a", { config: "license: MIT\n", files: { ...kept, ...inherited, LICENSED: "no\n", "README.md": "no\n" } });
+  const result = await compose([a, system("b")]);
+  for (const [name, content] of Object.entries(kept)) expect(read(result.root, `.typedmark/licenses/a/${name}`)).toBe(content);
+  for (const [path, content] of Object.entries(inherited)) expect(read(result.root, path.replace("licenses/", "licenses/a/licenses/"))).toBe(content);
+  for (const name of ["LICENSED", "README.md"]) expect(existsSync(join(result.root, ".typedmark/licenses/a", name))).toBe(false);
+  expect(read(result.root, ".typedmark/licenses/a/source.md")).toBe("---\nlicense: MIT\nname: a\nversion: 1.0.0\n---\n");
+  expect(result.validateOffline().results).toEqual([]);
+  // Two places of one source that become one never lose a file.
+  const twice = system("twice", { files: { "licenses/b/LICENSE": "Mine\n", ".typedmark/licenses/b/LICENSE": "Other\n" } });
+  expect(await refused([twice, system("b")])).toContain("SCE-193 twice has two different license files for .typedmark/licenses/twice/licenses/b/LICENSE");
 });
 
 test("vendor values never change in silence (EXT-27, EXT-28)", async () => {

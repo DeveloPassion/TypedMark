@@ -1,8 +1,11 @@
-import { afterEach } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterEach, test } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { schema, write } from "./update-fixture";
+import { getCapabilities } from "../src/adapter";
+import { composeSystems } from "../src/compose";
+import { instantiateSystem } from "../src/system";
+import { read, schema, schemaDirectory, write } from "./update-fixture";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -31,3 +34,44 @@ export function system(name: string, options: { config?: string; extensions?: st
     if (content !== null) write(root, path, content);
   return root;
 }
+
+export type Options = NonNullable<Parameters<typeof system>[1]>;
+/** A release of a system: the type `name`, the given files, and a history with the given changes after 1.0.0. */
+export function release(name: string, options: Options = {}, changes?: string[]): string {
+  const added = Object.entries(options.files ?? {}).flatMap(([path, content]) => {
+    const declared = /schemas\/(.+)\.md$/u.exec(path)?.[1];
+    return content && declared && declared !== name ? [declared] : [];
+  });
+  const base = [name, ...added].flatMap((type) => [`{op: add_note_type, note_type: ${type}}`, `{op: add_field, note_type: ${type}, field: title}`]);
+  const entry = (version: string, list: string[]) =>
+    `  - version: ${version}\n    changes:${list.length ? `\n${list.map((op) => `      - ${op}\n`).join("")}` : " []\n"}`;
+  const history = `---\nspecification_version: 0.1.0\nhistory:\n${entry("1.0.0", base)}${changes ? entry("1.1.0", changes) : ""}---\n`;
+  const root = system(name, { ...options, files: { ".typedmark/history.md": history, ...options.files } });
+  if (changes) write(root, "typedmark.md", read(root, "typedmark.md").replace("version: 1.0.0", "version: 1.1.0"));
+  return root;
+}
+export async function instantiated(from: string, files: Record<string, string> = {}): Promise<string> {
+  const root = join(folder(), "mine");
+  await instantiateSystem({ sourceRoot: from, targetRoot: root, collectionName: "mine", schemaDirectory });
+  for (const [path, content] of Object.entries(files)) write(root, path, content);
+  return root;
+}
+export async function composed(sources: string[], files: Record<string, string> = {}): Promise<string> {
+  const root = join(folder(), "mine");
+  await composeSystems({ sourceRoots: sources, targetRoot: root, collectionName: "mine", description: "Mine.", schemaDirectory });
+  for (const [path, content] of Object.entries(files)) write(root, path, content);
+  return root;
+}
+
+/** A test that needs a validator for line 0.2 of the specification. */
+export const test02 = test.skipIf(!Object.hasOwn(getCapabilities().core, "0.2"));
+/** Raise every version of a system or collection, as the upgrade command does. */
+export function line02(root: string, prefix = ""): string {
+  for (const entry of readdirSync(join(root, prefix), { withFileTypes: true })) {
+    const path = `${prefix}${entry.name}`;
+    if (entry.isDirectory()) line02(root, `${path}/`);
+    else if (!path.includes("licenses/")) write(root, path, raise(read(root, path)));
+  }
+  return root;
+}
+export const raise = (text: string) => text.replace(/(specification_version"?: ?"?)0\.1\.0/gu, "$10.2.0");

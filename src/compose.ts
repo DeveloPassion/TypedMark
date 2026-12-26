@@ -8,6 +8,7 @@ import { MaterializationError } from "./materialization";
 import { prepareStarters, prepareSystem } from "./system-import";
 import { readCollectionModel } from "./validator";
 import { getCapabilities } from "./adapter";
+import { followsLine02, highestVersion, newerVersion, sameButVersion } from "./version-merge";
 
 export interface CompositionIssue {
   rule: string;
@@ -38,6 +39,13 @@ export interface Collision {
   /** Vendor keys that only a replaced file has, so the result loses them. */
   lost_vendor_keys?: string[];
 }
+/** A template that stays out, because another source has another schema for its type, and that one wins (SCE-188, SCE-189). */
+export interface LeftOutTemplate {
+  path: string;
+  note_type: string;
+  sources: string[];
+  replaced_by: string;
+}
 export interface CompositionResult extends Omit<InstantiationResult, "source"> {
   sources: Array<{ name: string; version: string }>;
   collisions: Collision[];
@@ -45,6 +53,7 @@ export interface CompositionResult extends Omit<InstantiationResult, "source"> {
   exclusions: Array<{ note_type: string; property_set: string; schema_source: string; default_of: string[] }>;
   /** Settings, or entries of one, that some sources declare and that now apply to the notes of all. */
   settings: Array<{ setting: string; value: unknown; declared_by: string[] }>;
+  left_out_templates: LeftOutTemplate[];
 }
 
 export type Prepared = ReturnType<typeof prepareSystem>;
@@ -53,7 +62,7 @@ export interface Source extends Prepared {
   name: string;
   config: Data;
 }
-/** One keyed artifact: its winning content, and the sources whose content equals it. */
+/** One keyed artifact: its winning content, and the sources whose content equals it, apart from the version of the specification. */
 export interface Entry {
   path: string;
   content: Buffer;
@@ -67,7 +76,7 @@ export interface Entry {
 export const NOT_INHERITED = new Set(["name", "label", "description", "keywords", "version", "scaffold", "audiences", "publisher", "license", "composition"]);
 export const CONCATENATED = ["default_property_sets", "mandatory_tags", "note_type_mappings", "exclude_paths"];
 export const KEYED = ["validation_defaults", "automation_defaults", "vocabularies"];
-const HANDLED = new Set([...NOT_INHERITED, ...CONCATENATED, ...KEYED, "extensions", "metadata_directory"]);
+const HANDLED = new Set([...NOT_INHERITED, ...CONCATENATED, ...KEYED, "extensions", "metadata_directory", "specification_version"]);
 const ARTIFACT_FOLDERS = new Set(["schemas", "property-sets", "automations", "datasets", "views"]);
 
 export const nfc = (path: string) => path.normalize("NFC");
@@ -112,15 +121,25 @@ export async function composeSystems(input: ComposeInput): Promise<CompositionRe
   const collisions: Collision[] = [];
   const settings: CompositionResult["settings"] = [];
   const config = mergeConfiguration(sources, input, collisions, settings, unresolved);
-  const files = mergeFiles(sources, metadataDirectory, collisions, unresolved);
+  const { files, leftOut } = mergeFiles(sources, metadataDirectory, followsLine02(config.specification_version), collisions, unresolved);
   const scaffold = mergeScaffold(sources, collisions);
   stop();
-  checkTemplates(files, scaffold.notes, metadataDirectory, unresolved);
+  checkTemplates(files, scaffold.notes, metadataDirectory, unresolved, leftOut, followsLine02(config.specification_version) ? undefined : "one of the sources");
   checkPathCase(["typedmark.md", ...files.keys(), ...scaffold.folders, ...scaffold.notes.map((note) => note.entry.path)], unresolved);
   stop();
   const exclusions = scopeDefaults(sources, files, config, metadataDirectory);
 
   const configuration = canonicalArtifact(config, `\n# ${input.collectionName}\n`);
+  // Artifacts of two lines can stand in one collection (FND-7), but not in every combination.
+  const older = sources.filter((source) => newerVersion(config.specification_version, source.config.specification_version));
+  const versions = older.length
+    ? [
+        {
+          rule: "FND-7",
+          message: `The sources declare different specification versions: ${list(sources.map(({ name, config: own }) => `${name} ${own.specification_version}`))}; when a point above comes from that, raise ${list(older.map(({ name }) => name))} to ${config.specification_version} first`,
+        },
+      ]
+    : [];
   try {
     const published = await publishCollection(targetRoot, input.schemaDirectory, {
       directories: [metadataDirectory],
@@ -136,6 +155,7 @@ export async function composeSystems(input: ComposeInput): Promise<CompositionRe
         if (model.configurationIssue || model.associationIssue || model.schemaIssues?.size) {
           for (const result of model.report.results) unresolved(result.rule_id, `${result.path}: ${result.message}`);
           if (!issues.length) unresolved("SCE-150", "The composed configuration or schemas cannot be interpreted");
+          issues.push(...versions);
           stop();
         }
         return prepareStarters(
@@ -145,13 +165,22 @@ export async function composeSystems(input: ComposeInput): Promise<CompositionRe
         );
       },
     });
-    return { sources: sources.map((source) => source.source), collisions, exclusions, settings, ...published };
+    return {
+      sources: sources.map((source) => source.source),
+      collisions,
+      exclusions,
+      settings,
+      left_out_templates: followsLine02(config.specification_version) ? leftOut : [],
+      ...published,
+    };
   } catch (error) {
-    if (error instanceof MaterializationError) throw new CompositionError([{ rule: error.rule, message: error.message.slice(error.rule.length + 2) }]);
+    if (error instanceof MaterializationError)
+      throw new CompositionError([{ rule: error.rule, message: error.message.slice(error.rule.length + 2) }, ...versions]);
     // A failure of the disk is not a finding about the sources.
     if (!(error instanceof NonconformingError)) throw error;
     throw new CompositionError([
       { rule: "SCE-150", message: `The composed collection does not conform: ${error instanceof Error ? error.message : String(error)}` },
+      ...versions,
     ]);
   }
 }
@@ -246,6 +275,11 @@ function mergeConfiguration(
     config[key] = value;
     if (declared.length < sources.length) settings.push({ setting: key, value, declared_by: declared.map(({ name }) => name) });
   }
+  // The collection declares its own version, and nothing that a source brings is newer (SCE-67, FND-96).
+  config.specification_version = highestVersion(sources.map((source) => source.config.specification_version));
+  const newest = sources.filter((source) => source.config.specification_version === config.specification_version);
+  if (newest.length < sources.length)
+    settings.push({ setting: "specification_version", value: config.specification_version, declared_by: newest.map(({ name }) => name) });
   const directory = declaring("metadata_directory")[0];
   if (directory) config.metadata_directory = directory.config.metadata_directory;
   config.name = input.collectionName;
@@ -266,17 +300,29 @@ export interface Contribution {
 /** The files of one source at their place in the composed collection. */
 export function contributedFiles(source: Source, metadataDirectory: string, unresolved: Unresolved): Contribution[] {
   const contributions: Contribution[] = [];
+  const attributed = new Map<string, Buffer>();
+  const attribute = (path: string, content: Buffer) => {
+    const other = attributed.get(path);
+    // A folder `licenses` at the root of a source, and the one in its metadata directory, have one place.
+    if (other && !other.equals(content)) unresolved("SCE-193", `${source.name} has two different license files for ${path}; rename one of them`);
+    if (!other) contributions.push({ path, content, body: "" });
+    attributed.set(path, content);
+  };
   const licenses = `${metadataDirectory}/licenses/${source.name}`;
   for (const [original, content] of source.files) {
     if (!original.startsWith(`${source.metadataDirectory}/`)) {
-      contributions.push({ path: `${licenses}/${nfc(original)}`, content, body: "" });
+      attribute(`${licenses}/${nfc(original)}`, content);
       continue;
     }
     const inner = nfc(original.slice(source.metadataDirectory.length + 1));
     // The change history of one source does not describe the composition (SCE-69).
     if (inner === "history.md") continue;
     // A composed source carries the licenses of its own sources; they must not pass for those of a source here.
-    const path = inner.startsWith("licenses/") ? `${licenses}/${inner}` : `${metadataDirectory}/${inner}`;
+    if (inner.startsWith("licenses/")) {
+      attribute(`${licenses}/${inner}`, content);
+      continue;
+    }
+    const path = `${metadataDirectory}/${inner}`;
     const folder = governedFolder(inner);
     if (!folder) {
       contributions.push({ path, content, body: "" });
@@ -316,15 +362,54 @@ export function disputedKeys(versions: { data?: Data }[]): string[] {
   return [...disputed];
 }
 
-function mergeFiles(sources: Source[], metadataDirectory: string, collisions: Collision[], unresolved: Unresolved): Map<string, Entry> {
+/** The note type that a schema path declares. */
+export const typeOf = (path: string, metadataDirectory: string): string | undefined =>
+  posix.dirname(path) === `${metadataDirectory}/schemas` && path.endsWith(".md") ? posix.basename(path, ".md") : undefined;
+/** The conventional path of the template of a type. */
+export const templateOf = (type: string, metadataDirectory: string): string => `${metadataDirectory}/templates/${type}.md`;
+
+/**
+ * The templates that take no part in the merge under line 0.2 (SCE-188): a source wrote
+ * its template for its own schema, so it goes when a different schema wins.
+ */
+export function leftOutTemplates<T extends { winner: string }>(
+  versions: ReadonlyMap<string, readonly T[]>,
+  metadataDirectory: string,
+  same: (left: T, right: T) => boolean,
+): LeftOutTemplate[] {
+  const leftOut: LeftOutTemplate[] = [];
+  for (const [path, schemas] of versions) {
+    const type = typeOf(path, metadataDirectory);
+    const templates = type === undefined ? undefined : versions.get(templateOf(type, metadataDirectory));
+    if (!templates) continue;
+    const winning = schemas.at(-1)!;
+    const replaced = schemas.filter((schema) => !same(schema, winning)).map(({ winner }) => winner);
+    const names = templates.map(({ winner }) => winner).filter((name) => replaced.includes(name));
+    if (names.length) leftOut.push({ path: templateOf(type!, metadataDirectory), note_type: type!, sources: names, replaced_by: winning.winner });
+  }
+  return leftOut;
+}
+
+function mergeFiles(
+  sources: Source[],
+  metadataDirectory: string,
+  leaves: boolean,
+  collisions: Collision[],
+  unresolved: Unresolved,
+): { files: Map<string, Entry>; leftOut: LeftOutTemplate[] } {
   const contributions = new Map<string, Entry[]>();
   for (const source of sources)
     for (const { path, content, data, body } of contributedFiles(source, metadataDirectory, unresolved))
       contributions.set(path, [...(contributions.get(path) ?? []), { path, content, data, body, winner: source.name, same: [] }]);
+  const equal = (left: Entry, right: Entry) => left.content.equals(right.content) || (left.data !== undefined && sameButVersion(left.content, right.content));
+  const leftOut = leftOutTemplates(contributions, metadataDirectory, equal);
   const files = new Map<string, Entry>();
-  for (const [path, entries] of contributions) {
-    const winner = entries.at(-1)!;
-    winner.same = entries.filter((entry) => entry.content.equals(winner.content)).map((entry) => entry.winner);
+  for (const [path, all] of contributions) {
+    const absent = (leaves && leftOut.find((template) => template.path === path)?.sources) || [];
+    const entries = all.filter((entry) => !absent.includes(entry.winner));
+    const winner = entries.at(-1);
+    if (!winner) continue;
+    winner.same = entries.filter((entry) => equal(entry, winner)).map((entry) => entry.winner);
     files.set(path, winner);
     if (entries.length < 2) continue;
     // Any two sources can disagree, also when a third one replaces both (SCE-165).
@@ -339,11 +424,11 @@ function mergeFiles(sources: Source[], metadataDirectory: string, collisions: Co
       artifact: path,
       sources: entries.map((entry) => entry.winner),
       winner: winner.winner,
-      identical: winner.same.length === entries.length,
+      identical: entries.every((entry) => entry.content.equals(winner.content)),
       ...(lost.size ? { lost_vendor_keys: [...lost] } : {}),
     });
   }
-  return files;
+  return { files, leftOut };
 }
 
 export const serialize = (folder: string, data: Data | undefined, body: string) =>
@@ -381,18 +466,43 @@ export function schemasOf(files: Map<string, Entry>, metadataDirectory: string):
 
 /**
  * Templates merge by path, apart from the schemas (SCE-56). A type or a starter
- * note must not end with a template that another source wrote for something else
- * (DeveloPassion/TypedMarkSpecification#207).
+ * note must not end with a template that another source wrote for something else,
+ * and must not name one that the merge leaves out (SCE-190, SCE-195). Under line 0.1
+ * nothing is left out; `raise` then names what to raise to 0.2.0 as the way out.
  */
-export function checkTemplates(files: Map<string, Entry>, notes: ScaffoldNote[], metadataDirectory: string, unresolved: Unresolved): void {
-  const schemas = schemasOf(files, metadataDirectory);
-  const template = (name: string) =>
-    files.get(
-      `${metadataDirectory}/templates/${nfc(name)
-        .split("/")
-        .filter((part) => part && part !== ".")
-        .join("/")}`,
+export function checkTemplates(
+  files: Map<string, Entry>,
+  notes: ScaffoldNote[],
+  metadataDirectory: string,
+  unresolved: Unresolved,
+  leftOut: readonly LeftOutTemplate[] = [],
+  raise?: string,
+): void {
+  const mismatch = (message: string, path: string) =>
+    unresolved(
+      raise ? "SCE-56" : "SCE-195",
+      raise && leftOut.some((template) => template.path === path)
+        ? `${message}; specification 0.2.0 leaves that template out, so raise ${raise} to 0.2.0 with the upgrade command first`
+        : message,
     );
+  const schemas = schemasOf(files, metadataDirectory);
+  const pathOf = (name: string) =>
+    `${metadataDirectory}/templates/${nfc(name)
+      .split("/")
+      .filter((part) => part && part !== ".")
+      .join("/")}`;
+  const template = (name: string) => files.get(pathOf(name));
+  const names = (owner: string, name: unknown) => {
+    if (typeof name !== "string" || template(name)) return;
+    const absent = leftOut.find(({ path }) => path === pathOf(name));
+    if (absent)
+      unresolved(
+        "SCE-190",
+        `${owner} names the template ${absent.path} of ${list(absent.sources)}, which is left out, because ${absent.replaced_by} has another schema for ${absent.note_type}`,
+      );
+  };
+  for (const [type, schema] of schemas) names(`The type ${type}`, schema.data!.template?.file);
+  for (const { entry } of notes) names(`The starter note ${entry.path}`, entry.from_template);
   for (const [type, schema] of schemas) {
     if (schema.data!.abstract === true) continue;
     // The template belongs with the schema that names it, or with the type itself.
@@ -406,12 +516,12 @@ export function checkTemplates(files: Map<string, Entry>, notes: ScaffoldNote[],
     }
     const used = template(owner.data!.template?.file ?? `${type}.md`);
     if (used && !used.same.some((name) => owner.same.includes(name)))
-      unresolved("SCE-56", `The type ${type} comes from ${owner.winner}, but its template ${used.path} comes from ${used.winner}`);
+      mismatch(`The type ${type} comes from ${owner.winner}, but its template ${used.path} comes from ${used.winner}`, used.path);
   }
   for (const { source, entry } of notes) {
     const used = typeof entry.from_template === "string" ? template(entry.from_template) : undefined;
     if (used && !used.same.includes(source))
-      unresolved("SCE-56", `The starter note ${entry.path} comes from ${source}, but its template ${used.path} comes from ${used.winner}`);
+      mismatch(`The starter note ${entry.path} comes from ${source}, but its template ${used.path} comes from ${used.winner}`, used.path);
   }
 }
 

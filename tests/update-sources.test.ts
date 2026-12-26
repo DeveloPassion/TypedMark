@@ -3,12 +3,10 @@ import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getCapabilities } from "../src/adapter";
 import { type AddOptions, planAddition } from "../src/add-system";
-import { composeSystems } from "../src/compose";
 import { parseMarkdown } from "../src/frontmatter";
-import { instantiateSystem } from "../src/system";
 import { applyUpdate, planUpdate, type UpdateOptions } from "../src/update";
 import { validateCollection } from "../src/validator";
-import { folder, propertySet, REUSE, system, type } from "./compose-fixture";
+import { composed, folder, instantiated, propertySet, release, REUSE, type } from "./compose-fixture";
 import { read, schemaDirectory, snapshot, write } from "./update-fixture";
 
 const EMAIL = "email: {type: text, nullable: true}";
@@ -17,33 +15,6 @@ const PERSON = ".typedmark/schemas/person.md";
 const data = (root: string, path: string) => parseMarkdown(read(root, path)).data as Record<string, any>;
 const note = (noteType: string, title: string, extra = "") => `---\nnote_type: ${noteType}\ntitle: ${title}\n${extra}---\nText.\n`;
 
-type Options = NonNullable<Parameters<typeof system>[1]>;
-/** A release of a system: the type `name`, the given files, and a history with the given changes after 1.0.0. */
-function release(name: string, options: Options = {}, changes?: string[]): string {
-  const added = Object.entries(options.files ?? {}).flatMap(([path, content]) => {
-    const declared = /schemas\/(.+)\.md$/u.exec(path)?.[1];
-    return content && declared && declared !== name ? [declared] : [];
-  });
-  const base = [name, ...added].flatMap((type) => [`{op: add_note_type, note_type: ${type}}`, `{op: add_field, note_type: ${type}, field: title}`]);
-  const entry = (version: string, list: string[]) =>
-    `  - version: ${version}\n    changes:${list.length ? `\n${list.map((op) => `      - ${op}\n`).join("")}` : " []\n"}`;
-  const history = `---\nspecification_version: 0.1.0\nhistory:\n${entry("1.0.0", base)}${changes ? entry("1.1.0", changes) : ""}---\n`;
-  const root = system(name, { ...options, files: { ".typedmark/history.md": history, ...options.files } });
-  if (changes) write(root, "typedmark.md", read(root, "typedmark.md").replace("version: 1.0.0", "version: 1.1.0"));
-  return root;
-}
-async function instantiated(from: string, files: Record<string, string> = {}): Promise<string> {
-  const root = join(folder(), "mine");
-  await instantiateSystem({ sourceRoot: from, targetRoot: root, collectionName: "mine", schemaDirectory });
-  for (const [path, content] of Object.entries(files)) write(root, path, content);
-  return root;
-}
-async function composed(sources: string[], files: Record<string, string> = {}): Promise<string> {
-  const root = join(folder(), "mine");
-  await composeSystems({ sourceRoots: sources, targetRoot: root, collectionName: "mine", description: "Mine.", schemaDirectory });
-  for (const [path, content] of Object.entries(files)) write(root, path, content);
-  return root;
-}
 function add(root: string, systemRoot: string, options?: AddOptions) {
   const result = planAddition({ collectionRoot: root, systemRoot, schemaDirectory, options });
   expect(result.unresolved).toEqual([]);
@@ -174,6 +145,28 @@ test("a version that the user kept follows its own source", async () => {
   write(root, PERSON, type("person", [EMAIL, "mood: {type: text, nullable: true}"]));
   const other = release("second", { files: { [PERSON]: type("person", [PHONE, EMAIL]) } }, ["{op: add_field, note_type: person, field: email}"]);
   expect(problems(plan(root, second, other, [next]))).toContain(`${PERSON}: Both the collection and the release changed it`);
+});
+
+test("a collection of line 0.1 stops at the template of a replaced schema, and learns the way out (FND-97)", async () => {
+  const template = ".typedmark/templates/person.md";
+  const first = release("first", { files: { [PERSON]: type("person"), [template]: "First\n" } });
+  const second = release("second", { files: { [PERSON]: type("person") } });
+  const next = release("second", { files: { [PERSON]: type("person", [EMAIL]) } }, ["{op: add_field, note_type: person, field: email}"]);
+  const root = await composed([first, second]);
+  const before = snapshot(root);
+  const way = "specification 0.2.0 leaves that template out, so raise the collection to 0.2.0 with the upgrade command first";
+  expect(problems(plan(root, second, next, [first]))).toBe(
+    `SCE-56 The type person comes from second, but its template ${template} comes from first; ${way}; settle it with --replace`,
+  );
+  expect(plan(root, second, next, [first]).left_out_templates).toEqual([]);
+  const third = planAddition({
+    collectionRoot: root,
+    systemRoot: release("third", { files: { [PERSON]: type("person", [PHONE]) } }),
+    schemaDirectory,
+    options: { take: [PERSON] },
+  });
+  expect(third.unresolved.map(({ message }) => message).join()).toContain(way);
+  expect(snapshot(root)).toEqual(before);
 });
 
 test("a schema that would come from another source waits for a choice (SCE-117, SCE-156)", async () => {

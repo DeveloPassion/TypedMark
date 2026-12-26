@@ -1,6 +1,18 @@
-import { basename, dirname } from "node:path";
 import { readArtifact, sameData, type Data } from "./canonical";
-import { contributedFiles, disputedKeys, governedFolder, listEntries, nfc, serialize, type Source, type Unresolved } from "./compose";
+import {
+  contributedFiles,
+  disputedKeys,
+  governedFolder,
+  leftOutTemplates,
+  listEntries,
+  nfc,
+  serialize,
+  typeOf,
+  type LeftOutTemplate,
+  type Source,
+  type Unresolved,
+} from "./compose";
+import { sameButVersion } from "./version-merge";
 
 /** One governed or license file of a composed state, before the default property sets are scoped. */
 export interface StateFile {
@@ -24,8 +36,10 @@ export interface StateFile {
 /** What a collection holds when nobody changed it: its sources, merged in order (SCE-73). */
 export interface State {
   files: Map<string, StateFile>;
-  /** Every version of a file, in the order of the sources. */
+  /** Every version of a file, in the order of the sources, with the templates that are left out. */
   versions: Map<string, StateFile[]>;
+  /** The templates that line 0.2 leaves out (SCE-188); under line 0.1 they are still in `files`. */
+  leftOut: LeftOutTemplate[];
   sources: Source[];
   defaults: string[];
 }
@@ -35,15 +49,20 @@ export interface State {
  * the collection was instantiated: its files keep their bytes and their place.
  * Two sources that disagree are no error here, because the collection settled it.
  */
-export function composeState(sources: Source[], rooted: string | undefined, metadataDirectory: string, unresolved: Unresolved): State {
+export function composeState(sources: Source[], rooted: string | undefined, metadataDirectory: string, leaves: boolean, unresolved: Unresolved): State {
   const versions = new Map<string, StateFile[]>();
   for (const source of sources)
     for (const file of source.name === rooted ? instantiatedFiles(source, metadataDirectory) : composedFiles(source, metadataDirectory, unresolved))
       versions.set(file.path, [...(versions.get(file.path) ?? []), file]);
+  const same = (left: StateFile, right: StateFile) => left === right || left.forms.some((form) => right.forms.some((other) => sameButVersion(form, other)));
+  const leftOut = leftOutTemplates(versions, metadataDirectory, same);
   const files = new Map<string, StateFile>();
-  for (const [path, all] of versions) {
-    const winner = all.at(-1)!;
-    const equal = all.filter((file) => file === winner || file.forms.some((form) => winner.forms.some((other) => sameText(form, other))));
+  for (const [path, every] of versions) {
+    const absent = (leaves && leftOut.find((template) => template.path === path)?.sources) || [];
+    const all = every.filter((file) => !absent.includes(file.winner));
+    const winner = all.at(-1);
+    if (!winner) continue;
+    const equal = all.filter((file) => same(file, winner));
     const vendor = disputedKeys(all);
     const lost = [...new Set(all.flatMap((file) => Object.keys(file.data ?? {})))].filter(
       (key) => key.startsWith("x_") && !Object.hasOwn(winner.data ?? {}, key),
@@ -53,25 +72,17 @@ export function composeState(sources: Source[], rooted: string | undefined, meta
   const own = (source: Source): string[] => source.config.default_property_sets ?? [];
   const defaults = [...new Set(sources.flatMap(own))];
   for (const [path, all] of versions)
-    for (const file of [...all, files.get(path)!]) {
+    for (const file of [...all, ...(files.has(path) ? [files.get(path)!] : [])]) {
       if (typeOf(path, metadataDirectory) === undefined || !file.data || file.data.abstract === true) continue;
       // Sources that bring the same schema all contribute it, so the defaults of each apply.
       const theirs = sources.filter(({ name }) => name === file.winner || file.same.includes(name)).flatMap(own);
       const excluded = excludedSets(file.data);
       file.scoped = defaults.filter((set) => !theirs.includes(set) && !excluded.includes(set));
     }
-  return { files, versions, sources, defaults };
+  return { files, versions, leftOut, sources, defaults };
 }
 
-/** The note type that a schema path declares. */
-export const typeOf = (path: string, metadataDirectory: string): string | undefined =>
-  dirname(path) === `${metadataDirectory}/schemas` && path.endsWith(".md") ? basename(path, ".md") : undefined;
 export const excludedSets = (data: Data | undefined): string[] => (Array.isArray(data?.exclude_property_sets) ? data.exclude_property_sets : []);
-/** A checkout can change line endings; that is not a change. */
-export const sameText = (left: Buffer, right: Buffer): boolean => {
-  const lines = (content: Buffer) => content.toString("latin1").replace(/\r\n/gu, "\n");
-  return left.equals(right) || lines(left) === lines(right);
-};
 
 function instantiatedFiles(source: Source, metadataDirectory: string): StateFile[] {
   return [...source.files].map(([original, content]) => {

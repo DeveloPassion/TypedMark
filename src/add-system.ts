@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { plainData, readArtifact, sameData, type Data } from "./canonical";
 import type { CollectionModel } from "./collection-model";
@@ -14,7 +14,9 @@ import {
   NOT_INHERITED,
   schemasOf,
   serialize,
+  templateOf,
   type Entry,
+  type LeftOutTemplate,
   type Source,
   type Unresolved,
 } from "./compose";
@@ -45,6 +47,7 @@ import {
   type Files,
   type UpdatePlan,
 } from "./update";
+import { declaredVersion, followsLine02, newerVersion, sameButVersion, sameText } from "./version-merge";
 
 export interface AddOptions {
   /** Paths where the collection stays as it is: its version wins, or the new part stays out. */
@@ -64,11 +67,13 @@ export interface AddPlan extends Pick<UpdatePlan, "warnings" | "files" | "remove
   /** Governed files, and `typedmark.md#key` entries with the value that now applies to every note (SCE-68). */
   artifacts: Array<{
     path: string;
-    action: "add" | "identical" | "keep" | "replace" | "reviewed" | "conflict";
+    action: "add" | "identical" | "keep" | "replace" | "remove" | "reviewed" | "conflict";
     value?: unknown;
     /** Vendor keys that only the version left out has (EXT-27). */
     lost_vendor_keys?: string[];
   }>;
+  /** Templates that go with the schema that the system replaces (SCE-188, SCE-189). */
+  left_out_templates: LeftOutTemplate[];
   /** Default property sets kept away from the types of the other side (SCE-61, SCE-63). */
   exclusions: Array<{ note_type: string; property_set: string; default_of: string }>;
   /** Automation rules of the system; they now see every note (SCE-145). */
@@ -86,6 +91,12 @@ export interface AddPlan extends Pick<UpdatePlan, "warnings" | "files" | "remove
 const COLLECTION = "the collection";
 const same = sameData;
 type Settle = (path: string, present: boolean, detail?: Pick<AddPlan["artifacts"][number], "value" | "lost_vendor_keys">) => boolean;
+interface Choices {
+  settle: Settle;
+  /** Whether the template of a type whose schema the system replaces goes; undefined when nobody chose. */
+  leaves(path: string, type: string): boolean | undefined;
+  finish(): void;
+}
 
 /**
  * Plan adding a system to a collection that exists, as its last source
@@ -98,6 +109,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
   const plan: AddPlan = {
     system: { name: "", version: "" },
     artifacts: [],
+    left_out_templates: [],
     exclusions: [],
     automations: [],
     tagged: [],
@@ -126,7 +138,8 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
   }
   plan.system = system.source;
 
-  return readStableCollection(
+  let lines: [string, string] | undefined;
+  const planned = readStableCollection(
     collectionRoot,
     (stage, info) => {
       const read = stageReader(stage, schemaDirectory, info.blockedPaths);
@@ -145,9 +158,12 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       checkSource(local, system, metadataDirectory, unresolved);
       if (open()) return plan;
 
-      const { settle, finish } = choices(system.name, options, plan, unresolved);
+      lines = [String(local.specification_version), String(system.config.specification_version)];
+      const { settle, leaves, finish } = choices(system.name, options, plan, unresolved);
       const changes = mergeConfiguration(local, system.config, system.name, settle, plan, unresolved);
       const entries = mergeFiles(original, system, metadataDirectory, options, settle, plan, unresolved);
+      const outdated = replacedTemplates(original, entries, system, metadataDirectory, plan);
+      const removed = followsLine02(lines[0]) ? leaveOutTemplates(outdated, entries, leaves, plan) : [];
       finish();
       const scaffold: Data[] = system.config.scaffold?.notes ?? [];
       // A hidden file is not in the snapshot, so the disk decides.
@@ -165,6 +181,8 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
         starters.map((entry) => ({ source: system.name, entry })),
         metadataDirectory,
         unresolved,
+        followsLine02(lines[0]) ? plan.left_out_templates : outdated,
+        followsLine02(lines[0]) ? undefined : "the collection",
       );
       checkPathCase([...entries.keys(), ...starters.map((entry) => entry.path)], unresolved, original.keys());
       scopeDefaults(entries, local, changes, system, metadataDirectory, options, plan, unresolved);
@@ -179,6 +197,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, content);
       };
+      for (const path of removed) rmSync(join(stage, path), { force: true });
       for (const { path, content } of entries.values()) if (!original.get(path)?.equals(content)) write(path, content);
       editing(CONFIG, unresolved, () =>
         write(CONFIG, editFrontmatter(original.get(CONFIG)!.toString("utf8"), changes, [...Object.keys(system.config), "composition"])),
@@ -237,6 +256,13 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
     },
     { rejectMetadataLinks: true },
   );
+  if (lines && lines[0] !== lines[1] && open()) {
+    const [lower, version] = newerVersion(...lines) ? [system.name, lines[0]] : [COLLECTION, lines[1]];
+    plan.warnings.push(
+      `FND-7 The collection declares specification version ${lines[0]}, and ${system.name} ${lines[1]}; when an open point comes from that, raise ${lower} to ${version} first`,
+    );
+  }
+  return planned;
 }
 
 function checkSource(local: Data, system: Source, metadataDirectory: string, unresolved: Unresolved): void {
@@ -248,7 +274,7 @@ function checkSource(local: Data, system: Source, metadataDirectory: string, unr
 }
 
 /** The decisions of the user, by path. Every one must name something that the system brings. */
-function choices(name: string, options: AddOptions, plan: AddPlan, unresolved: Unresolved): { settle: Settle; finish(): void } {
+function choices(name: string, options: AddOptions, plan: AddPlan, unresolved: Unresolved): Choices {
   const keep = new Set(options.keep?.map(nfc)),
     take = new Set(options.take?.map(nfc)),
     offered = new Set<string>();
@@ -263,6 +289,17 @@ function choices(name: string, options: AddOptions, plan: AddPlan, unresolved: U
       }
       plan.artifacts.push({ path, action: stays ? "keep" : present ? "replace" : "add", ...detail });
       return !stays;
+    },
+    leaves(path, type) {
+      offered.add(path);
+      const [stays, goes] = [keep.has(path), take.has(path)];
+      plan.artifacts.push({ path, action: stays === goes ? "conflict" : stays ? "keep" : "remove" });
+      if (stays !== goes) return goes;
+      unresolved(
+        "SCE-188",
+        `${path}: ${name} replaces the schema of ${type} and brings no template; choose --take to leave this one out, or --keep to use it with the new schema`,
+      );
+      return undefined;
     },
     finish() {
       for (const choice of new Set([...keep, ...take]))
@@ -364,7 +401,10 @@ function mergeFiles(
       const license = path.startsWith(`${metadataDirectory}/licenses/`);
       if (license) plan.artifacts.push({ path, action: "add" });
       if (license || settle(path, false)) entries.set(path, entry);
-    } else if (equal(folder, present.content, content)) {
+    } else if (
+      equal(folder, present.content, content) &&
+      !(options.take?.map(nfc).includes(path) && declaredVersion(present.content) !== declaredVersion(content))
+    ) {
       present.same.push(system.name);
       plan.artifacts.push({ path, action: "identical" });
     } else {
@@ -376,14 +416,44 @@ function mergeFiles(
   return entries;
 }
 
-/** Whether a file of the collection says the same as the canonical file of the system (SCE-71). */
+/** The templates of the collection whose type gets another schema from the system, and none of its templates. */
+function replacedTemplates(original: Files, entries: Map<string, Entry>, system: Source, metadataDirectory: string, plan: AddPlan): LeftOutTemplate[] {
+  const replaced = new Set(plan.artifacts.filter(({ action }) => action === "replace").map(({ path }) => path));
+  return [...schemasOf(entries, metadataDirectory)].flatMap(([type, schema]) => {
+    if (schema.winner !== system.name || !replaced.has(nfc(schema.path)) || equal("schemas", original.get(schema.path)!, schema.content)) return [];
+    const path = templateOf(type, metadataDirectory);
+    const template = entries.get(path);
+    // A template of the system, or a reviewed one, has its own answer.
+    if (!template || template.same.includes(system.name) || plan.artifacts.some((artifact) => artifact.path === path)) return [];
+    return [{ path, note_type: type, sources: [COLLECTION], replaced_by: system.name }];
+  });
+}
+/**
+ * A template belongs with the schema it was written for (SCE-188). The collection does not
+ * record who wrote one, and the user can have changed it, so it goes only on request.
+ * Returns the files that go.
+ */
+function leaveOutTemplates(outdated: LeftOutTemplate[], entries: Map<string, Entry>, leaves: Choices["leaves"], plan: AddPlan): string[] {
+  return outdated.flatMap((leftOut) => {
+    const template = entries.get(leftOut.path)!;
+    if (!leaves(leftOut.path, leftOut.note_type)) {
+      // The answer of the user covers the pair, and an open question needs no second finding.
+      template.same.push(leftOut.replaced_by);
+      return [];
+    }
+    entries.delete(leftOut.path);
+    plan.left_out_templates.push(leftOut);
+    return [template.path];
+  });
+}
+
+/** Whether a file of the collection says the same as the canonical file of the system (SCE-71), each under its own version. */
 function equal(folder: string | undefined, present: Buffer, content: Buffer): boolean {
-  const lines = (bytes: Buffer) => bytes.toString("latin1").replace(/\r\n/gu, "\n");
-  if (lines(present) === lines(content)) return true;
+  if (folder ? sameButVersion(present, content) : sameText(present, content)) return true;
   if (!folder) return false;
   try {
     const { data, body } = readArtifact(present);
-    return serialize(folder, data, body).equals(content);
+    return sameButVersion(serialize(folder, data, body), content);
   } catch {
     return false;
   }
