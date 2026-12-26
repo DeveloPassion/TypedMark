@@ -35,7 +35,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DeveloPassion/TypedMarkSystemsMarketplace
-          ref: 80bc01f8b37438f7dd198db4331d446b1f189a9e
+          ref: d398b46089bb353cd7e2c3dcfbe5e00c055ad434
           path: TypedMarkSystemsMarketplace
 
       - uses: oven-sh/setup-bun@v2
