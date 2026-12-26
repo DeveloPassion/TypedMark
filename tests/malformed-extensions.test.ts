@@ -116,7 +116,7 @@ test("each malformed entry has a separate declaration finding", () => {
 });
 
 test("newer compatible Core does not turn malformed requirements into unsupported versions", () => {
-  const report = run(collection({ specification_version: "0.1.1", extensions: { ...kept, "typedmark:queries": 17 } }));
+  const report = run(collection({ specification_version: "0.1.99", extensions: { ...kept, "typedmark:queries": 17 } }));
   expect(report).toMatchObject({
     evaluation: "incomplete",
     required_extensions: kept,

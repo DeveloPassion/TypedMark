@@ -82,6 +82,18 @@ export function sharedNotes(documents: ReadonlyArray<{ path: string }>): string[
   return [...counts].flatMap(([path, count]) => (count > 1 ? [severalFiles(path, count)] : []));
 }
 
+/** Each logical path that several files have, in order, from the names of the files on the disk (CM-550, CM-622). */
+export function pathsOfSeveralFiles(files: Iterable<string>): string[] {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const name of files) {
+    const path = name.normalize("NFC");
+    if (seen.has(path)) shared.add(path);
+    seen.add(path);
+  }
+  return [...shared].sort();
+}
+
 /** The normalized path that a caller means, such as `A.md` for `./A.md`. Windows takes both separators, and elsewhere a backslash is part of a name. */
 export const logicalPath = (path: string): string => posix.normalize(sep === "\\" ? path.replaceAll("\\", "/") : path).normalize("NFC");
 

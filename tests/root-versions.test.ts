@@ -37,22 +37,22 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-test.each(["0.1.1", "0.1.9007199254740993"])("newer root %s reports the evaluated edition and remains incomplete", (version) => {
+test.each(["0.1.99", "0.1.9007199254740993"])("newer root %s reports the evaluated edition and remains incomplete", (version) => {
   const root = collection({ specification_version: version });
   const before = readFileSync(join(root, "typedmark.md"));
   const report = run(root);
-  expect(report).toMatchObject({ specification_version: "0.1.0", evaluation: "incomplete", valid: false, results: [] });
+  expect(report).toMatchObject({ specification_version: "0.1.2", evaluation: "incomplete", valid: false, results: [] });
   expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
   expect(query(root)).toMatchObject({ evaluation: "incomplete", rows: [{ path: "Note.md" }] });
   expect(readFileSync(join(root, "typedmark.md"))).toEqual(before);
 });
 
-test.each(["0.0.9", "0.2.0", "9.0.0"])("unsupported root %s never claims child interpretation", (version) => {
+test.each(["0.0.9", "0.3.0", "9.0.0"])("unsupported root %s never claims child interpretation", (version) => {
   const root = collection({ specification_version: version, extensions: { "typedmark:reuse": "0.1.0" } });
   const report = run(root);
   expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
   expect(report).toMatchObject({
-    specification_version: "0.1.0",
+    specification_version: "0.2.0",
     evaluation: "incomplete",
     valid: false,
     required_extensions: { "typedmark:reuse": "0.1.0" },
@@ -83,18 +83,18 @@ test.each(["0.1.bad", "9.bad", "0.1.00", "0.1.0\n", "0.1.0+build", null, ["0.1.1
   "malformed root %j cannot become the report edition or an unsupported-version claim",
   ({ version }) => {
     const report = run(collection({ specification_version: version }));
-    expect(report).toMatchObject({ specification_version: "0.1.0", evaluation: "complete", valid: false });
+    expect(report).toMatchObject({ specification_version: "0.2.0", evaluation: "complete", valid: false });
     expect(report.results).toEqual([expect.objectContaining({ code: "invalid_collection_configuration" })]);
     expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
   },
 );
 
-test.each(["0.1.1", "9.0.0", "invalid"])("referenceEdition %s cannot claim unimplemented report semantics", (referenceEdition) => {
+test.each(["0.1.99", "9.0.0", "invalid"])("referenceEdition %s cannot claim unimplemented report semantics", (referenceEdition) => {
   expect(() => validateCollection({ collectionRoot: collection(), schemaDirectory, referenceEdition })).toThrow(RangeError);
 });
 
 test("an explicit implemented report edition does not override a newer root contract", () => {
-  expect(validateCollection({ collectionRoot: collection({ specification_version: "0.1.1" }), schemaDirectory, referenceEdition: "0.1.0" })).toMatchObject({
+  expect(validateCollection({ collectionRoot: collection({ specification_version: "0.1.99" }), schemaDirectory, referenceEdition: "0.1.0" })).toMatchObject({
     specification_version: "0.1.0",
     evaluation: "incomplete",
     valid: false,
@@ -102,7 +102,7 @@ test("an explicit implemented report edition does not override a newer root cont
 });
 
 test("known shape errors under a newer root remain invalid, not unsupported", () => {
-  const root = collection({ specification_version: "0.1.1", metadata_directory: 17 });
+  const root = collection({ specification_version: "0.1.99", metadata_directory: 17 });
   const report = run(root);
   expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
   expect(report).toMatchObject({ evaluation: "incomplete", valid: false, results: [expect.objectContaining({ code: "invalid_collection_configuration" })] });
@@ -121,13 +121,13 @@ test.each(["missing", "unparseable"])("%s root configuration still emits a suppo
   if (kind === "missing") rmSync(join(root, "typedmark.md"));
   else writeFileSync(join(root, "typedmark.md"), "---\nname: [\n---\n");
   const report = run(root);
-  expect(report).toMatchObject({ specification_version: "0.1.0", valid: false });
+  expect(report).toMatchObject({ specification_version: "0.2.0", valid: false });
   expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
 });
 
 test.each([
   { version: "0.1.0", evaluation: "complete", severity: "error", rule: "CM-534" },
-  { version: "0.1.1", evaluation: "incomplete", severity: "warn", rule: "FND-11" },
+  { version: "0.1.99", evaluation: "incomplete", severity: "warn", rule: "FND-11" },
 ])("root structural diagnostics follow the evaluated version: %j", ({ version, evaluation, severity, rule }) => {
   const root = collection({
     specification_version: version,
@@ -136,12 +136,12 @@ test.each([
   });
   const report = run(root);
   expect(report).toMatchObject({
-    specification_version: "0.1.0",
+    specification_version: version === "0.1.0" ? "0.1.0" : "0.1.2",
     evaluation,
     valid: false,
     results: [expect.objectContaining({ code: "unknown_field", severity, rule_id: rule, path: "typedmark.md" })],
   });
-  if (version === "0.1.1") expect(query(root)).toMatchObject({ evaluation: "incomplete", rows: [{ path: "Note.md" }] });
+  if (version === "0.1.99") expect(query(root)).toMatchObject({ evaluation: "incomplete", rows: [{ path: "Note.md" }] });
 });
 
 test("known mapping operands are not unknown keys from rejected schema branches", () => {
@@ -155,7 +155,7 @@ test.each([
   { kind: "folder", folder: "Notes/", note_type: "note", future: true },
   { kind: "fixed", note_type: "note", when: { path: { equals: "Note.md", future: true } } },
 ])("newer known mapping branches tolerate unknown structure with warnings: %j", (mapping) => {
-  const root = collection({ specification_version: "0.1.1", note_type_mappings: [mapping, { kind: "frontmatter_field", field: "note_type" }] });
+  const root = collection({ specification_version: "0.1.99", note_type_mappings: [mapping, { kind: "frontmatter_field", field: "note_type" }] });
   const report = run(root);
   expect(report).toMatchObject({
     evaluation: "incomplete",
@@ -166,7 +166,7 @@ test.each([
 
 test("best-effort projection preserves opaque values and source bytes", () => {
   const root = collection({
-    specification_version: "0.1.1",
+    specification_version: "0.1.99",
     future_key: true,
     x_editor: { future_key: "opaque" },
     note_type_mappings: [
@@ -183,14 +183,14 @@ test("best-effort projection preserves opaque values and source bytes", () => {
 });
 
 test("best-effort projection retains capability-owned declarations for negotiation", () => {
-  const report = run(collection({ specification_version: "0.1.1", future_key: true, default_property_sets: ["shared"] }));
+  const report = run(collection({ specification_version: "0.1.99", future_key: true, default_property_sets: ["shared"] }));
   expect(report.results).toContainEqual(expect.objectContaining({ code: "invalid_extension_declaration", rule_id: "EXT-16", extension: "typedmark:reuse" }));
 });
 
 test("structural projection does not change aliased vendor or literal values", () => {
   const shared = { exists: true, future: "opaque" };
   const root = collection({
-    specification_version: "0.1.1",
+    specification_version: "0.1.99",
     x_editor: shared,
     note_type_mappings: [
       {

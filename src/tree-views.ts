@@ -3,6 +3,8 @@ import type { FieldDefinition } from "./field-values";
 import { admittedBy, parseNoteLink, resolveNoteLink } from "./note-links";
 import { compareUnicodeCodePoints } from "./order";
 import { matchesNoteType } from "./reuse";
+import { components } from "./cycles";
+import { followsLine02 } from "./specification-lines";
 import type { Descriptor, QueryEvaluation } from "./query-engine";
 
 export interface TreeRow {
@@ -19,6 +21,8 @@ export interface TreeOptions {
   context?: "none" | "ancestors";
   /** Resolved parents of a note outside the result, or undefined when it is not a non-deleted managed note (CM-591). */
   contextParents?: (path: string) => string[] | undefined;
+  /** The specification version of the view, which decides the extra root of a cycle (CM-589). */
+  version?: string;
 }
 export type TreeMove = { kind: "set_field"; field: string; value: string | unknown[] } | { kind: "unset_field"; field: string };
 
@@ -38,8 +42,8 @@ export function arrangeTree(rows: TreeRow[], options: TreeOptions = {}): TreeNod
   const parents = new Map<string, string[]>();
   // Parents in the result, plus context ancestors read through the same field (CM-584, CM-591).
   const pending: TreeRow[] = [...rows];
-  while (pending.length) {
-    const { path, parents: targets } = pending.shift()!;
+  for (let next = 0; next < pending.length; next++) {
+    const { path, parents: targets } = pending[next]!;
     const own: string[] = [];
     for (const target of new Set(targets)) {
       if (target === path) continue;
@@ -57,37 +61,67 @@ export function arrangeTree(rows: TreeRow[], options: TreeOptions = {}): TreeNod
     parents.set(path, own);
   }
   const children = new Map<string, string[]>();
-  for (const [child, above] of parents) for (const parent of above) children.set(parent, [...(children.get(parent) ?? []), child]);
-  // A context row sorts at its earliest result-row descendant, before a result row there, then by path (CM-592).
-  const key = (path: string): number => {
-    if (position.has(path)) return position.get(path)!;
-    let earliest = Infinity;
-    const seen = new Set([path]);
-    const queue = [...(children.get(path) ?? [])];
-    while (queue.length) {
-      const next = queue.shift()!;
-      if (seen.has(next)) continue;
-      seen.add(next);
-      if (position.has(next)) earliest = Math.min(earliest, position.get(next)!);
-      queue.push(...(children.get(next) ?? []));
+  for (const [child, above] of parents)
+    for (const parent of above) {
+      const known = children.get(parent);
+      if (known) known.push(child);
+      else children.set(parent, [child]);
     }
-    return earliest;
-  };
+  const climbed = new Set<string>();
+  // A context row sorts at its earliest result-row descendant, before a result row there, then by path (CM-592).
+  const keys = new Map(position);
+  for (const row of rows) {
+    // The first row that reaches a context row from below gives its place, and all rows above it are known then.
+    const above = [...parents.get(row.path)!];
+    for (let next = above.pop(); next !== undefined; next = above.pop()) {
+      if (climbed.has(next)) continue;
+      climbed.add(next);
+      if (!keys.has(next)) keys.set(next, position.get(row.path)!);
+      above.push(...parents.get(next)!);
+    }
+  }
   const order = (left: string, right: string) =>
-    key(left) - key(right) || Number(position.has(left)) - Number(position.has(right)) || compareUnicodeCodePoints(left, right);
+    keys.get(left)! - keys.get(right)! || Number(position.has(left)) - Number(position.has(right)) || compareUnicodeCodePoints(left, right);
+  for (const below of children.values()) below.sort(order);
   const placed = new Set<string>();
-  // Every parent gets an occurrence; a row never repeats on its own path (CM-587, CM-588).
-  const expand = (path: string, trail: Set<string>): TreeNode => {
-    placed.add(path);
-    const below = (children.get(path) ?? []).filter((child) => !trail.has(child)).sort(order);
-    return { path, context: context.has(path), children: below.map((child) => expand(child, new Set([...trail, child]))) };
+  // Every parent gets an occurrence; a row never repeats on its own path (CM-587, CM-588). A long chain must not end the call stack.
+  const expand = (root: string): TreeNode => {
+    const trail = new Set<string>();
+    const node = (path: string): TreeNode => {
+      placed.add(path);
+      trail.add(path);
+      return { path, context: context.has(path), children: [] };
+    };
+    const top = node(root);
+    const open = [{ node: top, next: 0 }];
+    while (open.length) {
+      const frame = open[open.length - 1]!;
+      const child = children.get(frame.node.path)?.[frame.next++];
+      if (child === undefined) {
+        trail.delete(frame.node.path);
+        open.pop();
+      } else if (!trail.has(child)) {
+        const below = node(child);
+        frame.node.children.push(below);
+        open.push({ node: below, next: 0 });
+      }
+    }
+    return top;
   };
   const forest = [...parents.keys()]
     .filter((path) => parents.get(path)!.length === 0)
     .sort(order)
-    .map((root) => expand(root, new Set([root])));
-  // Rows only reachable through a cycle start further roots, in query order (CM-589).
-  for (const row of rows) if (!placed.has(row.path)) forest.push(expand(row.path, new Set([row.path])));
+    .map(expand);
+  if (followsLine02(options.version)) {
+    // A row is an ancestor of each of its own ancestors when nothing above its cycle is outside of it. Such a cycle
+    // appears nowhere and gives one root, its first row, and that root leaves the other cycles as they are (CM-589).
+    const roots = components(parents.keys(), (path) => parents.get(path)!).flatMap((cycle) => {
+      const members = new Set(cycle);
+      if (cycle.length < 2 || !cycle.every((path) => parents.get(path)!.every((parent) => members.has(parent)))) return [];
+      return [cycle.reduce((first, path) => (order(path, first) < 0 ? path : first))];
+    });
+    for (const root of roots.sort(order)) forest.push(expand(root));
+  } else for (const row of rows) if (!placed.has(row.path)) forest.push(expand(row.path));
   return forest;
 }
 
@@ -131,6 +165,8 @@ export function viewTree(
     });
   const rows = evaluation.paths.map((path, index) => ({ path, parents: resolved(path, evaluation.result.rows[index]![tree.parent]) }));
   return arrangeTree(rows, {
+    // A view, its query, and its dataset have one version (CM-420, CM-521).
+    version: query.specification_version,
     context: tree.context,
     contextParents: (path) => {
       const note = notes.get(path);

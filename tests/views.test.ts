@@ -202,7 +202,7 @@ test("reports an unavailable reused model without inventing invalid dataset fiel
 
 test("marks best-effort artifacts incomplete even when their shape fails first", () => {
   const root = collection();
-  write(root, ".typedmark/datasets/notes.md", { ...dataset, specification_version: "0.1.1", description: undefined });
+  write(root, ".typedmark/datasets/notes.md", { ...dataset, specification_version: "0.1.99", description: undefined });
   const report = run(root);
   expect(report.evaluation).toBe("incomplete");
   expect(report.results).toContainEqual(expect.objectContaining({ code: "invalid_dataset", rule_id: "CM-499" }));
@@ -231,7 +231,7 @@ test.each(["0.2.bad", "0.1.bad"])("treats malformed owner version %s as invalid 
 
 test("reports an independently known query/owner version mismatch before compatibility negotiation", () => {
   const root = collection();
-  write(root, ".typedmark/datasets/notes.md", { ...dataset, query: { ...query, specification_version: "0.2.0" } });
+  write(root, ".typedmark/datasets/notes.md", { ...dataset, query: { ...query, specification_version: "0.3.0" } });
   expect(run(root).results).toContainEqual(expect.objectContaining({ code: "invalid_dataset", rule_id: "CM-506" }));
 });
 

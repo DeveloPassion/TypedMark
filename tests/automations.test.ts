@@ -89,7 +89,7 @@ test("undeclared artifact/default uses and explicitly disabled evaluation remain
 
 test("unavailable model dependencies do not turn automation artifacts into invalid data", () => {
   const root = collection();
-  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.2.0", future_key: true });
+  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.3.0", future_key: true });
   const report = run(root);
   expect(report.evaluation).toBe("incomplete");
   expect(report.evaluated_extensions).not.toHaveProperty("typedmark:automation");
@@ -104,7 +104,7 @@ test("unknown and missing artifact shape fields produce the right categories", (
   expect(run(root).results).toContainEqual(expect.objectContaining({ code: "invalid_automation", rule_id: "CM-243" }));
 });
 
-test.each(["0.1.0", "0.1.1"])("nested unknown automation keys use %s reporting policy", (specification_version) => {
+test.each(["0.1.0", "0.1.99"])("nested unknown automation keys use %s reporting policy", (specification_version) => {
   const root = collection();
   write(root, ".typedmark/automations/rule.md", {
     ...rule,
@@ -121,7 +121,7 @@ test.each(["0.1.0", "0.1.1"])("nested unknown automation keys use %s reporting p
     }),
   );
   expect(report.results.some((finding) => finding.code === "invalid_automation")).toBe(false);
-  if (specification_version === "0.1.1") expect(report.evaluation).toBe("incomplete");
+  if (specification_version === "0.1.99") expect(report.evaluation).toBe("incomplete");
 });
 
 test("list-item actions and only_if_empty are accepted artifact shapes", () => {

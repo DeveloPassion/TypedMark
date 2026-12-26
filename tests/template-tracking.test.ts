@@ -153,7 +153,7 @@ test("an invalid receipt does not hide drift for another structurally valid iden
 
 test("unavailable schema versions and missing explicit templates never become removal drift", () => {
   const root = collection();
-  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.2.0", future_key: true });
+  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.3.0", future_key: true });
   const unsupported = run(root);
   expect(unsupported.evaluation).toBe("incomplete");
   expect(unsupported.evaluated_extensions).not.toHaveProperty("typedmark:template-tracking");
@@ -164,7 +164,7 @@ test("unavailable schema versions and missing explicit templates never become re
 
 test("future compatible receipt metadata warns without invalidating a known baseline", () => {
   const root = collection("Baseline", "Baseline", { guidance: { baseline: regionDigest("Baseline"), future: true } });
-  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.1.1", storage: { folder_pattern: "", note_name_pattern: "{title}" } });
+  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.1.99", storage: { folder_pattern: "", note_name_pattern: "{title}" } });
   const report = run(root);
   expect(report.evaluation).toBe("incomplete");
   expect(report.results).toContainEqual(expect.objectContaining({ code: "unknown_field", severity: "warn", rule_id: "FND-11" }));

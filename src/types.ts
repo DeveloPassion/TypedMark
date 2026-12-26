@@ -53,7 +53,7 @@ export interface AdapterCapabilities {
 export interface ValidateCollectionInput {
   collectionRoot: string;
   schemaDirectory: string;
-  /** Requested report edition; only the implemented 0.1.0 edition is accepted. */
+  /** The edition that a report names when typedmark.md declares a newer version of its line, or nothing usable. It overrides no declared version. */
   referenceEdition?: string;
   mode?: ValidationMode;
   supportedExtensions?: ExtensionMap;

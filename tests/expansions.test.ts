@@ -141,7 +141,7 @@ test("source references do not read object prototypes", () => {
   const root = collection();
   write(root, "Untyped.md", {}, expansion({ kind: "self_field", field: "constructor" }, ""));
   expect(run(root)).toMatchObject({ valid: true, results: [] });
-  write(root, "typedmark.md", { ...version, specification_version: "0.1.1", name: "expansions", extensions });
+  write(root, "typedmark.md", { ...version, specification_version: "0.1.99", name: "expansions", extensions });
   write(root, "Untyped.md", {}, expansion({ kind: "constructor" }, ""));
   expect(run(root).results).toContainEqual(expect.objectContaining({ code: "invalid_expansion" }));
 });
@@ -194,7 +194,7 @@ test.each(["query", "view"])("heterogeneous %s columns retain each row's numeric
 test.each(["once", "template"])("static query versions remain checked for %s without evaluating values", (mode) => {
   const root = collection();
   const body = expansion(
-    { kind: "query", query: { ...query, specification_version: "0.1.1" }, column: "summary" },
+    { kind: "query", query: { ...query, specification_version: "0.1.99" }, column: "summary" },
     "",
     mode === "template" ? { state: "pending" } : { mode },
   );
@@ -204,7 +204,7 @@ test.each(["once", "template"])("static query versions remain checked for %s wit
 
 test.each(["descriptor", "source", "render"])("future patch %s keys warn during incomplete best-effort evaluation", (location) => {
   const root = collection();
-  write(root, "typedmark.md", { ...version, specification_version: "0.1.1", name: "expansions", extensions });
+  write(root, "typedmark.md", { ...version, specification_version: "0.1.99", name: "expansions", extensions });
   write(
     root,
     "Untyped.md",
@@ -243,11 +243,15 @@ test("path-associated notes inherit schema versions even when frontmatter is inv
     extensions,
     note_type_mappings: [{ kind: "fixed", note_type: "note", when: { path: { under: "notes/" } } }],
   });
-  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.1.1", storage: { folder_pattern: "notes", note_name_pattern: "{title}" } });
+  write(root, ".typedmark/schemas/note.md", {
+    ...version,
+    specification_version: "0.1.99",
+    storage: { folder_pattern: "notes", note_name_pattern: "{title}" },
+  });
   mkdirSync(join(root, "notes"));
   writeFileSync(
     join(root, "notes/Broken.md"),
-    "---\nbad: [\n---\n" + expansion({ kind: "query", query: { ...query, specification_version: "0.1.1" }, column: "summary" }, "", { mode: "once" }),
+    "---\nbad: [\n---\n" + expansion({ kind: "query", query: { ...query, specification_version: "0.1.99" }, column: "summary" }, "", { mode: "once" }),
   );
   const report = run(root);
   expect(report.results).toContainEqual(expect.objectContaining({ code: "invalid_note_frontmatter" }));
@@ -256,7 +260,7 @@ test("path-associated notes inherit schema versions even when frontmatter is inv
 
 test("unsupported transitive dataset versions remain unavailable rather than missing", () => {
   const root = collection();
-  write(root, ".typedmark/datasets/future.md", { ...version, specification_version: "0.2.0", dataset: "future", future_key: true });
+  write(root, ".typedmark/datasets/future.md", { ...version, specification_version: "0.3.0", dataset: "future", future_key: true });
   write(root, ".typedmark/views/future.md", {
     ...version,
     view: "future",

@@ -2,10 +2,11 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
+import { addedFindings, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
-import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
+import { linkTo, silenced, planInverse, type InversePlan } from "./inverse-links";
 import type { FieldDefinition } from "./field-values";
 import { digest, interruption, message, WORK, writeFiles } from "./journal";
 import { admittedBy, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
@@ -92,8 +93,8 @@ function keyLines(lines: readonly string[]): Map<number, KeyLine> {
   return keys;
 }
 
-/** The frontmatter block of a note, as lines that are not interpreted yet. */
-function locate(text: string): { split: SplitNote; lines: Array<{ text: string; end: number }> } | undefined {
+/** The frontmatter block of a note, as lines that are not interpreted yet. `end` counts from behind a byte-order mark. */
+export function locate(text: string): { split: SplitNote; lines: Array<{ text: string; end: number }> } | undefined {
   const bom = text.startsWith("﻿") ? "﻿" : "";
   const rest = text.slice(bom.length);
   const opening = /^---(\r\n|\r|\n)/u.exec(rest);
@@ -618,7 +619,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     const [old, next] = [refiled(managed, managed.values), refiled(managed, valuesOf(managed))];
     if (old === next || path === request.path) continue;
     refiling.add(path);
-    if (next === undefined && conformed.get(path) && !lowered(model, "path"))
+    if (next === undefined && conformed.get(path) && !silenced(model, "path"))
       unresolved("NTS-130", `${path}: its place in the collection depends on ${[...inverse!.changes.get(path)!.keys()].join(", ")}`);
   }
   // Whether a managed note at `path` sits in its own folder under the contract `values` select (NTS-198).
@@ -848,6 +849,13 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     }
     if (target !== candidate.path) plan.removed.push(candidate.path);
     if (rewrites) plan.rewrites.push({ path: target, links: rewrites });
+  }
+  // The change of the other side can also break a rule that only a whole validation knows, such as a condition (ER-26).
+  if (inverse?.changes.size && !plan.unresolved.length) {
+    const restored = note!.values.deleted === true;
+    const next = readCollectionModel({ collectionRoot, schemaDirectory }, { planned: plannedFiles(plan) }).report.results;
+    for (const { path, rule_id, code, message: text } of addedFindings(plan.before, next, plan.moves))
+      if (path !== request.path && !(restored && code === "inverse_mismatch")) unresolved(rule_id, `${path}: ${text}`);
   }
   if (plan.unresolved.length) {
     plan.files = [];

@@ -58,6 +58,8 @@ export function parseBodyRegions(body: string, kind: Kind) {
   const open: Array<{ line: number; descriptor?: { id?: unknown } }> = [];
   const ids = new Set<string>();
   const enclosing = new Set<string>();
+  /** Each start marker whose descriptor can be read, also in a region that breaks a rule. */
+  const starts: Array<{ line: number; descriptor: unknown }> = [];
   const rule = rules[kind];
   const startPattern = new RegExp(`^ {0,3}<!-- typedmark:${kind} (\\{.*\\}) -->(?![\\s\\S])`, "u");
   const endPattern = new RegExp(`^ {0,3}<!-- /typedmark:${kind} -->(?![\\s\\S])`, "u");
@@ -96,6 +98,7 @@ export function parseBodyRegions(body: string, kind: Kind) {
         fail(rule.start, "Region descriptor is not a JSON object");
         continue;
       }
+      starts.push({ line, descriptor: entry.descriptor });
       const id = entry.descriptor?.id;
       nest(id);
       if (typeof id === "string") {
@@ -119,5 +122,5 @@ export function parseBodyRegions(body: string, kind: Kind) {
     fail(rule.unmatchedStart, "Region start marker has no closing marker", entry.descriptor?.id);
     ranges.push({ line: entry.line, endLine: lines.length });
   }
-  return { used, regions, ranges, failures, enclosing };
+  return { used, regions, ranges, failures, enclosing, starts };
 }

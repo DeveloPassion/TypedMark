@@ -5,6 +5,7 @@ import { expansionSources, ExpansionError, validatePendingSource, validateSource
 import { NoteLinkError } from "./note-links";
 import { QueryError } from "./query-engine";
 import type { SchemaRegistry } from "./schema-registry";
+import { isImplementedLine, isImplementedVersion } from "./specification-lines";
 import { newerQuery, type TabularSource } from "./views";
 import type { ValidationResult } from "./types";
 
@@ -48,12 +49,12 @@ export function validateExpansions(model: CollectionModel, registry: SchemaRegis
       if (model.report.evaluated_extensions["typedmark:queries"]) blocked.add("typedmark:queries");
       continue;
     }
-    if (!String(version).startsWith("0.1.")) {
+    if (!isImplementedLine(version)) {
       incomplete = true;
       blocked.add("typedmark:expansion");
       continue;
     }
-    if (version !== "0.1.0") incomplete = true;
+    if (!isImplementedVersion(version)) incomplete = true;
     for (const failure of parsed.failures)
       finding(document.path, "invalid_expansion", failure.rule, failure.message, failure.expansion ? { expansion: failure.expansion } : {});
     if (parsed.failures.length) continue;
@@ -62,7 +63,7 @@ export function validateExpansions(model: CollectionModel, registry: SchemaRegis
       const context = typeof descriptor.id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(descriptor.id) ? { expansion: descriptor.id } : {};
       if (descriptor.source?.kind === "query" && newerQuery(descriptor.source.query)) incomplete = true;
       try {
-        if (version !== "0.1.0") {
+        if (!isImplementedVersion(version)) {
           const known = (value: unknown, keys: string[], prefix: string) => {
             if (!value || typeof value !== "object" || Array.isArray(value)) return;
             for (const key of Object.keys(value))
@@ -94,7 +95,7 @@ export function validateExpansions(model: CollectionModel, registry: SchemaRegis
           if (keys) known(descriptor.source, ["kind", ...keys], "/source");
         }
         const errors = registry.validate("expansion.schema.json", descriptor).filter((error) => {
-          if (version === "0.1.0" || error.keyword !== "additionalProperties") return true;
+          if (isImplementedVersion(version) || error.keyword !== "additionalProperties") return true;
           results.push({
             code: "unknown_field",
             severity: "warn",

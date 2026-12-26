@@ -1,6 +1,8 @@
 import type { CollectionModel } from "./collection-model";
+import { onCycle } from "./cycles";
 import { buildRelationshipGraph } from "./note-links";
 import { matchesNoteType } from "./reuse";
+import { followsLine02 } from "./specification-lines";
 import { RELATIONSHIP_KINDS, type ValidationResult } from "./types";
 
 /** A finding on a bound also says how far the count is outside of it. */
@@ -70,6 +72,17 @@ export function validateRelationships(model: CollectionModel): RelationshipFindi
       message: "depends_on instances form a cycle through this note",
     });
   }
+  for (const path of containmentCycles(model, graph, notes)) {
+    results.push({
+      code: "invalid_relationship_instance",
+      severity: "error",
+      path,
+      note_type: notes.get(path)!.noteType,
+      relationship: "belongs_to",
+      rule_id: "RHT-304",
+      message: "belongs_to and contains instances form a cycle through this note",
+    });
+  }
   return results;
 }
 
@@ -108,56 +121,23 @@ function inverseMismatches(
   return results;
 }
 
+/** Notes on a cycle of depends_on links (RHT-294), including self-dependencies, in collection order. */
+const dependencyCycles = (graph: ReturnType<typeof buildRelationshipGraph>) =>
+  onCycle([...graph.targets.keys()], (path) => [...(graph.targets.get(path)?.depends_on ?? [])]);
+
 /**
- * Notes on a depends_on cycle (RHT-294), including self-dependencies, in
- * collection order. Tarjan's strongly connected components, iterative so deep
- * dependency chains cannot overflow the call stack.
- * https://doi.org/10.1137/0201010
+ * Notes on a cycle of belongs_to links and of contains links read backwards, in
+ * collection order. The rule came with line 0.2, and the version of its note type
+ * decides for each note (RHT-304, FND-96), so a cycle can have notes without a finding.
+ * The graph has no link to a deleted note, and one from such a note does not count either (RHT-305).
  */
-function dependencyCycles(graph: ReturnType<typeof buildRelationshipGraph>): string[] {
-  const edges = (path: string) => [...(graph.targets.get(path)?.depends_on ?? [])];
-  const index = new Map<string, number>(),
-    low = new Map<string, number>(),
-    stack: string[] = [],
-    onStack = new Set<string>();
-  const cyclic = new Set<string>();
-  let counter = 0;
-  for (const root of graph.targets.keys()) {
-    if (index.has(root)) continue;
-    const work: Array<{ path: string; next: number }> = [{ path: root, next: 0 }];
-    index.set(root, counter);
-    low.set(root, counter++);
-    stack.push(root);
-    onStack.add(root);
-    while (work.length) {
-      const frame = work[work.length - 1]!,
-        targets = edges(frame.path);
-      if (frame.next < targets.length) {
-        const target = targets[frame.next++]!;
-        if (!index.has(target)) {
-          index.set(target, counter);
-          low.set(target, counter++);
-          stack.push(target);
-          onStack.add(target);
-          work.push({ path: target, next: 0 });
-        } else if (onStack.has(target)) low.set(frame.path, Math.min(low.get(frame.path)!, index.get(target)!));
-        continue;
-      }
-      work.pop();
-      if (work.length) {
-        const parent = work[work.length - 1]!.path;
-        low.set(parent, Math.min(low.get(parent)!, low.get(frame.path)!));
-      }
-      if (low.get(frame.path) !== index.get(frame.path)) continue;
-      const component: string[] = [];
-      let member: string;
-      do {
-        member = stack.pop()!;
-        onStack.delete(member);
-        component.push(member);
-      } while (member !== frame.path);
-      if (component.length > 1 || edges(frame.path).includes(frame.path)) for (const path of component) cyclic.add(path);
-    }
-  }
-  return [...graph.targets.keys()].filter((path) => cyclic.has(path));
+function containmentCycles(model: CollectionModel, graph: ReturnType<typeof buildRelationshipGraph>, notes: Map<string, CollectionModel["notes"][number]>) {
+  if (![...model.schemas.values()].some((schema) => followsLine02(schema.specification_version))) return [];
+  const deleted = (path: string) => notes.get(path)!.values.deleted === true;
+  const owners = new Map([...graph.targets].map(([path, edges]) => [path, new Set(deleted(path) ? [] : edges.belongs_to)]));
+  for (const [path, edges] of graph.targets) if (!deleted(path)) for (const part of edges.contains) owners.get(part)?.add(path);
+  const above = new Map([...owners].map(([path, found]) => [path, [...found]]));
+  return onCycle([...above.keys()], (path) => above.get(path)!).filter((path) =>
+    followsLine02(model.schemas.get(notes.get(path)!.noteType)?.specification_version),
+  );
 }

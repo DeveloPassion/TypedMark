@@ -10,6 +10,7 @@ import { compareUnicodeCodePoints } from "./order";
 import { evaluateQueryWithColumns, folderRegex, type Descriptor, type LeftOutReason, type QueryEvaluation } from "./query-engine";
 import { matchesNoteType } from "./reuse";
 import { SchemaRegistry } from "./schema-registry";
+import { followsLine02 } from "./specification-lines";
 import { inNoteFolder, namePart } from "./storage";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
 import { readCollectionModel } from "./validator";
@@ -155,7 +156,7 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
 
   switch (presentation.layout) {
     case "board":
-      return { ...base, lanes: arrangeBoard(rows, evaluation, presentation.board, timezone) };
+      return { ...base, lanes: arrangeBoard(rows, evaluation, presentation.board, timezone, data.specification_version) };
     case "tree": {
       const tree = presentation.tree as Data;
       const forest = viewTree(model, query, evaluation, { parent: tree.parent, context: tree.context });
@@ -221,22 +222,35 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
   }
 }
 
-/** Partition rows into lanes and declared columns, then an unmapped column, ordered by rank (CM-434, CM-439 to CM-444, CM-568 to CM-572, CM-578). */
+/**
+ * The value of each row that decides its column or its lane on a board. In line 0.2 it is
+ * the effective value, so storing a default does not move a card (CM-623). In line 0.1 it
+ * is the projected value, and a note that omits a field with a default has null.
+ */
+function boardValues(evaluation: QueryEvaluation, column: string, version: unknown): unknown[] {
+  const place = followsLine02(version) ? evaluation.effective : (row: number) => evaluation.result.rows[row]![column];
+  return evaluation.result.rows.map((_, row) => place(row, column) ?? null);
+}
+
+/** Partition rows into lanes and declared columns, then an unmapped column, ordered by rank (CM-434, CM-439 to CM-444, CM-568 to CM-572, CM-578, CM-623 to CM-625). */
 export function arrangeBoard(
   rows: PresentedRow[],
   evaluation: QueryEvaluation,
   board: Data,
   timezone: string,
+  version: unknown,
 ): Array<{ label: string; value: unknown; columns: BoardColumn[] }> {
   const definition = (index: number, column: string): FieldDefinition => evaluation.rowDefinitions[index]?.[column] ?? { type: "text" };
   const raw = (index: number, column: string) => evaluation.result.rows[index]![column] ?? null;
+  const columnValues = boardValues(evaluation, board.column, version);
   const indexes = rows.map((_, index) => index);
   // Lanes: distinct non-null values ascending, then one null lane (CM-570, CM-571).
   const laneColumn = board.lanes?.column as string | undefined;
+  const ownLanes = laneColumn ? boardValues(evaluation, laneColumn, version) : [];
   const laneValues: Array<{ value: unknown; index: number }> = [];
   if (laneColumn)
     for (const index of indexes) {
-      const value = raw(index, laneColumn);
+      const value = ownLanes[index];
       if (value !== null && !laneValues.some((lane) => equalFieldValues(lane.value, value, definition(index, laneColumn), timezone)))
         laneValues.push({ value, index });
     }
@@ -246,12 +260,12 @@ export function arrangeBoard(
         label: String(value),
         value,
         members: indexes.filter((index) => {
-          const own = raw(index, laneColumn);
+          const own = ownLanes[index];
           return own !== null && equalFieldValues(own, value, definition(index, laneColumn), timezone);
         }),
       }))
     : [{ label: "", value: null, members: indexes }];
-  const nulls = laneColumn ? indexes.filter((index) => raw(index, laneColumn) === null) : [];
+  const nulls = laneColumn ? indexes.filter((index) => ownLanes[index] === null) : [];
   if (nulls.length) lanes.push({ label: board.lanes.empty_label ?? "None", value: null, members: nulls });
 
   const rank = board.rank as string | undefined;
@@ -268,7 +282,7 @@ export function arrangeBoard(
     const placed = new Set<number>();
     const columns: BoardColumn[] = (board.columns as Data[]).map((declared) => {
       const members = lane.members.filter((index) => {
-        const value = raw(index, board.column);
+        const value = columnValues[index];
         const match =
           value === null
             ? declared.value === null

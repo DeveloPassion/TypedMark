@@ -5,6 +5,7 @@ import { ORDERING_OPERATORS, validateAutomationRule } from "./automation-rules";
 import { QueryError } from "./query-engine";
 import type { CollectionModel } from "./collection-model";
 import type { SchemaRegistry } from "./schema-registry";
+import { isBestEffortVersion, isImplementedLine, isImplementedVersion, isSpecificationVersion } from "./specification-lines";
 import type { ValidationResult } from "./types";
 
 type Data = Record<string, any>;
@@ -74,14 +75,13 @@ export function validateAutomations(root: string, metadata: string, model: Colle
       const parsed = parseMarkdown(readFileSync(join(directory, entry.name)));
       const data = parsed.data;
       const version = data.specification_version;
-      const validVersion = typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?![\s\S])/u.test(version);
-      if (validVersion && version !== "0.1.0") incomplete = true;
-      if (validVersion && !version.startsWith("0.1.")) {
+      const bestEffort = isBestEffortVersion(version);
+      if (isSpecificationVersion(version) && !isImplementedVersion(version)) incomplete = true;
+      if (isSpecificationVersion(version) && !isImplementedLine(version)) {
         blocked = true;
         finding("unsupported_specification_version", path, "FND-92", `Unsupported automation version ${version}`);
         continue;
       }
-      const bestEffort = validVersion && version !== "0.1.0";
       let unknown = false;
       projectKnownStructure(data, (key) => {
         results.push({

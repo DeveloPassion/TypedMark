@@ -104,7 +104,7 @@ test.each([{}, { notes: [] }, { folders: ["Notes"] }])("empty scaffold has no ta
 });
 
 test("a newer compatible concrete target remains best-effort without a scaffold error", () => {
-  const report = run(system("note", {}, { specification_version: "0.1.1" }));
+  const report = run(system("note", {}, { specification_version: "0.1.99" }));
   expect(report).toMatchObject({ evaluation: "incomplete", valid: false, results: [] });
   expect(report.evaluated_extensions).toEqual(extensions);
 });

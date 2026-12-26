@@ -11,6 +11,8 @@ export interface RunSuiteInput {
   goldenDirectory: string;
   schemaDirectory: string;
   specificationRevision: string;
+  /** The edition for which the vectors were written. It decides no version that an artifact declares. */
+  referenceEdition?: string;
   adapterRevision: string;
   startedAt: string;
   finishedAt?: string;
@@ -18,12 +20,13 @@ export interface RunSuiteInput {
 
 export interface ConformanceEvidence {
   specification_revision: string;
+  reference_edition?: string;
   adapter_revision: string;
   started_at: string;
   finished_at: string;
   capabilities: AdapterCapabilities;
   summary: { discovered: number; executed: number; passed: number; failed: number; skipped: number; changed: number };
-  query_summary: { executed: number; passed: number; failed: number };
+  query_summary: { executed: number; passed: number; failed: number; skipped: number };
   vectors: Array<{
     name: string;
     status: "passed" | "failed" | "not_run_unsupported" | "not_run_precondition";
@@ -78,6 +81,7 @@ export async function runConformanceSuite(input: RunSuiteInput): Promise<Conform
       vectorDirectory: join(input.goldenDirectory, name),
       schemaDirectory: input.schemaDirectory,
       supportedExtensions: capabilities.extensions,
+      referenceEdition: input.referenceEdition,
     });
     vectors.push({
       name,
@@ -89,8 +93,10 @@ export async function runConformanceSuite(input: RunSuiteInput): Promise<Conform
       ...(result.queryResults.length ? { query_results: result.queryResults } : {}),
     });
   }
+  const queries = vectors.flatMap((vector) => ("query_results" in vector ? (vector.query_results ?? []) : []));
   return {
     specification_revision: input.specificationRevision,
+    ...(input.referenceEdition === undefined ? {} : { reference_edition: input.referenceEdition }),
     adapter_revision: input.adapterRevision,
     started_at: input.startedAt,
     finished_at: input.finishedAt ?? new Date().toISOString(),
@@ -105,15 +111,10 @@ export async function runConformanceSuite(input: RunSuiteInput): Promise<Conform
     },
     vectors,
     query_summary: {
-      executed: vectors.reduce((count, vector) => count + ("query_results" in vector ? (vector.query_results?.length ?? 0) : 0), 0),
-      passed: vectors.reduce(
-        (count, vector) => count + ("query_results" in vector ? (vector.query_results?.filter((query) => query.status === "passed").length ?? 0) : 0),
-        0,
-      ),
-      failed: vectors.reduce(
-        (count, vector) => count + ("query_results" in vector ? (vector.query_results?.filter((query) => query.status === "failed").length ?? 0) : 0),
-        0,
-      ),
+      executed: queries.filter(({ status }) => status === "passed" || status === "failed").length,
+      passed: queries.filter(({ status }) => status === "passed").length,
+      failed: queries.filter(({ status }) => status === "failed").length,
+      skipped: queries.filter(({ status }) => status === "not_run_precondition").length,
     },
   };
 }

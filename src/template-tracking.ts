@@ -4,6 +4,7 @@ import type { CollectionModel, CollectionNote } from "./collection-model";
 import type { ExpansionTemplate } from "./expansions";
 import type { ValueFailure } from "./field-values";
 import type { SchemaRegistry } from "./schema-registry";
+import { isImplementedLine, isImplementedVersion } from "./specification-lines";
 import type { ValidationResult } from "./types";
 
 type Data = Record<string, any>;
@@ -71,14 +72,14 @@ export function validateTemplateTracking(model: CollectionModel, registry: Schem
     const regions = new Map<string, string>();
     const invalid = new Set([...parsed.enclosing, ...parsed.failures.flatMap((failure) => (failure.id ? [failure.id] : []))]);
     if (!enabled) return { regions, invalid, valid: false, used: parsed.used };
-    if (!String(version).startsWith("0.1.")) {
+    if (!isImplementedLine(version)) {
       if (parsed.used || enrolled) {
         incomplete = true;
         blocked = true;
       }
       return { regions, invalid, valid: false, used: parsed.used };
     }
-    if (version !== "0.1.0" && (parsed.used || enrolled)) incomplete = true;
+    if (!isImplementedVersion(version) && (parsed.used || enrolled)) incomplete = true;
     if (template && enrolled) finding(document.path, "MN-293", "Template frontmatter cannot store tracking receipts");
     // Unlocated grammar failures make the file unreliable; identified failures
     // only suppress classification for that identifier.
@@ -87,7 +88,7 @@ export function validateTemplateTracking(model: CollectionModel, registry: Schem
     const crossing = crossingIndex(parseBodyRegions(document.body, "expansion").ranges);
     for (const region of parsed.regions) {
       const descriptor = structuredClone(region.descriptor) as Data;
-      if (version !== "0.1.0")
+      if (!isImplementedVersion(version))
         for (const key of Object.keys(descriptor))
           if (key !== "id") {
             results.push({
@@ -157,7 +158,7 @@ export function validateTemplateTracking(model: CollectionModel, registry: Schem
     }
     const invalid = new Set(note.invalid);
     for (const [id, receipt] of Object.entries(receipts)) {
-      if (version !== "0.1.0" && isObject(receipt))
+      if (!isImplementedVersion(version) && isObject(receipt))
         for (const key of Object.keys(receipt))
           if (key !== "baseline" && key !== "detached") {
             results.push({

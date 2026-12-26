@@ -16,6 +16,7 @@ import {
   type FieldDefinition,
 } from "./field-values";
 import { ITEM_PROPERTIES, taskItems, type ItemProperty, type TaskItem } from "./task-items";
+import { isImplementedLine, isImplementedVersion } from "./specification-lines";
 import type { RelationshipKind } from "./types";
 
 type Row = Record<string, unknown>;
@@ -92,6 +93,8 @@ export interface QueryEvaluation {
   paths: string[];
   /** With `rows: items`, the item line behind each result row (ITM-10). */
   lines?: number[];
+  /** What a column gives for a result row when its note stores the effective value of each field that it omits (CM-623, CM-625). */
+  effective: (row: number, column: string) => unknown;
 }
 /** A descriptor's published contract, without reading notes or evaluating rows. */
 export interface QueryAnalysis {
@@ -122,7 +125,7 @@ export function parseQuery(input: unknown, registry: SchemaRegistry): Descriptor
   const errors = registry.validate("query.schema.json", input);
   if (errors.length) fail("CM-301", errors.map((error) => `${error.instancePath} ${error.message}`).join("; "));
   const query = input as Descriptor;
-  if (!query.specification_version.startsWith("0.1."))
+  if (!isImplementedLine(query.specification_version))
     fail("CM-405", "Unsupported query specification compatibility line", { specificationVersion: query.specification_version });
   return query;
 }
@@ -208,7 +211,7 @@ export function requireSchemaModel(model: CollectionModel, type: string): void {
     );
   const schema = model.schemas.get(type);
   if (!schema) fail("CM-311", `Unknown note type ${type}`);
-  if (!String(schema.specification_version).startsWith("0.1."))
+  if (!isImplementedLine(schema.specification_version))
     fail("CM-308", `${type} uses an unsupported specification compatibility line`, {
       specificationVersion: String(schema.specification_version),
       path: `${model.config.metadata_directory ?? ".typedmark"}/schemas/${type}.md`.normalize("NFC"),
@@ -375,11 +378,12 @@ function linkRule(failure: NoteLinkError, model: CollectionModel): { code: strin
 }
 
 function queryCompleteness(model: CollectionModel, query: Descriptor, usedTypes: ReadonlySet<string>): "complete" | "incomplete" {
-  return query.specification_version === "0.1.0" &&
-    model.config.specification_version === "0.1.0" &&
+  return isImplementedVersion(query.specification_version) &&
+    isImplementedVersion(model.config.specification_version) &&
     [...usedTypes].every(
       (type) =>
-        model.schemas.get(type)?.specification_version === "0.1.0" && (model.schemaSources?.get(type) ?? []).every((source) => source.version === "0.1.0"),
+        isImplementedVersion(model.schemas.get(type)?.specification_version) &&
+        (model.schemaSources?.get(type) ?? []).every((source) => isImplementedVersion(source.version)),
     )
     ? "complete"
     : "incomplete";
@@ -617,6 +621,15 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
       !validateFieldValue(value, source, timezone, model.config.vocabularies);
     return { value, definition: target, source: field?.definition && field.present && path ? { path: note.path, field: path, source_backed: backed } : null };
   };
+  /** The effective value behind a projected field that the note omits; null when a mapped definition does not take it (CM-625). */
+  const effectiveValue = (note: ManagedNote, column: Projection): unknown => {
+    if (column.kind !== "field" && column.kind !== "mapped_field") return null;
+    const path = column.kind === "field" ? column.field : column.sources.find((source) => admitted(note.noteType, source.note_types))?.field;
+    const field = path === undefined ? undefined : lookup(note, path);
+    if (!field?.definition || field.present) return null;
+    const value = field.effective ?? null;
+    return column.kind === "mapped_field" && validateFieldValue(value, column.definition, timezone, model.config.vocabularies) ? null : value;
+  };
   // An item's links: managed notes its text resolves to, once each in first-appearance order (ITM-19).
   const managedPaths = new Set(model.notes.map((note) => note.path));
   const itemLinks = (source: string, text: string): string[] => {
@@ -644,6 +657,8 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
     })
     .filter(({ note, item }) => !query.where || match(note, query.where, item))
     .map(({ note, item }) => ({
+      note,
+      item,
       path: note.path,
       line: item?.line ?? 0,
       cells: Object.fromEntries(query.select.map((column) => [column.as, project(note, column, item)])),
@@ -706,6 +721,11 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
     admittedTypes: analysis.admittedTypes,
     rowDefinitions,
     paths: retained.map((entry) => entry.path),
+    effective: (row, column) => {
+      const { note, item } = retained[row]!;
+      const projection = query.select.find(({ as }) => as === column)!;
+      return effectiveValue(note, projection) ?? project(note, projection, item).value;
+    },
     ...(query.rows === "items" ? { lines: retained.map((entry) => entry.line) } : {}),
   };
 }

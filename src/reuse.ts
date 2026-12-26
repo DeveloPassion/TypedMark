@@ -1,4 +1,5 @@
 import { noteFieldDefinitions } from "./collection-model";
+import { isImplementedLine, isImplementedVersion } from "./specification-lines";
 import { RELATIONSHIP_KINDS, type ValidationResult } from "./types";
 
 type Data = Record<string, any>;
@@ -112,7 +113,8 @@ export function resolveSchemas(input: ResolveInput): ResolvedSchemas {
     // One non-implemented source is sufficient as a completeness witness; this
     // is not a provenance inventory. Full ancestry lists would be quadratic.
     const sources = [...(result.sources.get(local.extends) ?? [])];
-    if (!sources.length && local.specification_version !== "0.1.0") sources.push({ path: pathOf(name), version: String(local.specification_version) });
+    if (!sources.length && !isImplementedVersion(local.specification_version))
+      sources.push({ path: pathOf(name), version: String(local.specification_version) });
     const origins: Record<string, FieldOrigin> = {};
     const apply = (layer: Data, origin: (field: string) => FieldOrigin) => {
       for (const field of Object.keys(layer.frontmatter ?? {})) origins[field] = origin(field);
@@ -133,8 +135,8 @@ export function resolveSchemas(input: ResolveInput): ResolvedSchemas {
         return;
       }
       const source = { path: `${input.metadataDirectory}/property-sets/${id}.md`, version: String(set.specification_version) };
-      if (!sources.length && source.version !== "0.1.0") sources.push(source);
-      if (!source.version.startsWith("0.1.")) {
+      if (!sources.length && !isImplementedVersion(source.version)) sources.push(source);
+      if (!isImplementedLine(source.version)) {
         unavailable(name, source);
         return;
       }
@@ -213,7 +215,7 @@ export function resolveSchemas(input: ResolveInput): ResolvedSchemas {
       let name: string | undefined = start;
       while (name !== undefined && !seen.has(name)) {
         const local = input.schemas.get(name);
-        if (!local || !String(local.specification_version).startsWith("0.1.")) break;
+        if (!local || !isImplementedLine(local.specification_version)) break;
         seen.add(name);
         chain.set(name, chain.size);
         name = local.extends;
@@ -252,7 +254,7 @@ export function resolveSchemas(input: ResolveInput): ResolvedSchemas {
         mark(name, { kind: "unavailable", path: pathOf(name), message: `${name} requires Reuse`, extension: "typedmark:reuse" });
         break;
       }
-      if (!String(local.specification_version).startsWith("0.1.")) {
+      if (!isImplementedLine(local.specification_version)) {
         unavailable(name, { path: pathOf(name), version: String(local.specification_version) });
         break;
       }

@@ -18,12 +18,12 @@ function collection(rollout: string) {
   cpSync(join(specification, "schema/fixtures/golden/context-note-valid/collection"), root, { recursive: true });
   writeFileSync(
     join(root, "typedmark.md"),
-    "---\nspecification_version: 0.1.0\nname: context-note\ndescription: Shared dataset.\nextensions:\n  typedmark:expansion: 0.1.0\n  typedmark:expressions: 0.1.0\n  typedmark:queries: 0.1.0\n  typedmark:views: 0.1.0\n---\n",
+    "---\nspecification_version: 0.2.0\nname: context-note\ndescription: Shared dataset.\nextensions:\n  typedmark:expansion: 0.1.0\n  typedmark:expressions: 0.1.0\n  typedmark:queries: 0.1.0\n  typedmark:views: 0.1.0\n---\n",
   );
   mkdirSync(join(root, ".typedmark/datasets"));
   writeFileSync(
     join(root, ".typedmark/datasets/project-tasks.md"),
-    "---\nspecification_version: 0.1.0\ndataset: project-tasks\ndescription: Tasks of the containing project.\nrow_identity: path\nquery:\n  specification_version: 0.1.0\n  note_types: [task]\n  where: {kind: relationship, relationship: belongs_to, context_note: true}\n  select:\n    - {kind: path, as: path}\n  order_by:\n    - {column: path}\n---\n",
+    "---\nspecification_version: 0.2.0\ndataset: project-tasks\ndescription: Tasks of the containing project.\nrow_identity: path\nquery:\n  specification_version: 0.2.0\n  note_types: [task]\n  where: {kind: relationship, relationship: belongs_to, context_note: true}\n  select:\n    - {kind: path, as: path}\n  order_by:\n    - {column: path}\n---\n",
   );
   writeFileSync(
     join(root, "projects/Rollout.md"),

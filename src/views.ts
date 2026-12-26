@@ -14,6 +14,7 @@ import {
 } from "./query-engine";
 import { equalFieldValues, validateFieldValue, type FieldDefinition } from "./field-values";
 import type { SchemaRegistry } from "./schema-registry";
+import { isBestEffortVersion, isImplementedLine, isImplementedVersion, isSpecificationVersion } from "./specification-lines";
 import type { ValidationResult } from "./types";
 import { ORDERED_TYPES } from "./automation-rules";
 
@@ -41,10 +42,10 @@ export interface ViewValidation {
   sources: Map<string, TabularSource>;
 }
 
-/** A query of another version than this tool implements is not interpreted, also when its holder or its shape is invalid (CR-102, CM-405). */
+/** A query of a version that this tool does not implement completely is not interpreted, also when its holder or its shape is invalid (CR-102, CM-405). */
 export function newerQuery(query: unknown): boolean {
   const version = (query as Data | undefined)?.specification_version;
-  return typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?![\s\S])/u.test(version) && version !== "0.1.0";
+  return isSpecificationVersion(version) && !isImplementedVersion(version);
 }
 
 export function validateViews(root: string, metadata: string, model: CollectionModel, registry: SchemaRegistry): ViewValidation {
@@ -79,8 +80,7 @@ export function validateViews(root: string, metadata: string, model: CollectionM
         const data = parsed.data as Data;
         const version = data.specification_version;
         source.version = String(version);
-        const validVersion = typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?![\s\S])/u.test(version);
-        if (validVersion && version.startsWith("0.1.") && version !== "0.1.0") outcome.incomplete = true;
+        if (isBestEffortVersion(version)) outcome.incomplete = true;
         if (newerQuery(data.query)) outcome.incomplete = true;
         if (Object.hasOwn(data, "query") && !required["typedmark:queries"])
           finding("invalid_extension_declaration", path, "EXT-16", "An embedded query requires typedmark:queries", { extension: "typedmark:queries" });
@@ -90,7 +90,7 @@ export function validateViews(root: string, metadata: string, model: CollectionM
           source.contractError = source.error = new QueryError("CM-421", "Views evaluation is unavailable", { extension: "typedmark:views" });
           continue;
         }
-        if (validVersion && !version.startsWith("0.1.")) {
+        if (isSpecificationVersion(version) && !isImplementedLine(version)) {
           outcome.incomplete = true;
           block("A query-owning artifact uses an unsupported specification compatibility line");
           finding("unsupported_specification_version", path, "FND-92", `Unsupported artifact version ${data.specification_version}`);

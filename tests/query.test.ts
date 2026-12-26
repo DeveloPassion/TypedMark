@@ -281,7 +281,7 @@ test("tracks best-effort schema versions reached through relationship predicates
   const schema = parseMarkdown(readFileSync(file, "utf8")).data;
   schema.relationships = { belongs_to: { allowed_note_types: { area: {} } }, related_to: { allowed_note_types: {} } };
   writeFileSync(file, `---\n${stringify(schema)}---\n`);
-  writeFileSync(join(root, ".typedmark/schemas/area.md"), `---\n${stringify({ ...schema, specification_version: "0.1.1" })}---\n`);
+  writeFileSync(join(root, ".typedmark/schemas/area.md"), `---\n${stringify({ ...schema, specification_version: "0.1.99" })}---\n`);
   expect(
     run(root, {
       note_types: ["note"],

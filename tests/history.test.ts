@@ -115,7 +115,7 @@ test("history ordering ignores build metadata without weakening the final exact-
 
 test("best-effort history still checks ordering beyond the first pair", () => {
   const history = ["0.1.0", "0.2.0", "0.2.0+build"].map((version) => ({ version, changes: [] }));
-  expect(run(system({ specification_version: "0.1.1", history }, { version: "0.2.0+build" }))).toMatchObject({
+  expect(run(system({ specification_version: "0.1.99", history }, { version: "0.2.0+build" }))).toMatchObject({
     evaluation: "incomplete",
     valid: false,
     results: [expect.objectContaining({ rule_id: "SCE-99" })],
@@ -134,7 +134,7 @@ test.each(["9.0.0", "0.0.9"])("history selects its own unsupported Core compatib
 });
 
 test("compatible newer history is best-effort, not unsupported or invalid solely by version", () => {
-  const report = run(system({ specification_version: "0.1.1" }));
+  const report = run(system({ specification_version: "0.1.99" }));
   expect(report).toMatchObject({ evaluation: "incomplete", valid: false, evaluated_extensions: { "typedmark:systems": "0.1.0" }, results: [] });
 });
 
@@ -148,7 +148,7 @@ test("history version incompleteness survives suppressed diagnostics", () => {
 
 test.each([
   { version: "0.1.0", severity: "error", rule: "CM-534", evaluation: "complete" },
-  { version: "0.1.1", severity: "warn", rule: "FND-11", evaluation: "incomplete" },
+  { version: "0.1.99", severity: "warn", rule: "FND-11", evaluation: "incomplete" },
 ])("unknown history structure follows the evaluated version: %j", ({ version, severity, rule, evaluation }) => {
   const report = run(system({ specification_version: version, future_key: true }, { validation_defaults: { unknown_field: "off" } }));
   expect(report.evaluation).toBe(evaluation);
@@ -213,7 +213,7 @@ test("valid field-operation operands are not unknown keys from other schema bran
 });
 
 test("best-effort history retains future-operation warnings without mutating source", () => {
-  const root = system({ specification_version: "0.1.1", history: [{ version: "0.2.0", changes: [{ op: "future_operation", payload: {} }] }] });
+  const root = system({ specification_version: "0.1.99", history: [{ version: "0.2.0", changes: [{ op: "future_operation", payload: {} }] }] });
   const before = readFileSync(join(root, ".typedmark/history.md"));
   expect(run(root)).toMatchObject({
     evaluation: "incomplete",

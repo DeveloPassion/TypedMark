@@ -2,20 +2,22 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { queryCollection, QueryError, type QueryResult } from "./query";
 import type { SchemaRegistry } from "./schema-registry";
+import { isImplementedLine } from "./specification-lines";
 import type { ExtensionMap } from "./types";
 import { decodeUtf8 } from "./utf8";
 
 export interface QueryCaseResult {
   name: string;
-  status: "passed" | "failed";
+  status: "passed" | "failed" | "not_run_precondition";
   differences: string[];
   actual_result?: QueryResult;
   error_rule?: string;
+  skip_reason?: string;
 }
 interface QueryCase {
   name: string;
   query_version: string;
-  query: { select: Array<{ as: string }> };
+  query: { specification_version: string; select: Array<{ as: string }> };
   expected_result?: Omit<QueryResult, "provenance">;
   expected_error?: string;
 }
@@ -37,6 +39,9 @@ export function runQueryCases(
   if (new Set(cases.map((entry) => entry.name)).size !== cases.length) throw new Error("Duplicate query case names");
   return cases.map((entry) => {
     const result: QueryCaseResult = { name: entry.name, status: "passed", differences: [] };
+    // A case for a line that a tool does not have ends when this one implements the line. It is no pass.
+    if (entry.expected_error === "CM-405" && isImplementedLine(entry.query.specification_version))
+      return { ...result, status: "not_run_precondition", skip_reason: `This tool implements the line of ${entry.query.specification_version}` };
     try {
       const actual = queryCollection({ collectionRoot, schemaDirectory, queryVersion: entry.query_version, query: entry.query });
       result.actual_result = actual;

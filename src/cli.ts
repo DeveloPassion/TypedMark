@@ -4,6 +4,7 @@ import { getCapabilities, runConformanceVector } from "./adapter";
 import { checkMigrationReadiness, instantiateSystem } from "./system";
 import { composeSystems, CompositionError } from "./compose";
 import { sharedNotes } from "./names-on-disk";
+import { followsLine02 } from "./specification-lines";
 import { validatedModel } from "./validator";
 import { queryCollection, QueryError } from "./query";
 import { decodeUtf8 } from "./utf8";
@@ -44,15 +45,15 @@ if (command === "capabilities") {
   const schemaDirectory = option(rest, "--schemas");
   if (!schemaDirectory) fail("validate requires --schemas <directory>");
   const scope = option(rest, "--scope") ?? "full";
-  const { report, documents } = validatedModel({
+  const { report, documents, config } = validatedModel({
     collectionRoot: resolve(target),
     schemaDirectory: resolve(schemaDirectory),
     mode: (option(rest, "--mode") as "system_definition" | "instantiated_collection" | "both" | undefined) ?? "instantiated_collection",
     supportedExtensions: scope === "core" ? {} : getCapabilities().extensions,
   });
   console.log(json(report));
-  // No rule covers notes that share a path, so this is no finding of the report.
-  for (const issue of sharedNotes(documents)) console.error(`Notice: ${issue}`);
+  // Line 0.1 has no rule about notes that share a path, so this is no finding of its report. Line 0.2 has one (CM-622).
+  for (const issue of followsLine02(config.specification_version) ? [] : sharedNotes(documents)) console.error(`Notice: ${issue}`);
   process.exitCode = report.valid ? 0 : 1;
 } else if (command === "run-vector" && target) {
   const schemaDirectory = option(rest, "--schemas");
@@ -61,6 +62,7 @@ if (command === "capabilities") {
     vectorDirectory: resolve(target),
     schemaDirectory: resolve(schemaDirectory),
     supportedExtensions: getCapabilities().extensions,
+    referenceEdition: option(rest, "--edition"),
   });
   console.log(json(result));
   process.exitCode = result.differences.length === 0 && !result.collectionChanged ? 0 : 1;
@@ -247,7 +249,7 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
-    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
+    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> [--edition <version>] | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write]| retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
   );
 }
 

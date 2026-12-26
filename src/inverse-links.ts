@@ -29,8 +29,8 @@ const isLink = (item: unknown) => {
 };
 const listed = (value: unknown): unknown[] => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
 
-/** Whether the collection gives a finding less than error severity. */
-export const lowered = (model: CollectionModel, code: string) => ["off", "info", "warn"].includes(model.config.validation_defaults?.[code]);
+/** Whether the collection reports no finding of a code. A warning is still a violation that another note would gain (ER-26). */
+export const silenced = (model: CollectionModel, code: string) => model.config.validation_defaults?.[code] === "off";
 
 /** The first link that reaches `target`: its name, its path, or a Markdown link. */
 export function linkTo(target: string, reaches: (link: string) => boolean): string | undefined {
@@ -51,8 +51,9 @@ export function linkTo(target: string, reaches: (link: string) => boolean): stri
  * The changes that keep both sides of an inverse pair in step (RHT-296, RHT-299)
  * when an edit assigns `set` on `note`: the notes that a link leaves lose their
  * back-link, and the notes that a link reaches gain one. Links that the edit
- * does not change stay as they are, also when they were one-sided before. When
- * the edit restores a deleted note, all links of the note count as new.
+ * does not change stay as they are, also when they were one-sided before (ER-22, ER-27).
+ * When the edit restores a deleted note, all links of the note count as new, and
+ * they take no place that another link has (ER-24).
  */
 export function planInverse(model: CollectionModel, note: ManagedNote, set: Data, values: Data): InversePlan {
   const plan: InversePlan = { changes: new Map(), issues: [] };
@@ -107,7 +108,9 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
     const leaves = (item: unknown) => target(owner, definition, item) === path;
     const removed = listed(value).filter(leaves) as string[];
     if (!removed.length) return;
-    change(owner, field, Array.isArray(value) ? value.filter((item) => !leaves(item)) : null, removed);
+    const left = listed(value).filter((item) => !leaves(item));
+    // An emptied field keeps its key, with the empty value of its type (ER-25).
+    change(owner, field, definition.type === "list" || left.length ? left : null, removed);
   };
   const add = (owner: ManagedNote, field: string | undefined, from: string, path: string, replace: boolean) => {
     if (!paired(owner, field, from)) return;
@@ -145,7 +148,7 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
     }
     const [before, after] = [targets(note, field, note.values[field]), targets(note, field, values[field])];
     for (const path of before) if (!after.has(path)) drop(notes.get(path)!, inverse, field, note.path);
-    for (const path of after) if (restored || !before.has(path)) add(notes.get(path)!, inverse, field, note.path, assigned);
+    for (const path of after) if (restored || !before.has(path)) add(notes.get(path)!, inverse, field, note.path, !restored);
   }
   if (!plan.changes.size) return plan;
 
@@ -154,11 +157,11 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
       const owner = notes.get(path)!;
       const definition = owner.fields[field]!;
       if (value === null) {
-        if (definition.nullable !== true && !lowered(model, "missing_required_field"))
+        if (definition.nullable !== true && !silenced(model, "missing_required_field"))
           refuse("MN-99", `${path}: ${field} needs a value. Give ${field} its new value on that note instead, and ${note.path} changes with it`);
         continue;
       }
-      const failure = lowered(model, "invalid_field_value") ? undefined : validateFieldValue(value, definition, timezone, model.config.vocabularies);
+      const failure = silenced(model, "invalid_field_value") ? undefined : validateFieldValue(value, definition, timezone, model.config.vocabularies);
       if (!failure) continue;
       // The bound can be the one of the list or of its links.
       const [below, above] = (["min", "max"] as const).map(
@@ -170,8 +173,8 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
       if (worse || validateFieldValue(owner.values[field], definition, timezone, model.config.vocabularies)?.rule !== failure.rule)
         refuse(failure.rule, `${path}: ${field} ${failure.message}`);
     }
-  // The bounds of a relationship and the ban on dependency cycles hold for the other side too (RHT-31, RHT-294).
-  if (lowered(model, "invalid_relationship_instance")) return plan;
+  // The bounds of a relationship and the bans on cycles hold for the other side too (RHT-31, RHT-294, RHT-304).
+  if (silenced(model, "invalid_relationship_instance")) return plan;
   const failures = (candidate: CollectionModel) =>
     validateRelationships(candidate).filter((result) => result.code === "invalid_relationship_instance" && plan.changes.has(result.path));
   const changed = {

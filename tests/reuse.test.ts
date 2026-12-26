@@ -125,7 +125,7 @@ test("deep ancestry is composed iteratively with bounded completeness metadata",
 });
 
 test("known unavailable property sets are not reclassified as missing references", () => {
-  const issue = { kind: "unavailable" as const, path: ".typedmark/property-sets/shared.md", specificationVersion: "0.2.0", message: "Unsupported version" };
+  const issue = { kind: "unavailable" as const, path: ".typedmark/property-sets/shared.md", specificationVersion: "0.3.0", message: "Unsupported version" };
   const result = resolveSchemas({
     schemas: new Map([
       ["note", { ...version, storage }],

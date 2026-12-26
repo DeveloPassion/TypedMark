@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { SchemaRegistry } from "../src/schema-registry";
 import { runConformanceSuite } from "../src/suite";
@@ -17,8 +18,8 @@ test("records reproducible evidence for every golden vector", async () => {
     finishedAt: "2026-09-08T08:01:00.000Z",
   });
 
-  expect(evidence.summary).toEqual({ discovered: 168, executed: 166, passed: 166, failed: 0, skipped: 2, changed: 0 });
-  expect(evidence.query_summary).toEqual({ executed: 55, passed: 55, failed: 0 });
+  expect(evidence.summary).toEqual({ discovered: 170, executed: 168, passed: 168, failed: 0, skipped: 2, changed: 0 });
+  expect(evidence.query_summary).toEqual({ executed: 55, passed: 55, failed: 0, skipped: 0 });
   expect(evidence.specification_revision).toBe("spec-test-revision");
   expect(evidence.adapter_revision).toBe("adapter-test-revision");
   expect(evidence.vectors.map((vector) => vector.name)).toContain("unsupported-required-extension");
@@ -62,3 +63,33 @@ test("checked-in example exercise records bounded instantiation and offline vali
     expect(report).toMatchObject({ evaluation: "complete", valid: true, results: [] });
   }
 });
+
+test("the vectors of line 0.1 keep their meaning under a tool that has line 0.2 too", async () => {
+  const goldenDirectory = mkdtempSync(join(tmpdir(), "typedmark-suite-"));
+  try {
+    const golden = join(specificationRoot, "schema", "fixtures", "golden");
+    for (const name of ["query-errors", "core-valid"]) cpSync(join(golden, name), join(goldenDirectory, name), { recursive: true });
+    const cases = join(goldenDirectory, "query-errors", "query-cases.json");
+    writeFileSync(cases, readFileSync(cases, "utf8").replace('"specification_version": "0.3.0"', '"specification_version": "0.2.0"'));
+    // A collection of a newer version of the line is reported under the edition of the vectors.
+    const root = join(goldenDirectory, "core-valid", "collection", "typedmark.md");
+    writeFileSync(root, readFileSync(root, "utf8").replace("specification_version: 0.2.0", "specification_version: 0.1.99"));
+    const evidence = await runConformanceSuite({
+      goldenDirectory,
+      schemaDirectory,
+      specificationRevision: "spec-test-revision",
+      adapterRevision: "adapter-test-revision",
+      startedAt: "2026-09-08T08:00:00.000Z",
+      finishedAt: "2026-09-08T08:01:00.000Z",
+      referenceEdition: "0.1.0",
+    });
+    expect(evidence).toMatchObject({ reference_edition: "0.1.0", query_summary: { failed: 0, skipped: 1 } });
+    const query = evidence.vectors.find(({ name }) => name === "query-errors") as unknown as { status: string; query_results: unknown[] };
+    expect(query.status).toBe("passed");
+    expect(query.query_results).toContainEqual(expect.objectContaining({ name: "unsupported-descriptor-line", status: "not_run_precondition" }));
+    const newer = evidence.vectors.find(({ name }) => name === "core-valid");
+    expect(newer).toMatchObject({ actual_report: { specification_version: "0.1.0", evaluation: "incomplete" } });
+  } finally {
+    rmSync(goldenDirectory, { recursive: true, force: true });
+  }
+}, 300_000);

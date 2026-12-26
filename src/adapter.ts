@@ -8,6 +8,7 @@ import { STANDARD_EXTENSIONS, validateCollection } from "./validator";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
 import { decodeUtf8 } from "./utf8";
 import { readVectorContext, selectVectorCapabilities } from "./vector-context";
+import { IMPLEMENTED_LINES } from "./specification-lines";
 import { runQueryCases, type QueryCaseResult } from "./query-vectors";
 import { QUERY_VERSION } from "./query";
 import { EFFECTIVE_SCHEMA_VERSION } from "./effective-schema";
@@ -17,6 +18,8 @@ export interface RunVectorInput {
   vectorDirectory: string;
   schemaDirectory: string;
   supportedExtensions?: ExtensionMap;
+  /** The edition of the suite that the vector belongs to. */
+  referenceEdition?: string;
 }
 
 export interface VectorRunResult {
@@ -30,7 +33,7 @@ export interface VectorRunResult {
 
 export function getCapabilities(): AdapterCapabilities {
   return {
-    core: { "0.1": "0.1.0" },
+    core: { ...IMPLEMENTED_LINES },
     extensions: { ...STANDARD_EXTENSIONS },
     operations: { "typedmark:queries": QUERY_VERSION, "typedmark:effective-schema": EFFECTIVE_SCHEMA_VERSION },
   };
@@ -76,6 +79,7 @@ export async function runConformanceVector(input: RunVectorInput): Promise<Vecto
       schemaDirectory: input.schemaDirectory,
       mode: expected.mode,
       supportedExtensions: selection.supportedExtensions,
+      referenceEdition: input.referenceEdition,
     });
     const queryResults = runQueryCases(input.vectorDirectory, collectionRoot, input.schemaDirectory, getCapabilities().operations, registry);
     const after = await snapshot(collectionRoot);

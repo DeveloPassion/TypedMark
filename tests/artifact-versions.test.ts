@@ -72,7 +72,7 @@ for (const kind of kinds) {
     });
   });
 
-  test.each(["0.1.1", "0.1.9007199254740993"])(`${kind} genuinely newer version %s stays incomplete with warnings`, (version) => {
+  test.each(["0.1.99", "0.1.9007199254740993"])(`${kind} genuinely newer version %s stays incomplete with warnings`, (version) => {
     const { root, path } = collection(kind, version);
     expect(run(root)).toMatchObject({
       valid: false,
@@ -84,7 +84,7 @@ for (const kind of kinds) {
     });
   });
 
-  test.each(["0.2.0", "9.0.0"])(`${kind} unsupported version %s is not evaluated as a known shape`, (version) => {
+  test.each(["0.3.0", "9.0.0"])(`${kind} unsupported version %s is not evaluated as a known shape`, (version) => {
     const { root, path } = collection(kind, version);
     const report = run(root);
     expect(report).toMatchObject({ valid: false, evaluation: "incomplete" });

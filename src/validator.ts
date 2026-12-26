@@ -18,6 +18,7 @@ import {
 } from "./field-values";
 import { aliasValueFailure, noteFieldDefinitions, type CollectionModel, type CollectionNote, type ManagedNote, type PlannedFiles } from "./collection-model";
 import { ARCHIVE_MARKERS, markerArchived } from "./archive-markers";
+import { pathsOfSeveralFiles } from "./names-on-disk";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 import { readStableCollection } from "./snapshot";
 import { validateViews } from "./views";
@@ -38,11 +39,10 @@ import { resolveTemplate, validateTemplateFields } from "./templates";
 export { noteFieldDefinitions } from "./collection-model";
 export type { CollectionModel, CollectionNote, ManagedNote } from "./collection-model";
 export { isExcluded } from "./paths";
+import { evaluatedVersion, followsLine02, isBestEffortVersion, isImplementedLine, isImplementedVersion, isSpecificationVersion } from "./specification-lines";
 import type { ExtensionMap, Severity, ValidateCollectionInput, ValidationReport, ValidationResult } from "./types";
 
 type Data = Record<string, any>;
-
-const IMPLEMENTED_CORE = "0.1.0";
 
 export const DEFAULT_SEVERITIES: Record<string, "error" | "warn"> = {
   unknown_field: "warn",
@@ -88,10 +88,9 @@ export function readCollectionModel(
   input: ValidateCollectionInput,
   options: { diagnosticPolicy?: "configured" | "strict"; blockedPaths?: ReadonlySet<string>; planned?: PlannedFiles } = {},
 ): CollectionModel {
-  if (input.referenceEdition !== undefined && input.referenceEdition !== IMPLEMENTED_CORE) {
-    throw new RangeError(`Only referenceEdition ${IMPLEMENTED_CORE} is implemented`);
-  }
-  const version = IMPLEMENTED_CORE;
+  if (input.referenceEdition !== undefined && !isImplementedVersion(input.referenceEdition))
+    throw new RangeError(`This tool does not implement edition ${input.referenceEdition}`);
+  let version = evaluatedVersion(undefined, input.referenceEdition);
   const root = input.collectionRoot;
   const mode = validationMode(input.mode);
   const registry = new SchemaRegistry(input.schemaDirectory);
@@ -142,6 +141,7 @@ export function readCollectionModel(
   }
 
   const declaredVersion = config.specification_version;
+  version = evaluatedVersion(declaredVersion, input.referenceEdition);
   const declaration = readExtensionDeclaration(config, registry);
   const requiredExtensions = declaration.required;
   const malformedDeclaration = declaration.issues.length > 0;
@@ -152,7 +152,7 @@ export function readCollectionModel(
   const evaluatedExtensions: ExtensionMap = {};
   let evaluation: "complete" | "incomplete" = isBestEffortVersion(declaredVersion) || malformedDeclaration ? "incomplete" : "complete";
 
-  if (isSpecificationVersion(declaredVersion) && !sameCompatibilityLine(declaredVersion, IMPLEMENTED_CORE)) {
+  if (isSpecificationVersion(declaredVersion) && !isImplementedLine(declaredVersion)) {
     unsupportedConfigurationVersion = declaredVersion;
     configurationIssue = `Unsupported specification version ${declaredVersion}`;
     add(results, config, "unsupported_specification_version", "typedmark.md", "FND-92", configurationIssue);
@@ -293,8 +293,8 @@ export function readCollectionModel(
   const checkVersion = (data: Data, path: string): SchemaIssue | undefined => {
     const version = data.specification_version;
     if (!isSpecificationVersion(version)) return;
-    if (version !== IMPLEMENTED_CORE) evaluation = "incomplete";
-    if (sameCompatibilityLine(version, IMPLEMENTED_CORE)) return;
+    if (!isImplementedVersion(version)) evaluation = "incomplete";
+    if (isImplementedLine(version)) return;
     const message = `Unsupported specification version ${version}`;
     add(results, config, "unsupported_specification_version", path, "FND-92", message);
     return { kind: "unavailable", path, message, specificationVersion: version };
@@ -535,6 +535,10 @@ export function readCollectionModel(
   const found = mode === "system_definition" ? [] : discoverFiles(root, metadataDirectory, exclusionPatterns(config.exclude_paths));
   const { files, read } = withPlanned(root, found, options.planned);
   const notes = files.filter((path) => path.endsWith(".md"));
+  // A system definition has only its published artifacts, and `files` is empty there (CR-14).
+  if (followsLine02(declaredVersion))
+    for (const path of pathsOfSeveralFiles([...files, ...(metadataEntries.length ? filesBelow(root, metadataDirectory, []) : [])]))
+      add(results, config, "path", path, "CM-622", "Several files have this path, because their names differ only in their Unicode form");
   for (const path of files) if (!path.endsWith(".md")) assets.add(path.normalize("NFC"));
   for (const name of associationIssue ? [] : notes) {
     // The model and its findings have the normalized path (CR-33). Only the reading needs the name on the disk.
@@ -1094,12 +1098,16 @@ function validateCounts(notes: Array<{ noteType: string }>, schemas: Map<string,
   }
 }
 
-function discoverFiles(root: string, metadataDirectory: string, excludes: string[]): string[] {
+const discoverFiles = (root: string, metadataDirectory: string, excludes: string[]): string[] =>
+  filesBelow(root, "", excludes, (name) => name.normalize("NFC") === metadataDirectory.normalize("NFC") || name === "typedmark.md");
+
+/** Every file below a folder, without links, excluded paths, and nested collections. `skip` leaves out entries of the folder itself. */
+function filesBelow(root: string, folder: string, excludes: string[], skip: (name: string) => boolean = () => false): string[] {
   const result: string[] = [];
-  const visit = (directory: string, relativeDirectory = "") => {
+  const visit = (directory: string, relativeDirectory: string) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const relativePath = normalized(join(relativeDirectory, entry.name));
-      if (relativeDirectory === "" && (entry.name.normalize("NFC") === metadataDirectory.normalize("NFC") || entry.name === "typedmark.md")) continue;
+      if (relativeDirectory === folder && skip(entry.name)) continue;
       if (entry.isDirectory() ? isSubtreeExcluded(relativePath, excludes) : isExcluded(relativePath, excludes)) continue;
       const absolute = join(directory, entry.name);
       if (entry.isSymbolicLink() || lstatSync(absolute).isSymbolicLink()) continue;
@@ -1109,7 +1117,7 @@ function discoverFiles(root: string, metadataDirectory: string, excludes: string
       } else if (entry.isFile()) result.push(relativePath);
     }
   };
-  visit(root);
+  visit(join(root, folder), folder);
   return result.sort();
 }
 
@@ -1253,14 +1261,6 @@ function sortResults(results: ValidationResult[]) {
   });
 }
 
-function sameCompatibilityLine(left: string, right: string) {
-  return left.split(".").slice(0, 2).join(".") === right.split(".").slice(0, 2).join(".");
-}
-
-function isSpecificationVersion(version: unknown): version is string {
-  return typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?![\s\S])/u.test(version);
-}
-
 function removePropertyAt(data: Data, pointer: string, key: string): boolean {
   let parent: any = data;
   for (const segment of pointer
@@ -1277,14 +1277,6 @@ function removePropertyAt(data: Data, pointer: string, key: string): boolean {
   if (!isRecord(parent) || !Object.hasOwn(parent, key)) return false;
   delete parent[key];
   return true;
-}
-
-function isBestEffortVersion(version: unknown): boolean {
-  return (
-    isSpecificationVersion(version) &&
-    sameCompatibilityLine(version, IMPLEMENTED_CORE) &&
-    BigInt(version.split(".")[2]!) > BigInt(IMPLEMENTED_CORE.split(".")[2]!)
-  );
 }
 
 function safeMetadataDirectory(value: unknown): string {

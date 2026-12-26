@@ -12,7 +12,7 @@ const goldenDirectory = join(specificationRoot, "schema", "fixtures", "golden");
 
 test("advertises the exact contracts the adapter evaluates", () => {
   expect(getCapabilities()).toEqual({
-    core: { "0.1": "0.1.0" },
+    core: { "0.1": "0.1.2", "0.2": "0.2.0" },
     extensions: {
       "typedmark:template-tracking": "0.1.0",
       "typedmark:authoring": "0.1.0",
@@ -167,7 +167,7 @@ test("expected reports cannot select the actual report edition", async () => {
     expected.specification_version = "0.1.1";
     writeFileSync(expectedPath, JSON.stringify(expected));
     const result = await runConformanceVector({ vectorDirectory, schemaDirectory });
-    expect(result.actual.specification_version).toBe("0.1.0");
+    expect(result.actual.specification_version).toBe("0.2.0");
     expect(result.differences.length).toBeGreaterThan(0);
     expect(result.collectionChanged).toBe(false);
   } finally {

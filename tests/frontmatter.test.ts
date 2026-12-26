@@ -108,7 +108,7 @@ test.each(["encoding", "aliases"])("negative configuration %s vectors reach vali
   writeFileSync(
     join(vector, "expected-validation-report.json"),
     JSON.stringify({
-      specification_version: "0.1.0",
+      specification_version: "0.2.0",
       mode: "instantiated_collection",
       evaluation: "complete",
       required_extensions: {},

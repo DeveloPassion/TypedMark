@@ -226,12 +226,14 @@ test("nothing is written when the other side cannot take the change (ER-14)", ()
   const short = collection(notes, { project: { tasks: list(["task"], { relationship_kind: "contains", inverse: "project", max: 1 }) } });
   expect(plan(short, "Tasks/B.md", { project: "[[P]]" })).toMatchObject({ unresolved: [{ rule: "FDR-192" }], files: [] });
   expect(plan(short, "Projects/P.md", { tasks: ["[[A]]", "[[C]]"] }).unresolved[0]).toMatchObject({ rule: "RHT-299" });
-  // The collection lowered the finding, so it does not stop the edit.
-  const relaxed = collection(notes, {
-    projectRelations: { contains: { allowed_note_types: { task: { max: 1 } } } },
-    config: { validation_defaults: { invalid_relationship_instance: "warn" } },
-  });
-  expect(plan(relaxed, "Tasks/B.md", { project: "[[P]]" }).unresolved).toEqual([]);
+  // A warning is a violation too (ER-26). A finding that the collection does not report stops nothing.
+  const relaxed = (severity: string) =>
+    collection(notes, {
+      projectRelations: { contains: { allowed_note_types: { task: { max: 1 } } } },
+      config: { validation_defaults: { invalid_relationship_instance: severity } },
+    });
+  expect(plan(relaxed("warn"), "Tasks/B.md", { project: "[[P]]" }).unresolved).toMatchObject([{ rule: "RHT-31" }]);
+  expect(plan(relaxed("off"), "Tasks/B.md", { project: "[[P]]" }).unresolved).toEqual([]);
 });
 
 test("two assigned sides that contradict each other are refused", () => {
@@ -342,8 +344,8 @@ test("a bound that a note already misses stops only the edits that make it worse
   expect(plan(empty, "Tasks/A.md", { project: "[[P]]" }).unresolved).toEqual([]);
 });
 
-test("a finding that the collection lowers does not stop an edit", () => {
-  const config = { validation_defaults: { missing_required_field: "warn", invalid_field_value: "warn" } };
+test("a finding that the collection does not report does not stop an edit", () => {
+  const config = { validation_defaults: { missing_required_field: "off", invalid_field_value: "off" } };
   const required = { project: link(["project"], { relationship_kind: "belongs_to", inverse: "tasks" }) };
   const root = collection({ "Projects/P.md": project("P", { tasks: ["[[A]]"] }), "Tasks/A.md": task("A", { project: "[[P]]" }) }, { config, task: required });
   expect(plan(root, "Projects/P.md", { tasks: [] }).unresolved).toEqual([]);
