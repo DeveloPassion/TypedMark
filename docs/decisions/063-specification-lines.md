@@ -1,6 +1,6 @@
 # Publish clarifications as 0.1.1 and support a second line when one exists
 
-Status: 2026-12-25.
+Status: 2026-12-25. The second line started with the [line 0.2 decision](071-line-0.2.md).
 
 ## Decision
 

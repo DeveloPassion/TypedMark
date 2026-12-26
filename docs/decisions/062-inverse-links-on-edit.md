@@ -1,15 +1,15 @@
 # Keep the inverse link in step when a note is edited
 
-Status: implements #49, 2026-12-25. The matching rules for the specification are
-proposed in DeveloPassion/TypedMarkSpecification#213 for 0.2.0.
+Status: implements #49, 2026-12-25. The matching rules are `ER-19` to `ER-27` of
+specification 0.2.0, for the notes of both lines. See the
+[line 0.2 decision](071-line-0.2.md) for what changed with them.
 
 ## Decision
 
 A field with `inverse` stores one relationship on two notes (`RHT-296`). An edit that
 wrote one of them left the other wrong, and validation then reported
 `inverse_mismatch` (`RHT-299`). `edit` now plans both sides as one change: all of it
-is written, or nothing (`ER-14`). The specification does not require this yet, and it
-does not forbid it: each other note gets an ordinary edit of one field.
+is written, or nothing (`ER-14`). Each other note gets an ordinary edit of one field.
 
 - Only the links that the edit adds or removes have an effect. A link that stays in
   the field keeps its other side as it is, also when that side was already wrong.
@@ -37,10 +37,12 @@ links, because the other side cannot follow it. In YAML, `[[Note]]` without quot
 such a value. The plan also stops, and says why, when the other side cannot take the
 change: its field
 needs a value (`MN-99`), a list or a relationship would leave its bounds (`FDR-187`,
-`FDR-193`, `RHT-31`), dependencies would form a cycle (`RHT-294`), the value has the
+`FDR-193`, `RHT-31`), links would form a cycle (`RHT-294`, `RHT-304`), the value has the
 wrong type, the place of the note needs the link (`NTS-130`), or the frontmatter
 cannot be edited. A note that was out of its bounds before can still come closer to
-them. A finding that `validation_defaults` lowers does not stop an edit.
+them. A warning stops an edit as an error does (`ER-26`), and a finding that the collection
+turns off stops nothing. A validation of the planned files finds what only it can know,
+such as a condition of the other note.
 An action that needs a meeting cannot be removed from the list of its meeting. The
 edit that works is the one on the action.
 

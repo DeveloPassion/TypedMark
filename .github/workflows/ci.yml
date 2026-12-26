@@ -21,8 +21,15 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DeveloPassion/TypedMarkSpecification
-          ref: f9d3c61bb70eb0d5f7fed3d01b7f6fa7d9dd0e80
+          ref: 350f4efff4a703d9466681a2d39f557f3ab305a9
           path: TypedMarkSpecification
+
+      - name: Check out the last edition of specification line 0.1
+        uses: actions/checkout@v4
+        with:
+          repository: DeveloPassion/TypedMarkSpecification
+          ref: 0.1.2
+          path: TypedMarkSpecification-0.1
 
       - name: Check out the example system
         uses: actions/checkout@v4
@@ -62,6 +69,10 @@ jobs:
         working-directory: TypedMark
         run: bun audit
 
-      - name: Run conformance vectors
+      - name: Run conformance vectors of line 0.2
         working-directory: TypedMark
         run: bun run conformance --spec ../TypedMarkSpecification
+
+      - name: Run conformance vectors of line 0.1
+        working-directory: TypedMark
+        run: bun run conformance --spec ../TypedMarkSpecification-0.1

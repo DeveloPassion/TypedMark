@@ -3,7 +3,7 @@
 TypedMark tooling for the open [TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification).
 
 The current package provides a read-only semantic validation adapter for the
-`0.1.x` compatibility line. JSON Schema checks are loaded from a local
+`0.1.x` and `0.2.x` compatibility lines. JSON Schema checks are loaded from a local
 TypedMarkSpecification checkout so the prose and schema repository remains the
 source of truth.
 
@@ -38,6 +38,9 @@ bun run validate update <collection-directory> --from <old-system-directory> --t
 # Plan adding a system to a collection that exists; add --write to apply
 bun run validate add <collection-directory> --system <system-directory> --schemas <specification-schema-directory>
 
+# Plan raising a collection or a system from specification 0.1 to 0.2; add --write to apply
+bun run validate upgrade <collection-or-system> --schemas <specification-schema-directory>
+
 # Refuse an automatic update when source history cannot classify it
 bun run validate migration-readiness <system-directory> --from <installed-version> --schemas <specification-schema-directory>
 ```
@@ -47,8 +50,9 @@ unsupported required extension produces an incomplete report rather than a
 successful Core-only result. Validation runs are read-only; the vector runner
 also hashes every input file before and after evaluation.
 
-Reports identify the implemented `0.1.0` edition used for evaluation, not an
-unsupported or malformed edition copied from the root configuration. A newer
+Reports identify the implemented version used for evaluation: the declared one, the
+highest implemented version of its line for a newer one, and `0.2.0` for an unsupported or
+malformed one. A newer
 compatible root remains best-effort/incomplete; an unsupported root prevents
 child interpretation and querying even when its diagnostic is suppressed.
 Declared artifact versions and source bytes are preserved.
@@ -257,12 +261,15 @@ See the [inverse-link decision](docs/decisions/062-inverse-links-on-edit.md).
 The report of `edit` and `rename` lists the errors and warnings that the change adds
 to the collection, in the preview too. They do not stop the write.
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`edit`, `rename`, `retype`, `update`, and `add` write everything or nothing. If a process
+`edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
-The tooling implements one specification line, `0.1`. How a second line will be
-supported is in the [specification-lines decision](docs/decisions/063-specification-lines.md).
+The tooling implements two specification lines: `0.1` up to `0.1.2`, and `0.2` up to
+`0.2.0`. A collection can hold artifacts of both, and the version of each artifact decides
+which rules apply to it. `upgrade` raises the versions of a collection or a system, changes
+nothing else, and stops when the collection would get a new error. See the
+[line 0.2 decision](docs/decisions/071-line-0.2.md).
 Relationships now have four kinds (`belongs_to`, `related_to`, `contains`,
 `depends_on`), one field per kind and target type, optional `inverse` fields
 whose one-sided links are `inverse_mismatch` warnings, and acyclic dependencies.
@@ -287,8 +294,10 @@ field contexts omit list positions; names that cannot be represented by the
 report's dotted-path grammar remain in the message without optional `field`
 metadata. This does not rename properties or discard findings.
 
-The optional library `referenceEdition` parameter accepts only `0.1.0` and
-throws `RangeError` for other requests. Expected conformance reports do not
+The optional library `referenceEdition` parameter is the edition of a conformance suite. A
+report names it when a collection declares a newer version of that line, or nothing usable.
+It overrides no declared version, and throws `RangeError` for an edition that is not
+implemented. `bun run conformance` takes it from the vectors, or from `--edition`. Expected conformance reports do not
 select this parameter or the actual report edition.
 
 Conformance vectors can include the specification repository's non-normative

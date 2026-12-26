@@ -1,11 +1,17 @@
 import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { parseMarkdown } from "../src/frontmatter";
 import { runConformanceSuite } from "../src/suite";
 
 const args = Bun.argv.slice(2);
 const specificationRoot = resolve(option(args, "--spec") ?? "../TypedMarkSpecification");
+const goldenDirectory = join(specificationRoot, "schema", "fixtures", "golden");
+// Each suite is written for one edition, the one that its plainest vector declares.
+const declared = parseMarkdown(readFileSync(join(goldenDirectory, "core-valid", "collection", "typedmark.md"))).data.specification_version;
 const startedAt = new Date().toISOString();
 const evidence = await runConformanceSuite({
-  goldenDirectory: join(specificationRoot, "schema", "fixtures", "golden"),
+  goldenDirectory,
+  referenceEdition: option(args, "--edition") ?? String(declared),
   schemaDirectory: join(specificationRoot, "schema", "json-schema"),
   specificationRevision: revision(specificationRoot),
   adapterRevision: revision(resolve(import.meta.dir, "..")),
