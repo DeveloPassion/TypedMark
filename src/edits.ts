@@ -9,7 +9,19 @@ import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links"
 import type { FieldDefinition } from "./field-values";
 import { digest, interruption, message, WORK, writeFiles } from "./journal";
 import { admittedBy, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
-import { logicalPath, namesOnDisk, obstacles, occupied, severalFiles, sharedPaths, type NamesOnDisk } from "./names-on-disk";
+import {
+  beforeRecasing,
+  ignoresCase,
+  listedName,
+  logicalPath,
+  type NamesOnDisk,
+  namesOnDisk,
+  obstacles,
+  occupied,
+  type Recased,
+  severalFiles,
+  sharedPaths,
+} from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
@@ -300,6 +312,8 @@ export interface EditPlan {
   carried: Array<{ from: string; to: string }>;
   /** Files left in a note folder that its note left (ER-18). */
   leftBehind: string[];
+  /** Folders that change only their case, on a disk that ignores it. */
+  recased?: Recased[];
   unresolved: EditIssue[];
 }
 export interface EditRequest {
@@ -411,28 +425,79 @@ function outsideCollection(config: Data, path: string, isNote: boolean): string 
 /**
  * What a folder has that the model does not read: excluded files, links, and
  * nested collections. They stay when the folder moves (ER-18). A folder in which
- * the model knows nothing is named once, also when nobody may read it.
+ * the model knows nothing is named once, also when nobody may read it. `skip`
+ * takes a folder by its name on the disk and leaves it out.
  */
-function unread(root: string, folder: string, known: ReadonlySet<string>): string[] {
+function unread(root: string, folder: string, known: ReadonlySet<string>, skip: (folder: string) => boolean = () => false): string[] {
   return readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => {
     const name = `${folder}/${entry.name}`;
     const path = name.normalize("NFC");
-    if (entry.isDirectory() && !entry.isSymbolicLink() && [...known].some((other) => other.startsWith(`${path}/`))) return unread(root, name, known);
-    return known.has(path) ? [] : [path];
+    if (entry.isDirectory() && !entry.isSymbolicLink() && [...known].some((other) => other.startsWith(`${path}/`))) return unread(root, name, known, skip);
+    return known.has(path) || (entry.isDirectory() && skip(name)) ? [] : [path];
   });
 }
 
+/** Whether a folder holds no file and no link, in any folder below it. */
+function isEmpty(folder: string): boolean {
+  try {
+    return readdirSync(folder, { withFileTypes: true }).every((entry) => entry.isDirectory() && !entry.isSymbolicLink() && isEmpty(join(folder, entry.name)));
+  } catch {
+    // Nobody may read it, so it can hold something.
+    return false;
+  }
+}
+
+/**
+ * The folders on the way of a move that get another case only, on a disk that finds
+ * them under both names. The name of the note can change too. The outer folder comes first.
+ */
+function recasedFolders(root: string, disk: NamesOnDisk, moves: readonly Move[]): Recased[] {
+  const found = new Map<string, string>();
+  for (const { from, to } of moves) {
+    const [old, next] = [from.split("/"), to.split("/")];
+    for (let length = 1; length < Math.min(old.length, next.length); length++) {
+      if (old[length - 1]!.toLowerCase() !== next[length - 1]!.toLowerCase()) break;
+      if (old[length - 1] === next[length - 1]) continue;
+      const [folder, name] = [old.slice(0, length).join("/"), next.slice(0, length).join("/")];
+      const listing = listedName(join(root, disk.forms(name, "folder")[0]!));
+      if (listing?.normalize("NFC") === old[length - 1] && !found.has(folder)) found.set(folder, name);
+    }
+  }
+  return [...found].map(([from, to]) => ({ from, to })).sort((left, right) => left.from.length - right.from.length);
+}
+
 /** What the disk has against the targets of a plan (ER-14). The files that `leaves` names go away in the same plan. */
-export function blockedTargets(root: string, disk: NamesOnDisk, moves: readonly Move[], leaves: (path: string) => boolean): string[] {
-  const obstacle = obstacles(root, (folder) => disk.forms(folder, "folder")[0]!);
-  return moves.flatMap(({ from, to }) => {
+export function blockedTargets(
+  root: string,
+  disk: NamesOnDisk,
+  moves: readonly Move[],
+  leaves: (path: string) => boolean,
+  recased: readonly Recased[] = [],
+): string[] {
+  const before = beforeRecasing(recased);
+  const obstacle = obstacles(root, (folder) => disk.forms(before(folder), "folder")[0]!);
+  /** The path in the model of the file that is at a target now. Where the disk ignores case, that can be the note itself. */
+  const occupant = (to: string, name: string) => {
+    const listing = listedName(join(root, name));
+    return listing === undefined ? undefined : posix.join(before(posix.dirname(to)), listing.normalize("NFC"));
+  };
+  // What the plan does not move would keep the old path, also a file that came after the plan. An empty folder goes along.
+  const moved = new Set(moves.map(({ from }) => from));
+  const staying = recased.flatMap(({ from, to }) =>
+    unread(root, disk.forms(from, "folder")[0]!, moved, (folder) => isEmpty(join(root, folder)))
+      .slice(0, 1)
+      .map((path) => `${to} cannot be used: ${path} would stay in the folder ${from}`),
+  );
+  if (staying.length) return staying;
+  return moves.flatMap(({ to }) => {
     const reason = obstacle(to);
     if (reason) return [`${to} cannot be used: ${reason}`];
-    if (leaves(to) || !disk.forms(to).some((name) => occupied(join(root, name)))) return [];
-    // The file that is there is the note itself.
-    if (from.toLowerCase() === to.toLowerCase() && !disk.has(to))
-      return [`${to} is ${from} on this disk, which ignores case; give it another name first, and then this one`];
-    return [`${to} is taken`];
+    const taken = disk.forms(to).some((name) => {
+      if (!occupied(join(root, name))) return false;
+      const path = occupant(to, name);
+      return path === undefined || !leaves(path);
+    });
+    return taken ? [`${to} is taken`] : [];
   });
 }
 
@@ -611,10 +676,20 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   plan.leftBehind = [...new Set([...leftBehind, ...hidden])].filter((path) => mapped(path) === path).sort();
   // Targets must be free and distinct (ER-14).
   const targets = new Map<string, string>();
+  const places = new Map<string, string>();
+  const caseless = ignoresCase(collectionRoot);
+  /** Whether the disk keeps two files apart after the plan because it does so now: both stay, or both go to one folder under the names that they have. */
+  const apart = (one: string, two: string) =>
+    [one, two].every((path) => mapped(path) === path) ||
+    (posix.dirname(one) === posix.dirname(two) && [one, two].every((path) => posix.basename(mapped(path)) === posix.basename(disk.forms(path)[0]!)));
   for (const path of everyFile) {
     const target = mapped(path).normalize("NFC");
-    if (targets.has(target)) unresolved("ER-14", `${path} and ${targets.get(target)} would both be at ${target}`);
+    const place = target.toLowerCase();
+    const near = caseless ? places.get(place) : undefined;
+    const other = targets.get(target) ?? (near !== undefined && !apart(near, path) ? near : undefined);
+    if (other !== undefined) unresolved("ER-14", `${path} and ${other} would both be at ${target}`);
     targets.set(target, path);
+    places.set(place, path);
   }
   // Each target stays in the collection, where its links can reach it.
   const inside = [...plan.moves, ...plan.carried].filter(({ from, to }) => {
@@ -622,8 +697,19 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     if (reason) unresolved("ER-14", `${to} cannot be used: ${reason}`);
     return !reason;
   });
+  // A folder changes its case only as a whole: nothing in it may keep the old path.
+  const recased = recasedFolders(collectionRoot, disk, inside).filter(({ from, to }) =>
+    everyFile.every((path) => !mapped(path).toLowerCase().startsWith(`${from.toLowerCase()}/`) || mapped(path).startsWith(`${to}/`)),
+  );
+  if (recased.length) {
+    plan.recased = recased;
+    // Only empty folders can be in such a folder beside the files that move, and they go along.
+    const along = new Set(hidden.filter((path) => recased.some(({ from }) => path.startsWith(`${from}/`))));
+    plan.leftBehind = plan.leftBehind.filter((path) => !along.has(path));
+  }
   // Other files can also occupy a target.
-  for (const issue of blockedTargets(collectionRoot, disk, inside, (path) => documentPaths.has(path) || model.assets.has(path))) unresolved("ER-14", issue);
+  for (const issue of blockedTargets(collectionRoot, disk, inside, (path) => documentPaths.has(path) || model.assets.has(path), recased))
+    unresolved("ER-14", issue);
   for (const from of assetMoves.keys()) if (disk.forms(from).length > 1) unresolved("ER-14", severalFiles(from, disk.forms(from).length));
 
   const after: CollectionModel = {
@@ -762,6 +848,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   if (plan.unresolved.length) {
     plan.files = [];
     plan.carried = [];
+    delete plan.recased;
   }
   return plan;
 }
@@ -775,7 +862,7 @@ export function applyEdit(collectionRoot: string, plan: EditPlan): void {
   try {
     // Every name is looked up before the first write: a path that stands for several files stops here.
     const disk = namesOnDisk(collectionRoot);
-    const [blocked] = blockedTargets(collectionRoot, disk, moves, (path) => leaving.has(path));
+    const [blocked] = blockedTargets(collectionRoot, disk, moves, (path) => leaving.has(path), plan.recased);
     if (blocked) throw new Error(`${blocked}; nothing was written`);
     // A note that moves stays read-only when it was.
     const origin = new Map(plan.moves.map(({ from, to }) => [to, from]));
@@ -793,6 +880,7 @@ export function applyEdit(collectionRoot: string, plan: EditPlan): void {
       removed: plan.removed.filter((path) => !written.has(path)).map((path) => ({ path: disk.of(path), before: plan.read.get(path)! })),
       // Carried files move as they are, so binary files stay intact (ER-16).
       moved: plan.carried.map(({ from, to }) => ({ from: disk.of(from), to: disk.of(to) })),
+      recased: (plan.recased ?? []).map(({ from, to }) => ({ from: disk.forms(from, "folder")[0]!, to: disk.forms(to, "folder")[0]! })),
     });
   } catch (error) {
     throw new EditError("ER-14", message(error), { cause: error });

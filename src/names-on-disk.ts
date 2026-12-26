@@ -6,8 +6,6 @@ type Kind = "file" | "folder";
 export interface NamesOnDisk {
   /** Every file (or folder) that a normalized path stands for. For a path that is free, the one where a new file goes. */
   forms(path: string, kind?: Kind): string[];
-  /** Whether the folder lists this name, in either form and in this case. */
-  has(path: string): boolean;
   /** The one path on the disk; it throws when the path stands for several files. */
   of(path: string): string;
 }
@@ -58,7 +56,6 @@ export function namesOnDisk(root: string): NamesOnDisk {
   };
   return {
     forms,
-    has: (path) => forms(path).some((name) => listed(join(root, dirname(name))).includes(basename(name))),
     of(path) {
       const found = forms(path);
       if (found.length > 1) throw new Error(severalFiles(path, found.length));
@@ -119,6 +116,33 @@ export function obstacles(root: string, named = (folder: string) => folder): (pa
     return undefined;
   };
 }
+
+export interface Recased {
+  from: string;
+  to: string;
+}
+/** From a path in folders that change only their case to the path that they have now. */
+export function beforeRecasing(recased: readonly Recased[]): (path: string) => string {
+  const known = new Map(recased.map(({ from, to }) => [to, from]));
+  return (path) => {
+    for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+      const from = known.get(path.slice(0, end));
+      if (from !== undefined) return from + path.slice(end);
+    }
+    return path;
+  };
+}
+
+/** The name that a folder lists for the file at a path. On a disk that ignores case, it can differ from the path. */
+export function listedName(path: string): string | undefined {
+  const [names, name] = [listed(dirname(path)), basename(path)];
+  if (names.includes(name)) return name;
+  const same = names.filter((other) => other.normalize("NFC").toLowerCase() === name.normalize("NFC").toLowerCase());
+  return same.length === 1 && occupied(path) ? same[0] : undefined;
+}
+
+/** Whether the disk of a collection finds a file under its name in another case. */
+export const ignoresCase = (root: string): boolean => occupied(join(root, "TYPEDMARK.MD")) && !listed(root).includes("TYPEDMARK.MD");
 
 /** What the collection has at a path: nothing for a link and for a folder that is a collection of its own. */
 function kindOf(path: string): Kind | undefined {

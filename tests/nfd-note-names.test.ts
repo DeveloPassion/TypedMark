@@ -195,7 +195,7 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
     const root = collection({ "Inbox/A.md": "A.\n", [`${ETE_NFD}/${CAFE_NFD}.md`]: "Coffee.\n" });
     const ignoresCase = existsSync(join(root, "inbox"));
     const plan = planEdit(root, schemaDirectory, { path: "Inbox/A.md", renameTo: `${ETE.toLowerCase()}/${CAFE.toLowerCase()}.md` });
-    expect(plan.unresolved.length).toBe(ignoresCase ? 1 : 0);
+    expect(plan.unresolved.length > 0).toBe(ignoresCase);
   });
 
   test("a suggested type is stored in the file that is there", () => {

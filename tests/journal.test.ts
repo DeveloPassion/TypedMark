@@ -216,6 +216,32 @@ test("a file moves with its mode", () => {
   fs.chmodSync(join(root, "N/Deep/P.md"), 0o644);
 });
 
+test.each(["Launch", "Other"])("a folder that changes only its case has its old name again after each stop, with its note as %s", (name) => {
+  const files = { "P/launch/launch.md": "l", "P/launch/one.png": "1" };
+  const recase = (): FileChange => ({
+    files: [{ path: `P/Launch/${name}.md`, content: Buffer.from("l2") }],
+    removed: [{ path: "P/launch/launch.md", before: digest(Buffer.from("l")) }],
+    moved: [{ from: "P/launch/one.png", to: "P/Launch/one.png" }],
+    recased: [{ from: "P/launch", to: "P/Launch" }],
+  });
+  if (!fs.existsSync(join(folder(files), "p"))) return;
+  const before = state(folder(files));
+  const after = { P: "folder", "P/Launch": "folder", [`P/Launch/${name}.md`]: "l2", "P/Launch/one.png": "1" };
+  let calls = 1;
+  for (let at = 0; at < calls; at++) {
+    const stopped = folder(files);
+    ({ calls } = failing(Number.POSITIVE_INFINITY, "stop", () => writeFiles(folder(files), recase())));
+    failing(at, "stop", () => writeFiles(stopped, recase()));
+    if (fs.existsSync(join(stopped, WORK))) expect(recoverFiles(stopped)).toEqual(CLEAN);
+    expect([before, after]).toContainEqual(state(stopped));
+    const once = folder(files);
+    failing(at, "once", () => writeFiles(once, recase()));
+    if (fs.existsSync(join(once, WORK))) recoverFiles(once);
+    expect([before, after]).toContainEqual(state(once));
+  }
+  expect(calls).toBeGreaterThan(10);
+});
+
 test("no write and no recovery starts while another process writes", async () => {
   const root = folder(OLD);
   put(root, `${WORK}/keep`, "");

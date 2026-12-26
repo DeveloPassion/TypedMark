@@ -1,6 +1,6 @@
 # Write all or nothing, and only inside the collection
 
-Status: implements #70 to #74, 2026-12-25. Extends the
+Status: implements #70 to #74, 2026-12-25, and #76, 2026-12-26. Extends the
 [edits decision](040-edits-and-renames.md), the
 [updates decision](058-collection-updates.md), and the
 [names-on-disk decision](067-names-on-disk.md).
@@ -44,13 +44,33 @@ of `edit`, `rename`, and `retype` stops with `ER-14` and a reason when a target:
 - is in the metadata directory or the work folder, or matches `exclude_paths` (`CM-548`)
 - is below a link, a file, or a nested collection (`CM-545` to `CM-547`)
 - has a name that Windows reads as something else, on Windows only (`NTS-154`)
-- names a folder in another case than the disk does, on a disk that ignores case: the
+- names a folder in another case than the disk does, on a disk that ignores case, unless
+  the folder changes its case in the same plan: the
   model has the name on the disk, so links would not reach the note, and a pattern of
   `exclude_paths` would not match the path as it was given
 
 The plans of `retype`, `update`, and `add` work on a copy without links and nested
 collections, so they also look at the collection itself. The write looks once more.
 `./A.md`, `Inbox//A.md`, and `Inbox/../A.md` get one normalized form first.
+
+## A name that changes only its case
+
+On a disk that ignores case, the file at `Inbox/n.md` is the note `Inbox/N.md` itself. A
+target is free when the file that is there leaves in the same plan (#76). Two files whose
+targets differ only in case stop the plan on such a disk.
+
+Two names can have one lowercase form while the disk keeps them apart, such as `Straße.md`
+and `STRAẞE.md`. Two such files do not stop the plan when both stay, or when both go from
+one folder to another under the names that they have.
+
+A note folder changes its case in one rename of the folder (`recased` in the plan). The
+disk finds each file under both names of the folder, so the rest of the write does not
+change, and a recovery renames the folder back. Each folder on the way is compared by
+itself, so `inbox/n.md` can become `Inbox/Other.md` in one rename. The folder changes only
+as a whole: when a note, an excluded file, or a link would keep the old path, the plan
+stops with `ER-14`. Folders that hold only empty folders go with it.
+
+`update` still refuses a path that changes only its case, or the case of a folder.
 
 ## Smaller changes
 
@@ -77,10 +97,12 @@ collections, so they also look at the collection itself. The write looks once mo
 - After a power loss the copies can be incomplete, because only the journal is flushed. A
   recovery compares each copy before it uses it. It names each file that it cannot
   restore, and puts the others back.
+- On a disk that ignores case, a folder cannot change its case when a file from another
+  folder arrives and every file in it leaves for other folders.
+- Where the disk keeps two names with one lowercase form apart, a note still cannot take
+  the one beside the other. Two folders with such names do not move together either.
 - The plan of `update` works on a copy without excluded files, so its `leftBehind` does not
   name them.
-- On a disk that ignores case, a note cannot change only the case of its name. Give it
-  another name first. The message says so.
 - `suggest-types --write` changes one note at a time and does not use the journal. It
   refuses to start beside an interrupted write.
 

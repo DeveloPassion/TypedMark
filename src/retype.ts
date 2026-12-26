@@ -311,7 +311,8 @@ function stageAndValidate(
     // The copy has no links, so the collection itself shows what is at a target.
     const leaving = new Set([...edit.moves, ...edit.carried].map(({ from }) => from));
     if (!edit.unresolved.length)
-      for (const issue of blockedTargets(root, namesOnDisk(root), [...edit.moves, ...edit.carried], (path) => leaving.has(path))) unresolved("ER-14", issue);
+      for (const issue of blockedTargets(root, namesOnDisk(root), [...edit.moves, ...edit.carried], (path) => leaving.has(path), edit.recased))
+        unresolved("ER-14", issue);
     if (plan.unresolved.length) return;
     const written = edit.files.find((file) => file.path === plan.targetPath);
     if (written) plan.content = written.content;

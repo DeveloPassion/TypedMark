@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { applyEdit, planEdit, type EditRequest } from "../src/edits";
@@ -251,7 +251,110 @@ describe("a target stays in the collection (ER-14)", () => {
       ignoresCase ? ["ER-14 hidden/N.md cannot be used: the name of the folder hidden on the disk is Hidden"] : [],
     );
     expect(reasons(root, "Inbox/N.md", "work/N.md")).toHaveLength(ignoresCase ? 1 : 0);
-    expect(reasons(root, "Inbox/N.md", "Inbox/n.md")).toEqual(ignoresCase ? [expect.stringContaining("Inbox/n.md is Inbox/N.md on this disk")] : []);
+    expect(reasons(root, "Inbox/N.md", "Work/t.md")).toHaveLength(ignoresCase ? 1 : 0);
+  });
+
+  test("a rename can change only the case of a note (ER-7)", () => {
+    const root = collection({ ...notes, "Inbox/M.md": "[[N]] and [[Inbox/N]]\n" });
+    const change = plan(root, { path: "Inbox/N.md", renameTo: "Inbox/n.md" });
+    expect(change).toMatchObject({ unresolved: [], moves: [{ from: "Inbox/N.md", to: "Inbox/n.md" }] });
+    applyEdit(root, change);
+    expect(readdirSync(join(root, "Inbox")).sort()).toEqual(["M.md", "n.md"]);
+    expect(readFileSync(join(root, "Inbox/M.md"), "utf8")).toBe("[[n]] and [[Inbox/n]]\n");
+    expect(existsSync(join(root, ".typedmark-update"))).toBe(false);
+  });
+
+  test("a note folder changes its case as a whole", () => {
+    const project = (title: string) => `---\nnote_type: project\ntitle: ${title}\n---\n![[one.png]]\n`;
+    const files = { "Projects/launch/launch.md": project("launch"), "Projects/launch/one.png": "1", "Projects/launch/In/two.png": "2", "M.md": "[[launch]]\n" };
+    const root = collection(files);
+    const ignoresCase = existsSync(join(root, "projects"));
+    if (ignoresCase) mkdirSync(join(root, "Projects/launch/None/Deep"), { recursive: true });
+    const whole = plan(root, { path: "Projects/launch/launch.md", set: { title: "Launch" } });
+    expect(whole).toMatchObject({ unresolved: [], leftBehind: [] });
+    applyEdit(root, whole);
+    if (ignoresCase) {
+      expect(readdirSync(join(root, "Projects/Launch/None"))).toEqual(["Deep"]);
+      rmSync(join(root, "Projects/Launch/None"), { recursive: true });
+    }
+    expect(readdirSync(join(root, "Projects"))).toEqual(["Launch"]);
+    expect(readdirSync(join(root, "Projects/Launch")).sort()).toEqual(["In", "Launch.md", "one.png"]);
+    expect(readFileSync(join(root, "Projects/Launch/In/two.png"), "utf8")).toBe("2");
+    expect(readFileSync(join(root, "M.md"), "utf8")).toBe("[[Launch]]\n");
+    expect(validateCollection({ collectionRoot: root, schemaDirectory }).results).toEqual([]);
+
+    // Another note keeps the old path, so the folder cannot change.
+    const shared = collection({ "Inbox/N.md": "", "Inbox/M.md": "" });
+    if (existsSync(join(shared, "inbox"))) expect(reasons(shared, "Inbox/N.md", "inbox/N.md")).toEqual([expect.stringContaining("on the disk is Inbox")]);
+
+    // Neither can an excluded file, a link, or a file that came after the plan.
+    const excluded = collection({ "Inbox/N.md": "", "Inbox/k.secret": "" }, 'exclude_paths: ["**/*.secret"]\n');
+    if (existsSync(join(excluded, "inbox"))) {
+      expect(reasons(excluded, "Inbox/N.md", "inbox/N.md")).toEqual(["ER-14 inbox cannot be used: Inbox/k.secret would stay in the folder Inbox"]);
+      rmSync(join(excluded, "Inbox/k.secret"));
+      mkdirSync(join(excluded, "Inbox/Empty/In/Deep"), { recursive: true });
+      const change = plan(excluded, { path: "Inbox/N.md", renameTo: "inbox/N.md" });
+      writeFileSync(join(excluded, "Inbox/late.md"), "");
+      expect(() => applyEdit(excluded, change)).toThrow("Inbox/late.md would stay in the folder Inbox");
+      rmSync(join(excluded, "Inbox/late.md"));
+      applyEdit(excluded, change);
+      expect(readdirSync(excluded)).toContain("inbox");
+      expect(readdirSync(join(excluded, "inbox"))).toEqual(["Empty", "N.md"]);
+      expect(existsSync(join(excluded, "inbox/Empty/In/Deep"))).toBe(true);
+    }
+
+    // Two files that differ only in case cannot be in one folder.
+    const twins = collection({ "Projects/x/x.md": project("x"), "Projects/x/Alpha.md": "" });
+    const both = plan(twins, { path: "Projects/x/x.md", set: { title: "alpha" } });
+    expect(both.unresolved).toHaveLength(existsSync(join(twins, "projects")) ? 1 : 0);
+  });
+
+  test("a folder can change its case when its note gets another name", () => {
+    const root = collection({ ...notes, "inbox/Sub/n.md": "[[T]]\n", "M.md": "[[n]] and [[inbox/Sub/n]]\n" });
+    rmSync(join(root, "Inbox/N.md"));
+    if (!readdirSync(root).includes("inbox")) renameSync(join(root, "Inbox"), join(root, "inbox"));
+    const change = plan(root, { path: "inbox/Sub/n.md", renameTo: "Inbox/sub/Other.md" });
+    expect(change.unresolved).toEqual([]);
+    applyEdit(root, change);
+    expect(readdirSync(root)).toContain("Inbox");
+    expect(readdirSync(join(root, "Inbox"))).toEqual(["sub"]);
+    expect(readdirSync(join(root, "Inbox/sub"))).toEqual(["Other.md"]);
+    expect(readFileSync(join(root, "M.md"), "utf8")).toBe("[[Other]] and [[Inbox/sub/Other]]\n");
+
+    // A note that stays keeps the folder as it is.
+    const shared = collection({ "inbox/n.md": "", "inbox/m.md": "" });
+    if (existsSync(join(shared, "Inbox"))) expect(reasons(shared, "inbox/n.md", "Inbox/Other.md")).toEqual([expect.stringContaining("on the disk is inbox")]);
+  });
+
+  test("two files that the disk keeps apart do not stop an edit, also when they have one lowercase form", () => {
+    const pairs = [
+      ["Inbox/Stra\u00dfe.md", "Inbox/STRA\u1e9eE.md"],
+      ["Inbox/\u00c9.md", `Inbox/${"\u00e9".normalize("NFD")}.md`],
+    ];
+    for (const [one, two] of pairs as Array<[string, string]>) {
+      const root = collection({ ...notes, "Inbox/M.md": "" });
+      write(root, one, "1\n");
+      if (existsSync(join(root, two))) continue; // This disk has one place for both.
+      write(root, two, "2\n");
+      const change = plan(root, { path: "Work/T.md", set: { title: "U" } });
+      expect(change.unresolved).toEqual([]);
+      applyEdit(root, change);
+      expect(readFileSync(join(root, "Inbox/N.md"), "utf8")).toBe("See [[U]].\n");
+      expect([readFileSync(join(root, one), "utf8"), readFileSync(join(root, two), "utf8")]).toEqual(["1\n", "2\n"]);
+      // A note that moves cannot take the name of either.
+      for (const taken of [one, two]) expect(reasons(root, "Inbox/M.md", taken).length).toBeGreaterThan(0);
+    }
+
+    // They stay apart in a note folder that moves, when each keeps its name.
+    const project = "---\nnote_type: project\ntitle: x\n---\n";
+    const root = collection({ "Projects/x/x.md": project, "Projects/x/stra\u00dfe.png": "1" });
+    if (existsSync(join(root, "Projects/x/STRA\u1e9eE.png"))) return;
+    write(root, "Projects/x/STRA\u1e9eE.png", "2");
+    const change = plan(root, { path: "Projects/x/x.md", set: { title: "Other" } });
+    expect(change.unresolved).toEqual([]);
+    applyEdit(root, change);
+    expect(readFileSync(join(root, "Projects/Other/stra\u00dfe.png"), "utf8")).toBe("1");
+    expect(readFileSync(join(root, "Projects/Other/STRA\u1e9eE.png"), "utf8")).toBe("2");
   });
 
   test("a note folder that moves names what the collection does not read (ER-18)", () => {
@@ -266,9 +369,10 @@ describe("a target stays in the collection (ER-14)", () => {
       },
       'exclude_paths: ["**/*.secret"]\n',
     );
+    mkdirSync(join(root, "Projects/A/None"));
     symlinkSync(folder(), join(root, "Projects/A/Far"), "junction");
     const change = plan(root, { path: "Projects/A/A.md", set: { title: "B" } });
-    expect(change).toMatchObject({ unresolved: [], leftBehind: ["Projects/A/Far", "Projects/A/In/k.secret", "Projects/A/lib"] });
+    expect(change).toMatchObject({ unresolved: [], leftBehind: ["Projects/A/Far", "Projects/A/In/k.secret", "Projects/A/None", "Projects/A/lib"] });
   });
 
   test("each spelling of a path is the same path", () => {

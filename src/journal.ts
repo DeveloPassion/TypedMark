@@ -15,8 +15,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, join } from "node:path";
-import { obstacles, occupied } from "./names-on-disk";
+import { basename, dirname, join } from "node:path";
+import { beforeRecasing, listedName, obstacles, occupied, type Recased } from "./names-on-disk";
 
 /** Holds the new files, the old files, and the journal while a change is written. */
 export const WORK = ".typedmark-update";
@@ -33,6 +33,8 @@ export interface FileChange {
   removed: Array<{ path: string; before: string }>;
   /** Files that move as they are. They are never read, so their size and their content do not matter. */
   moved?: Array<{ from: string; to: string }>;
+  /** Folders that change only their case, on a disk that ignores it. The outer one comes first. */
+  recased?: Recased[];
 }
 /**
  * The work folder shows how far each entry is. `<index>.new` waits there until
@@ -44,6 +46,7 @@ interface Journal {
   entries: Array<{ path: string; before?: string; after?: string; mode?: number }>;
   /** Moved files wait as `<index>.moved`, so that two of them can swap places. */
   moved?: Array<{ from: string; to: string }>;
+  recased?: Recased[];
   folders: string[];
 }
 export interface Recovery {
@@ -76,7 +79,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
   const inWork = (index: number, kind: string) => join(work, `${index}.${kind}`);
-  const { files, removed, moved = [] } = change;
+  const { files, removed, moved = [], recased = [] } = change;
   const content = contentOf(at);
   try {
     // The folder keeps every other writer out, so it comes before the first look at a file.
@@ -109,6 +112,8 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
         renameSync(source, at(path));
       });
     };
+    // Such a disk finds each file under both names of the folder, so the rest of the change does not notice.
+    for (const { from, to } of recased) retry(() => renameSync(at(from), at(to)));
     removeOnes(true);
     moved.forEach(({ from }, index) => retry(() => renameSync(at(from), inWork(index, "moved"))));
     if (moved.length) writeFileSync(join(work, PLACING), "");
@@ -147,7 +152,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     // On a case-insensitive disk, a file that only changes case finds itself at its target.
     const freed = new Set([...removed.map(({ path }) => path), ...moved.map(({ from }) => from)].map((path) => path.toLowerCase()));
     const created = [...files.filter(({ before }) => before === undefined).map(({ path }) => path), ...moved.map(({ to }) => to)];
-    const obstacle = obstacles(collectionRoot);
+    const obstacle = obstacles(collectionRoot, beforeRecasing(recased));
     for (const path of created) {
       const reason = obstacle(path);
       if (reason) throw new Error(`${path} cannot be written: ${reason}; nothing was written`);
@@ -165,6 +170,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
         ...(entry.before === undefined ? {} : { mode: statSync(at(entry.path)).mode }),
       })),
       moved,
+      recased,
       folders: [...folders].sort((left, right) => right.length - left.length),
     };
   }
@@ -224,6 +230,9 @@ export function recoverFiles(collectionRoot: string): Recovery {
       throw new Error(
         `These files changed after the interrupted write: ${conflicts.join(", ")}. Move each one out of the collection, recover again, and then bring your changes back; nothing was restored`,
       );
+    // The inner folder first, because the outer one is in its path. A folder that has its old name already stays.
+    for (const { from, to } of [...(journal.recased ?? [])].reverse())
+      if (listedName(at(to)) === basename(to)) attempt(to, () => renameSync(at(to), join(dirname(at(to)), basename(from))));
     // Moved files go back the way they came: first all into the work folder, then each to its old place.
     const moved = (journal.moved ?? []).map((move, index) => ({ ...move, waiting: join(work, `${index}.moved`) }));
     if (existsSync(join(work, PLACING))) {
