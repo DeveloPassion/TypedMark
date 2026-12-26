@@ -51,12 +51,15 @@ frontmatter:
 `,
 );
 
-function collection(notes: Record<string, string>, schemas: Record<string, string> = {}) {
-  const root = mkdtempSync(join(tmpdir(), "typedmark-values-"));
-  roots.push(root);
+function collection(notes: Record<string, string>, schemas: Record<string, string> = {}, config = "") {
+  const folder = mkdtempSync(join(tmpdir(), "typedmark-values-"));
+  roots.push(folder);
+  const root = join(folder, "My notes");
   const files = {
     "typedmark.md":
-      "---\nspecification_version: 0.3.0\nname: values\ndescription: Values that a writer completes.\nextensions: {typedmark:authoring: 0.1.0, typedmark:expressions: 0.1.0}\n---\n",
+      "---\nspecification_version: 0.3.0\nname: values\ndescription: Values that a writer completes.\nextensions: {typedmark:authoring: 0.1.0, typedmark:expressions: 0.1.0, typedmark:archive-markers: 0.1.0}\n" +
+      config +
+      "---\n",
     ".typedmark/schemas/task.md": TASK,
     ".typedmark/schemas/project.md": PROJECT,
     ".typedmark/schemas/event.md": EVENT,
@@ -126,6 +129,8 @@ test("a derived field takes no other value (FDR-233, FDR-298)", () => {
   expect(rules(edit(root, { path, set: { due_year: undefined } }))).toEqual(["FDR-298"]);
   expect(rules(edit(root, { path, set: { loud: "Other" } }))).toEqual(["FDR-233"]);
   expect(rules(edit(root, { path, set: { due: "2030-05-01", due_year: 2030 } }))).toEqual([]);
+  // A form can send each value back.
+  expect(rules(edit(root, { path, set: { due: "2031-05-01", due_year: 2030, first: "a" } }))).toEqual([]);
   expect(errors(root)).toEqual([]);
 });
 
@@ -211,6 +216,10 @@ test("the plan names the canvases and bases that still have the old place of a n
       "Boards/file.canvas": '{"nodes":[{"id":"1","type":"file","file":"Free/One.md"}]}',
       "Boards/vault.canvas": '{"nodes":[{"id":"1","type":"file","file":"My notes/Free/One.md"}]}',
       "Boards/link.canvas": '{"nodes":[{"id":"1","type":"text","text":"See [[One|the first]]"}]}',
+      "Boards/escaped.canvas": '{"nodes":[{"id":"1","type":"file","file":"Free\\/One.md"}]}',
+      "Boards/markdown.canvas": '{"nodes":[{"id":"1","type":"text","text":"See [one](../Free/One.md)"}]}',
+      "Boards/name.base": 'filters: file.name == "One"\n',
+      "Boards/else.canvas": '{"nodes":[{"id":"1","type":"file","file":"Old/Free/One.md"},{"id":"2","type":"file","file":"Not Free/One.md"}]}',
       "Boards/other.canvas": '{"nodes":[{"id":"1","type":"file","file":"Free/Someone.md"},{"id":"2","type":"text","text":"[[Uno]]"}]}',
       "Boards/list.base": 'filters: file.path == "Free/One.md"\n',
     },
@@ -218,11 +227,21 @@ test("the plan names the canvases and bases that still have the old place of a n
   );
   const plan = planEdit(root, schemaDirectory, { path: "Free/One.md", renameTo: "Free/Dos.md" });
   expect(plan.unresolved).toEqual([]);
-  expect(plan.notRewritten).toEqual(["Boards/file.canvas", "Boards/link.canvas", "Boards/list.base", "Boards/vault.canvas"]);
+  expect(plan.notRewritten).toEqual([
+    "Boards/escaped.canvas",
+    "Boards/file.canvas",
+    "Boards/link.canvas",
+    "Boards/list.base",
+    "Boards/markdown.canvas",
+    "Boards/name.base",
+    "Boards/vault.canvas",
+  ]);
   // A name still reaches the note in its new folder.
   expect(planEdit(root, schemaDirectory, { path: "Free/One.md", renameTo: "New/One.md" }).notRewritten).toEqual([
+    "Boards/escaped.canvas",
     "Boards/file.canvas",
     "Boards/list.base",
+    "Boards/markdown.canvas",
     "Boards/vault.canvas",
   ]);
   expect(planEdit(root, schemaDirectory, { path: "Free/One.md", set: { description: "b" } }).notRewritten).toEqual([]);
@@ -238,4 +257,117 @@ test("a re-typing completes the same values and keeps an immutable one (MN-303, 
   const text = read(root, "Events/One.md");
   for (const line of ["due_year: 2026", "loud: A!", "changed_on: 2026-12-27", `updated_at: ${NOW}`]) expect(text).toContain(`${line}\n`);
   expect(errors(root)).toEqual([]);
+});
+
+test("times come before date parts, and date parts before expressions, on both sides (FDR-231, FDR-298)", () => {
+  const chain =
+    '  changed_on: {type: date, generated: now_on_write, nullable: true}\n  year: {type: text, from_date: {field: changed_on, part: YYYY}, nullable: true}\n  label: {type: text, computed: "${year}!"}\n';
+  const root = collection(
+    {
+      "Tasks/One.md": note("task", "title: One", "changed_on: null"),
+      "Projects/Launch.md": note("project", "title: Launch", "changed_on: 2020-01-01", 'year: "2020"', "label: 2020!"),
+    },
+    { project: PROJECT.replace("frontmatter:\n", `frontmatter:\n${chain}`) },
+  );
+  expect(errors(root)).toEqual([]);
+  expect(edit(root, { path: "Tasks/One.md", set: { project: "[[Launch]]" } }).completed).toEqual([
+    { path: "Projects/Launch.md", fields: ["changed_on", "label", "year"] },
+  ]);
+  expect(read(root, "Projects/Launch.md")).toContain('changed_on: 2026-12-27\nyear: "2026"\nlabel: 2026!\n');
+  expect(errors(root)).toEqual([]);
+});
+
+test("a time inside an object changes only its own text (ER-1, FDR-69)", () => {
+  const log = schema(
+    "Log.",
+    "storage: {folder_pattern: Logs}\nfrontmatter:\n  meta: {type: object, fields: {serial: {type: any}, rate: {type: number}, at: {type: date, generated: now_on_write}}}\n",
+  );
+  const lines = ["meta: {serial: 12345678901234567890, rate: 1.50, at: 2020-01-01} # kept", "description: a"];
+  const root = collection(
+    { "Logs/One.md": note("log", ...lines), "Logs/Two.md": note("log", "meta: &m {serial: 1, rate: 1.5, at: 2020-01-01}", "description: a") },
+    { log },
+  );
+  const plan = edit(root, { path: "Logs/One.md", set: { description: "b" } });
+  expect(plan.completed).toEqual([{ path: "Logs/One.md", fields: ["meta.at"] }]);
+  expect(read(root, "Logs/One.md")).toBe(note("log", "meta: {serial: 12345678901234567890, rate: 1.50, at: 2026-12-27} # kept", "description: b"));
+  expect(edit(root, { path: "Logs/Two.md", set: { description: "b" } }).unresolved).toEqual([]);
+  expect(read(root, "Logs/Two.md")).toContain("meta: &m {serial: 1, rate: 1.5, at: 2026-12-27}\n");
+  // An object that a form sends back with its old time gets the new one.
+  edit(root, {
+    path: "Logs/Two.md",
+    set: { meta: { serial: 2, rate: 1.5, at: "2026-12-27" } },
+    runtime: { ...runtime, instant: () => "2026-12-28T10:00:00Z" },
+  });
+  expect(read(root, "Logs/Two.md")).toContain("at: 2026-12-28\n");
+});
+
+test("a value that its type cannot read blocks no other edit (FDR-98, MN-302)", () => {
+  const root = collection({ "Tasks/One.md": note("task", "title: One", "created_at: yesterday", "changed_on: null") });
+  const path = "Tasks/One.md";
+  expect(rules(edit(root, { path, set: { description: "b" } }))).toEqual([]);
+  expect(read(root, path)).toContain("description: b\n");
+  expect(rules(edit(root, { path, set: { created_at: "garbage" } }))).toEqual(["MN-302"]);
+});
+
+test("a date part of a source that is no date stays as it is", () => {
+  const root = collection({ "Events/One.md": note("event", "title: One", "due: 2026-02-30", "due_year: 2026", "first: a", "loud: A!") });
+  edit(root, { path: "Events/One.md", set: { description: "b" } });
+  expect(read(root, "Events/One.md")).toContain("due_year: 2026\n");
+});
+
+test("a title from the name of the note stays the same when its prefix changes (NTS-192, ER-12)", () => {
+  const coded = schema(
+    "Coded.",
+    `storage: {folder_pattern: "N/{slug}", note_name_prefix: {pattern: "{code} - "}}\nfrontmatter:\n  title: {type: text, nullable: true}\n  code: {type: text}\n  slug: {type: text, computed: "\${lowercase(title)}"}\n`,
+  );
+  const root = collection({ "N/foo/A - Foo.md": note("coded", "code: A", "slug: foo") }, { coded });
+  expect(errors(root)).toEqual([]);
+  expect(edit(root, { path: "N/foo/A - Foo.md", set: { code: "B" } }).moves).toEqual([{ from: "N/foo/A - Foo.md", to: "N/foo/B - Foo.md" }]);
+  expect(read(root, "N/foo/B - Foo.md")).toBe(note("coded", "code: B", "slug: foo"));
+  expect(errors(root)).toEqual([]);
+});
+
+test("a marker that reads the changed value archives and restores the note (ER-12, ARC-8, ARC-9)", () => {
+  const todo = schema("Todo.", "storage: {folder_pattern: T, archive: {folder_pattern: Old}}\nfrontmatter:\n  status: {type: text}\n");
+  const root = collection({ "T/One.md": note("todo", "status: open") }, { todo }, "archive_markers: [{frontmatter: {status: {equals: done}}}]\n");
+  expect(errors(root)).toEqual([]);
+  expect(edit(root, { path: "T/One.md", set: { status: "done" } }).moves).toEqual([{ from: "T/One.md", to: "Old/One.md" }]);
+  expect(read(root, "Old/One.md")).toBe(note("todo", "status: done"));
+  expect(edit(root, { path: "Old/One.md", set: { status: "open" } }).moves).toEqual([{ from: "Old/One.md", to: "T/One.md" }]);
+  expect(read(root, "T/One.md")).toBe(note("todo", "status: open"));
+});
+
+test("moves for a new release complete no note", () => {
+  const named = schema(
+    "Named.",
+    `storage: {folder_pattern: Named}\nfrontmatter:\n  title: {type: text, nullable: true}\n  loud: {type: text, computed: "\${uppercase(title)}"}\n`,
+  );
+  const root = collection({ "Named/a.md": note("named", "loud: A"), "Named/b.md": note("named", "loud: B") }, { named });
+  const plan = planEdit(root, schemaDirectory, { path: "Named/a.md", renameTo: "Named/c.md", alsoRename: [{ from: "Named/b.md", to: "Named/d.md" }], runtime });
+  expect(plan.completed).toEqual([]);
+  expect(plan.files.map(({ content }) => content)).toEqual([note("named", "loud: A"), note("named", "loud: B")]);
+});
+
+test("a re-typing preserves a value that the new type derives, and keeps mapped values (RT-3, RT-4, FDR-98)", () => {
+  const free = schema(
+    "Free.",
+    "storage: {folder_pattern: Free}\nfrontmatter:\n  due: {type: date, nullable: true}\n  due_year: {type: integer, nullable: true}\n  first: {type: text}\n  a: {type: text, nullable: true}\n  code: {type: text, nullable: true}\n",
+  );
+  const root = collection(
+    {
+      "Free/One.md": note("free", "due: 2026-05-01", "due_year: 1999", "first: a"),
+      "Free/Two.md": note("free", "due: 2026-05-01", "due_year: 2026", "first: a"),
+      "Free/Three.md": note("free", "first: a", "a: X", "code: Y"),
+    },
+    { free },
+  );
+  const plan = (path: string, to: string, options = {}) => planRetype(root, schemaDirectory, path, to, { runtime, ...options });
+  const lost = plan("Free/One.md", "event");
+  expect([lost.carried.includes("due_year"), lost.preservedFields]).toEqual([false, ["due_year"]]);
+  expect(lost.content).toContain("    due_year: 1999\n");
+  expect(plan("Free/Two.md", "event")).toMatchObject({ preservedFields: [], unresolved: [] });
+  expect(plan("Free/One.md", "event", { values: { due_year: 1990 } }).unresolved.map(({ rule }) => rule)).toEqual(["FDR-298"]);
+  const map = { a: "code" };
+  expect(plan("Free/Three.md", "task", { map: { ...map, code: "description" } }).unresolved).toEqual([]);
+  expect(plan("Free/Three.md", "task", { map: { ...map, code: "description" }, values: { code: "Z" } }).unresolved.map(({ rule }) => rule)).toEqual(["FDR-98"]);
 });

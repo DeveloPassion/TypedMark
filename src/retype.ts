@@ -14,8 +14,9 @@ import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, 
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
 import type { Severity, ValidationResult } from "./types";
+import { sameData } from "./canonical";
 import { readCollectionModel, validateCollection } from "./validator";
-import { derivedChanges, immutableChange, writeTimes } from "./writer-values";
+import { derivedChanges, immutableChange, isDerived, nestedValue, withNested, writeTimes } from "./writer-values";
 import type { MaterializationRuntime } from "./materialization";
 
 type Data = Record<string, unknown>;
@@ -72,6 +73,10 @@ export interface RetypePlan {
   moves: Array<{ from: string; to: string }>;
   /** Links rewritten per written note, because the path or the type changes (RT-9, ER-7 to ER-10). */
   rewrites: Array<{ path: string; links: number }>;
+  /** Fields that the write completes on this note: derived values, and the time of the write (FDR-233, MN-303). */
+  completed: string[];
+  /** Canvases and bases that still name the old place of a file that moves. */
+  notRewritten: string[];
   /** The note as it would be written; absent when the plan cannot be applied. */
   content?: string;
   /** What gets worse on other notes. Each error needs a decision: change that note first, or accept it. */
@@ -106,6 +111,8 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     unresolved: [],
     moves: [],
     rewrites: [],
+    completed: [],
+    notRewritten: [],
     affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
@@ -122,7 +129,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   const vocabularies = model.config.vocabularies;
   const targetFields = noteFieldDefinitions(target);
   const compatible = (value: unknown, source: FieldDefinition | undefined, definition: FieldDefinition) =>
-    !Object.hasOwn(definition, "computed") &&
+    !isDerived(definition) &&
     classifyConversion(source ?? { type: "any" }, definition) !== "incompatible" &&
     !validateFieldValue(value, definition, timezone, vocabularies);
 
@@ -174,11 +181,10 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     restoredSections.push(...(entry.sections ?? []));
     entries[back] = entry;
   }
+  // A value that the note brings, also under another name, stays what it is when the caller gives one.
+  const brought = { ...stored };
   for (const [name, value] of Object.entries(options.values ?? {})) stored[name] = value;
-
-  // A value that the note carries over stays what it is, also when the caller gives another one.
-  const carriedValues = Object.fromEntries(Object.keys(stored).flatMap((name) => (Object.hasOwn(note.stored, name) ? [[name, note.stored[name]]] : [])));
-  const immutable = immutableChange(targetFields, carriedValues, stored, timezone);
+  const immutable = immutableChange(targetFields, brought, stored, timezone);
   if (immutable) unresolved(immutable.rule, `${path}: ${immutable.field} has a value that must not change. If it is wrong, correct it in the file`);
 
   // Mandatory tags (RT-6).
@@ -226,15 +232,6 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     plan.addedHeadings.push(heading);
   }
 
-  // Preservation block (RT-13..RT-18).
-  const entry: PreservedEntry = { from: note.noteType };
-  if (Object.keys(preservedFields).length) entry.fields = { ...preservedFields };
-  if (sections.length) entry.sections = sections;
-  const remaining = entries.filter((existing) => Object.keys(existing.fields ?? {}).length || (existing.sections ?? []).length);
-  if (entry.fields || entry.sections) remaining.push(entry);
-  if (remaining.length) body = `${body.replace(/\n+$/u, "")}\n\n${preservationBlock(remaining)}`;
-
-  // Target path (RT-9): a change moves the note and rewrites links through the edit planner.
   const frontmatter: Data = { note_type: to, ...stored };
   const effective: Data = { ...frontmatter };
   // The current path keeps a marker-archived note archived under the target type (ARC-11).
@@ -246,16 +243,38 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   // An unstored title keeps the source note's effective name-part title (NTS-192).
   if (effective.title === undefined)
     effective.title = typeof note.values.title === "string" ? note.values.title : (path.split("/").pop() ?? "").replace(/\.md$/u, "");
-  // Derived values, and the time of this write (FDR-233, MN-303).
-  const completed = {
-    ...derivedChanges(targetFields, stored, effective, timezone),
-    ...writeTimes(targetFields, (target.frontmatter as Data) ?? {}, stored, timezone, options.runtime),
-  };
-  for (const [name, value] of Object.entries(completed)) {
-    if (Object.hasOwn(options.values ?? {}, name) && !Object.hasOwn(targetFields[name]!, "computed") && !Object.hasOwn(targetFields[name]!, "from_date"))
-      continue;
+  // The time of this write, then the derived values, which can read it (MN-303, FDR-233).
+  const store = (name: string, value: unknown) => {
     stored[name] = frontmatter[name] = effective[name] = value;
+    if (!plan.completed.includes(name)) plan.completed.push(name);
+  };
+  const times = writeTimes(targetFields, (target.frontmatter as Data) ?? {}, stored, timezone, options.runtime);
+  const given = options.values ?? {};
+  for (const [name, value] of Object.entries(times.fields)) if (!Object.hasOwn(given, name)) store(name, value);
+  for (const { path: names, value } of times.nested)
+    if (nestedValue(given, names) === undefined) store(names[0]!, withNested(stored[names[0]!], names.slice(1), value));
+  for (const [name, value] of Object.entries(derivedChanges(targetFields, stored, effective, timezone))) {
+    if (Object.hasOwn(given, name))
+      unresolved(Object.hasOwn(targetFields[name]!, "from_date") ? "FDR-298" : "FDR-233", `${name} is derived from other fields. Change those, and it follows`);
+    else store(name, value);
   }
+  // The same date part is no loss. Another value stays in the preservation block (RT-4).
+  for (const name of Object.keys(preservedFields))
+    if (Object.hasOwn(targetFields[name] ?? {}, "from_date") && Object.hasOwn(stored, name) && sameData(stored[name], preservedFields[name])) {
+      delete preservedFields[name];
+      plan.preservedFields.splice(plan.preservedFields.indexOf(name), 1);
+      plan.carried.push(name);
+    }
+
+  // Preservation block (RT-13..RT-18).
+  const entry: PreservedEntry = { from: note.noteType };
+  if (Object.keys(preservedFields).length) entry.fields = { ...preservedFields };
+  if (sections.length) entry.sections = sections;
+  const remaining = entries.filter((existing) => Object.keys(existing.fields ?? {}).length || (existing.sections ?? []).length);
+  if (entry.fields || entry.sections) remaining.push(entry);
+  if (remaining.length) body = `${body.replace(/\n+$/u, "")}\n\n${preservationBlock(remaining)}`;
+
+  // Target path (RT-9): a change moves the note and rewrites links through the edit planner.
   const storage = effective.archived === true && target.storage?.archive ? target.storage.archive : target.storage;
   const sourceSchema = model.schemas.get(note.noteType)!;
   const sourceStorage = note.values.archived === true && sourceSchema.storage?.archive ? sourceSchema.storage.archive : sourceSchema.storage;
@@ -341,7 +360,7 @@ function stageAndValidate(
     applyEdit(stage, edit);
     // The copy had the converted note already; the collection still has the note as it was.
     edit.read.set(plan.path, read!);
-    Object.assign(plan, { edit, moves: edit.moves, rewrites: edit.rewrites });
+    Object.assign(plan, { edit, moves: edit.moves, rewrites: edit.rewrites, notRewritten: edit.notRewritten });
     const validate = (collectionRoot: string) => validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results;
     const results = validate(stage);
     for (const { path, severity, rule_id, code, message } of results)

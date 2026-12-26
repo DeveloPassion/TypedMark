@@ -114,7 +114,12 @@ export function validateComputedFields(fields: Data, checkReferences = true): Co
 }
 
 /** The value that a derived field must have, or why it has none. Undefined for a field that is not derived. */
-export function derivedValue(field: string, fields: Data, values: Data, timezone: string): { value: unknown } | { failure: ValueFailure } | undefined {
+export function derivedValue(
+  field: string,
+  fields: Data,
+  values: Data,
+  timezone: string,
+): { value: unknown; invalid?: true } | { failure: ValueFailure } | undefined {
   const definition = fields[field];
   if (Object.hasOwn(definition, "from_date")) {
     // The source date formatted like a storage placeholder; null without a source (FDR-295, FDR-297).
@@ -126,7 +131,7 @@ export function derivedValue(field: string, fields: Data, values: Data, timezone
       return { value: definition.type === "integer" ? Number(text) : text };
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
-      return { value: null };
+      return { value: null, invalid: true };
     }
   }
   if (!Object.hasOwn(definition, "computed")) return undefined;

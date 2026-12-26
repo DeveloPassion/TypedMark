@@ -263,6 +263,10 @@ leaves lose their back-link, notes that it reaches gain one, and the plan lists 
 See the [inverse-link decision](docs/decisions/062-inverse-links-on-edit.md).
 The report of `edit` and `rename` lists the errors and warnings that the change adds
 to the collection, in the preview too. They do not stop the write.
+`edit`, `rename`, and `retype` also store the derived fields and refresh `updated_at`. They stop
+before a change of an `immutable` value, and the plan names the canvases and bases that still
+have the old place of a note. See the
+[completed-values decision](docs/decisions/074-values-that-a-write-completes.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and

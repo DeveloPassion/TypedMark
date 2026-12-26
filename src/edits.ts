@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, posix, sep } from "node:path";
+import { join, posix, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
 import { addedFindings, plannedFiles } from "./added-findings";
@@ -29,7 +29,7 @@ import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallbac
 import type { MaterializationRuntime } from "./materialization";
 import type { ValidationResult } from "./types";
 import { readCollectionModel } from "./validator";
-import { changesValue, derivedChanges, immutableChange, namesOldPlace, writeTimes } from "./writer-values";
+import { derivedChanges, immutableChange, isDerived, namesOldPlace, nestedValue, realChanges, withNested, writeTimes, type WriteTimes } from "./writer-values";
 
 type Data = Record<string, unknown>;
 
@@ -285,6 +285,25 @@ export function editFrontmatter(text: string, changes: Record<string, unknown>, 
   const untouched = (values: Data | undefined) => values && Object.fromEntries(Object.entries(values).filter(([key]) => !Object.hasOwn(changes, key)));
   if (!result || !isDeepStrictEqual(untouched(original), untouched(result)))
     throw new EditError("ER-1", `Changing ${Object.keys(changes).join(", ")} would also change another key of the frontmatter`);
+  return joinNote(split);
+}
+
+/**
+ * Another value for one scalar inside an object. The rest of the frontmatter keeps its text.
+ * Undefined when the text does not show the scalar in one place, as behind an alias.
+ */
+export function editNestedScalar(text: string, path: readonly string[], value: unknown): string | undefined {
+  const split = splitNote(text);
+  const entry = split?.entries.find((candidate) => candidate.key === path[0]);
+  if (!split || !entry) return undefined;
+  const source = entry.lines.join("\n");
+  const document = parseDocument(source, YAML);
+  const node = document.errors.length ? undefined : document.getIn(path, true);
+  if (!isScalar(node) || !node.range || node.anchor || node.type === "BLOCK_LITERAL" || node.type === "BLOCK_FOLDED") return undefined;
+  const original = valuesByKey(split);
+  entry.lines = `${source.slice(0, node.range[0])}${stringify(value, { version: "1.2", lineWidth: 0 }).trimEnd()}${source.slice(node.range[1])}`.split("\n");
+  const result = valuesByKey(split);
+  if (!original || !result || !isDeepStrictEqual(withNested(original, path, value), result)) return undefined;
   return joinNote(split);
 }
 
@@ -568,71 +587,101 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const shared = sharedPaths(disk, model.documents);
   for (const issue of shared) unresolved("ER-14", issue);
   if (shared.length) return plan;
-  const set: Data = { ...request.set };
   // A note without a type has no declared fields, but it can move like each other note (ER-7).
-  if (Object.keys(set).length && !note) unresolved("ER-12", `${request.path} is not a managed note`);
-  const valuesOf = (managed: ManagedNote): Data => {
-    const synced = inverse?.changes.get(managed.path);
-    if (managed.path !== request.path && !synced) return managed.values;
-    const values: Data = { ...managed.values };
-    for (const [field, change] of synced ?? []) values[field] = change.value;
-    Object.assign(values, times.get(managed.path));
-    if (managed.path !== request.path) return values;
-    for (const [key, value] of Object.entries(set)) {
-      if (value !== undefined) values[key] = value;
-      else if (Object.hasOwn(managed.fields[key] ?? {}, "default_value")) values[key] = managed.fields[key]!.default_value;
-      else delete values[key];
-    }
-    return values;
+  if (Object.keys(request.set ?? {}).length && !note) unresolved("ER-12", `${request.path} is not a managed note`);
+  const set = note ? realChanges(note.stored, request.set ?? {}) : {};
+  // Both sides of an inverse pair change together, in this one plan.
+  let inverse: InversePlan | undefined;
+  /** What the write itself gives to a note: the time of the write, and derived values (MN-303, FDR-233). */
+  const completions = new Map<string, { times: WriteTimes; derived: Data }>();
+  const completedIn = (managed: ManagedNote, stored: Data): Data => {
+    const { times, derived } = completions.get(managed.path) ?? {};
+    const own: Data = { ...times?.fields, ...derived };
+    for (const { path, value } of times?.nested ?? []) own[path[0]!] = withNested(own[path[0]!] ?? stored[path[0]!], path.slice(1), value);
+    return own;
   };
   const storedOf = (managed: ManagedNote): Data => {
     const stored: Data = { ...managed.stored };
     for (const [field, change] of inverse?.changes.get(managed.path) ?? []) stored[field] = change.value;
-    Object.assign(stored, times.get(managed.path));
     if (managed.path === request.path) Object.assign(stored, set);
+    Object.assign(stored, completedIn(managed, stored));
     for (const [key, value] of Object.entries(stored)) if (value === undefined) delete stored[key];
     return stored;
   };
-  // Both sides of an inverse pair change together, in this one plan.
-  let inverse: InversePlan | undefined;
-  /** The times that the write itself gives, per note (MN-303). */
-  const times = new Map<string, Data>();
-  const declaredFields = (managed: ManagedNote): Data => (model.schemas.get(managed.noteType)?.frontmatter as Data) ?? {};
-  const keepsImmutable = (managed: ManagedNote) => {
-    const changed = immutableChange(managed.fields, managed.stored, storedOf(managed), timezone);
-    if (changed) unresolved(changed.rule, `${managed.path}: ${changed.field} has a value that must not change. If it is wrong, correct it in the file`);
-  };
-  /** Values that a derived field reads. A title that is not stored is the name of the note (NTS-192). */
-  const readable = (managed: ManagedNote, path: string): Data => {
-    const values = valuesOf(managed);
-    if (!Object.hasOwn(storedOf(managed), "title") && !Object.hasOwn(managed.fields.title ?? {}, "default_value"))
-      values.title = titleFallback(model.schemas.get(managed.noteType)?.storage, path, values, managed.fields, timezone, reading(managed));
+  const valuesOf = (managed: ManagedNote): Data => {
+    const synced = inverse?.changes.get(managed.path);
+    if (managed.path !== request.path && !synced && !completions.has(managed.path)) return managed.values;
+    const values: Data = { ...managed.values };
+    for (const [field, change] of synced ?? []) values[field] = change.value;
+    for (const [key, value] of managed.path === request.path ? Object.entries(set) : []) {
+      if (value !== undefined) values[key] = value;
+      else if (Object.hasOwn(managed.fields[key] ?? {}, "default_value")) values[key] = managed.fields[key]!.default_value;
+      else delete values[key];
+    }
+    Object.assign(values, completedIn(managed, values));
+    // A marker can read a value that changes (ARC-8, ARC-9).
+    const archived = markerArchived(model.config, managed.path, storedOf(managed));
+    if (archived !== undefined) values.archived = archived;
     return values;
   };
-  const changesNote = note !== undefined && changesValue(note.stored, set);
-  if (changesNote) {
-    keepsImmutable(note);
-    const derived = derivedChanges(note.fields, storedOf(note), readable(note, request.renameTo ?? note.path), timezone);
-    for (const [field, value] of Object.entries(derived)) {
-      if (!Object.hasOwn(set, field)) set[field] = value;
-      else
+  /**
+   * Complete a note that this plan writes: the times first, because a date part can read one, then the derived fields.
+   * `place` is the path after the change, when it is known. Before that, a title that comes from the name stays (NTS-192).
+   */
+  const complete = (managed: ManagedNote, place?: string) => {
+    const declared: Data = (model.schemas.get(managed.noteType)?.frontmatter as Data) ?? {};
+    let own = completions.get(managed.path);
+    if (!own) {
+      const times = writeTimes(managed.fields, declared, storedOf(managed), timezone, request.runtime);
+      if (managed.path === request.path) {
+        // A value that the caller gives is written as it is.
+        for (const field of Object.keys(times.fields)) if (Object.hasOwn(set, field)) delete times.fields[field];
+        times.nested = times.nested.filter(({ path }) => !Object.hasOwn(set, path[0]!) || sameData(nestedValue(set, path), nestedValue(managed.stored, path)));
+      }
+      completions.set(managed.path, (own = { times, derived: {} }));
+    }
+    const values = valuesOf(managed);
+    if (!Object.hasOwn(storedOf(managed), "title") && !Object.hasOwn(managed.fields.title ?? {}, "default_value"))
+      // The validator reads this title without links, because no derived value depends on one (FDR-236).
+      values.title = titleFallback(
+        model.schemas.get(managed.noteType)?.storage,
+        place ?? managed.path,
+        place === undefined ? managed.values : values,
+        managed.fields,
+        timezone,
+      );
+    for (const [field, value] of Object.entries(derivedChanges(managed.fields, storedOf(managed), values, timezone)))
+      if (managed.path !== request.path || !Object.hasOwn(set, field)) own.derived[field] = value;
+  };
+  const keepsImmutable = (managed: ManagedNote) => {
+    const next = storedOf(managed);
+    const { times } = completions.get(managed.path) ?? {};
+    for (const field of [...Object.keys(times?.fields ?? {}), ...(times?.nested ?? []).map(({ path }) => path[0]!)])
+      if (!Object.hasOwn(set, field)) next[field] = managed.stored[field];
+    const changed = immutableChange(managed.fields, managed.stored, next, timezone);
+    if (changed) unresolved(changed.rule, `${managed.path}: ${changed.field} has a value that must not change. If it is wrong, correct it in the file`);
+  };
+  const changesNote = Object.keys(set).length > 0;
+  // An assignment that changes nothing can still repair the other side (ER-20).
+  if (note) inverse = planInverse(model, note, request.set ?? {}, valuesOf(note));
+  for (const issue of inverse?.issues ?? []) unresolved(issue.rule, issue.message);
+  // A re-typing completes its note itself, and moves for a new release change no value.
+  const completes = !request.before && !request.alsoRename;
+  const renamed = completes && request.renameTo !== undefined && request.renameTo !== request.path;
+  const writtenNotes = new Set([...(note && (changesNote || renamed) ? [request.path] : []), ...(inverse?.changes.keys() ?? [])]);
+  const noteAt = (path: string) => model.notes.find((candidate) => candidate.path === path);
+  for (const path of writtenNotes) {
+    const managed = noteAt(path)!;
+    complete(managed, path === request.path ? request.renameTo : undefined);
+    keepsImmutable(managed);
+  }
+  if (note && changesNote)
+    for (const [field, value] of Object.entries(derivedChanges(note.fields, storedOf(note), valuesOf(note), timezone)))
+      if (Object.hasOwn(set, field) && !(value === null && set[field] === undefined))
         unresolved(
           Object.hasOwn(note.fields[field]!, "from_date") ? "FDR-298" : "FDR-233",
           `${field} is derived from other fields. Change those, and it follows`,
         );
-    }
-  }
-  if (note) inverse = planInverse(model, note, set, valuesOf(note));
-  for (const issue of inverse?.issues ?? []) unresolved(issue.rule, issue.message);
-  for (const path of inverse?.changes.keys() ?? []) if (path !== request.path) keepsImmutable(model.notes.find((candidate) => candidate.path === path)!);
-  // A re-typing gives these values itself, and moves for a new release change no note.
-  const renamed = request.renameTo !== undefined && request.renameTo !== request.path && !request.before && !request.alsoRename;
-  for (const path of new Set([...(changesNote || (note && renamed) ? [request.path] : []), ...(inverse?.changes.keys() ?? [])])) {
-    const managed = model.notes.find((candidate) => candidate.path === path)!;
-    const own = writeTimes(managed.fields, declaredFields(managed), storedOf(managed), timezone, request.runtime);
-    for (const field of Object.keys(own)) if (path === request.path && Object.hasOwn(set, field)) delete own[field];
-    if (Object.keys(own).length) times.set(path, own);
-  }
   const moves = new Map<string, string>();
   if (request.renameTo !== undefined && request.renameTo !== request.path) moves.set(request.path, request.renameTo);
   for (const { from, to } of request.alsoRename ?? []) moves.set(from, to);
@@ -785,13 +834,19 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   for (const from of assetMoves.keys()) if (disk.forms(from).length > 1) unresolved("ER-14", severalFiles(from, disk.forms(from).length));
 
   // A title that comes from the name changes with the path, and so does what is derived from it.
-  for (const { from, to } of plan.moves) {
-    const managed = model.notes.find((candidate) => candidate.path === from);
-    if (!managed || (from !== request.path && Object.keys(derivedChanges(managed.fields, managed.stored, managed.values, timezone)).length)) continue;
-    const derived = derivedChanges(managed.fields, storedOf(managed), readable(managed, to), timezone);
-    if (from === request.path) Object.assign(set, derived);
-    else if (Object.keys(derived).length) times.set(from, { ...times.get(from), ...derived });
-  }
+  if (completes)
+    for (const path of new Set([...writtenNotes, ...plan.moves.map(({ from }) => from)])) {
+      const managed = noteAt(path);
+      if (!managed) continue;
+      if (!writtenNotes.has(path)) {
+        // A note that only follows another one is no repair of an old value, and no write when nothing follows from its new name.
+        const names = [path, mapped(path)].map((place) =>
+          titleFallback(model.schemas.get(managed.noteType)?.storage, place, managed.values, managed.fields, timezone),
+        );
+        if (Object.hasOwn(managed.stored, "title") || names[0] === names[1] || !Object.values(managed.fields).some(isDerived)) continue;
+      }
+      complete(managed, mapped(path));
+    }
 
   const after: CollectionModel = {
     ...model,
@@ -851,11 +906,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     const changes: Data = candidate.path === request.path ? { ...set } : {};
     const synced = [...(inverse?.changes.get(candidate.path)?.values() ?? [])];
     for (const { field, value } of synced) changes[field] = value;
-    Object.assign(changes, times.get(candidate.path));
-    const asked = candidate.path === request.path ? (request.set ?? {}) : {};
-    const completed = [...Object.keys(times.get(candidate.path) ?? {}), ...(candidate.path === request.path ? Object.keys(set) : [])];
-    const fields = completed.filter((field) => !Object.hasOwn(asked, field));
-    if (fields.length) plan.completed.push({ path: mapped(candidate.path), fields: fields.sort() });
+    const completion = completions.get(candidate.path);
+    Object.assign(changes, completion?.times.fields, completion?.derived);
     // Assigned links resolve before the change too, so a move takes them along. A new back-link is written for the new paths.
     for (const [key, value] of Object.entries(changes)) {
       const definition = managedNote?.fields[key];
@@ -892,7 +944,12 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       if (next !== value) changes[key] = next;
     }
     // A note archived only by a marker stays archived when it leaves every marker (ARC-12).
-    if (managedNote?.values.archived === true && mapped(candidate.path) !== candidate.path && !Object.hasOwn(changes, "archived")) {
+    if (
+      managedNote?.values.archived === true &&
+      valuesOf(managedNote).archived === true &&
+      mapped(candidate.path) !== candidate.path &&
+      !Object.hasOwn(changes, "archived")
+    ) {
       const storedAfter: Data = { ...managedNote.stored };
       for (const [key, value] of Object.entries(changes)) {
         if (value === undefined) delete storedAfter[key];
@@ -900,6 +957,12 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       }
       if (markerArchived(model.config, mapped(candidate.path), storedAfter) === false) changes.archived = true;
     }
+    // A time inside an object that is written anyway goes with it.
+    const nested = (completion?.times.nested ?? []).filter(({ path: [key, ...rest], value }) => {
+      if (!Object.hasOwn(changes, key!)) return true;
+      changes[key!] = withNested(changes[key!], rest, value);
+      return false;
+    });
     // Body links, replaced through their exact source spans from the end.
     const bodyStart = split ? text.length - split.body.length : text.startsWith("﻿") ? 1 : 0;
     const body = text.slice(bodyStart);
@@ -921,6 +984,14 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`);
       }
     }
+    const times = new Set(completion?.times.nested.map(({ path }) => path.join(".")));
+    for (const { path, value } of nested) {
+      const next = editNestedScalar(content, path, value);
+      if (next === undefined) times.delete(path.join("."));
+      else content = next;
+    }
+    const completed = [...Object.keys({ ...completion?.times.fields, ...completion?.derived }), ...times];
+    if (completed.length) plan.completed.push({ path: mapped(candidate.path), fields: completed.sort() });
     if (rewrittenBody !== body) content = content.slice(0, content.length - body.length) + rewrittenBody;
     const target = mapped(candidate.path);
     if (content !== text || target !== candidate.path) {
@@ -941,7 +1012,9 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       } catch {
         continue;
       }
-      if (namesOldPlace(text, moved, (link, later) => (later ? resolved(link, mapped(path), after) : resolved(link, path, model))))
+      if (
+        namesOldPlace(path, text, resolve(collectionRoot), moved, (link, later) => (later ? resolved(link, mapped(path), after) : resolved(link, path, model)))
+      )
         plan.notRewritten.push(mapped(path));
     }
   plan.notRewritten.sort();

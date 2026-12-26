@@ -1,57 +1,93 @@
 import { sameData } from "./canonical";
 import { derivedValue } from "./expressions";
-import { equalFieldValues, isMapping, type FieldDefinition } from "./field-values";
+import { equalFieldValues, isMapping, validateFieldValue, type FieldDefinition } from "./field-values";
 import { generate, type MaterializationRuntime } from "./materialization";
-import { parseNoteLink, type ParsedNoteLink } from "./note-links";
+import { inspectBodyLinks, parseNoteLink, type ParsedNoteLink } from "./note-links";
 
 type Data = Record<string, unknown>;
 type Fields = Record<string, FieldDefinition>;
 const has = (data: object | undefined, key: string) => data !== undefined && Object.hasOwn(data, key);
 const concrete = (value: unknown) => value !== undefined && value !== null;
+export const isDerived = (definition: FieldDefinition | undefined) => has(definition, "computed") || has(definition, "from_date");
 
-/** Whether an assignment changes what a note stores. Writing the same value again is no change (MN-304). */
-export const changesValue = (stored: Data, set: Data): boolean =>
-  Object.entries(set).some(([key, value]) => (value === undefined ? has(stored, key) : !has(stored, key) || !sameData(stored[key], value)));
+/** The assignments that change what a note stores. Writing the same value again is no change (MN-304). */
+export const realChanges = (stored: Data, set: Data): Data =>
+  Object.fromEntries(
+    Object.entries(set).filter(([key, value]) => (value === undefined ? has(stored, key) : !has(stored, key) || !sameData(stored[key], value))),
+  );
 
-/** The derived fields whose stored value is not the one that `values` give (FDR-233, FDR-298). */
+/**
+ * The derived fields whose stored value is not the one that `values` give (FDR-233, FDR-298).
+ * An expression can read a date part, so the date parts come first (FDR-231). A value
+ * without a result stays as it is, and the finding about its source says why (FDR-232).
+ */
 export function derivedChanges(fields: Fields, stored: Data, values: Data, timezone: string): Data {
   const changes: Data = {};
-  for (const field of Object.keys(fields)) {
-    const derived = derivedValue(field, fields, values, timezone);
-    // An expression without its values has no result, and the finding about it says so (FDR-232).
-    if (!derived || "failure" in derived || (derived.value === null && !has(stored, field))) continue;
-    if (!has(stored, field) || !equalFieldValues(stored[field], derived.value, { type: "any" } as FieldDefinition, timezone)) changes[field] = derived.value;
-  }
+  const known = { ...values };
+  for (const kind of ["from_date", "computed"])
+    for (const [field, definition] of Object.entries(fields)) {
+      if (!has(definition, kind)) continue;
+      const derived = derivedValue(field, fields, known, timezone);
+      if (!derived || "failure" in derived || derived.invalid) continue;
+      known[field] = derived.value;
+      if (has(stored, field) ? !equalFieldValues(stored[field], derived.value, { type: "any" }, timezone) : derived.value !== null)
+        changes[field] = derived.value;
+    }
   return changes;
 }
 
-/** The fields that hold the time of the last write, with their new values (MN-303, FDR-69). An explicit null stays (MN-305). */
-export function writeTimes(fields: Fields, declared: Data, stored: Data, timezone: string, runtime?: MaterializationRuntime): Data {
-  const refreshed = (definitions: Fields, own: Data, added: (field: string) => boolean): Data => {
-    const changes: Data = {};
+export interface WriteTimes {
+  fields: Data;
+  /** Times inside an object. The rest of the object keeps its text. */
+  nested: Array<{ path: string[]; value: unknown }>;
+}
+/**
+ * The fields that hold the time of the last write, with their new values (MN-303, FDR-69).
+ * An explicit null stays (MN-305), and so does a value when the new one would break the field (FDR-65).
+ */
+export function writeTimes(fields: Fields, declared: Data, stored: Data, timezone: string, runtime?: MaterializationRuntime): WriteTimes {
+  const times: WriteTimes = { fields: {}, nested: [] };
+  const visit = (definitions: Fields, own: Data, parents: string[]) => {
     for (const [field, definition] of Object.entries(definitions)) {
       const value = has(own, field) ? own[field] : undefined;
       if (definition.generated === "now_on_write") {
-        if (concrete(value) || (value === undefined && added(field))) changes[field] = generate(definition, timezone, runtime);
-      } else if (definition.type === "object" && definition.fields && isMapping(value)) {
-        const nested = refreshed(definition.fields, value, () => true);
-        if (Object.keys(nested).length) changes[field] = { ...value, ...nested };
-      }
+        if (!concrete(value) && (parents.length || value === null || !has(declared, field))) continue;
+        const next = generate(definition, timezone, runtime);
+        if (validateFieldValue(next, definition, timezone) || sameData(value, next)) continue;
+        if (parents.length) times.nested.push({ path: [...parents, field], value: next });
+        else times.fields[field] = next;
+      } else if (definition.type === "object" && definition.fields && isMapping(value)) visit(definition.fields, value, [...parents, field]);
     }
-    return changes;
   };
-  return refreshed(fields, stored, (field) => has(declared, field));
+  visit(fields, stored, []);
+  return times;
 }
+
+export const nestedValue = (value: unknown, path: readonly string[]): unknown =>
+  path.reduce<unknown>((current, key) => (isMapping(current) && has(current, key) ? current[key] : undefined), value);
+/** The object with another value at one place inside it. */
+export const withNested = (value: unknown, [key, ...rest]: readonly string[], next: unknown): unknown =>
+  key === undefined ? next : isMapping(value) ? { ...value, [key]: withNested(value[key], rest, next) } : value;
 
 /** The first value that must not change, but would (FDR-98, FDR-102, MN-302). */
 export function immutableChange(fields: Fields, stored: Data, next: Data, timezone: string): { rule: string; field: string } | undefined {
+  const same = (left: unknown, right: unknown, definition: FieldDefinition) => {
+    if (sameData(left, right)) return true;
+    if (typeof left !== typeof right) return false;
+    try {
+      return equalFieldValues(left, right, definition, timezone);
+    } catch {
+      // A value that the type cannot read is the same only as itself.
+      return false;
+    }
+  };
   const find = (definitions: Fields, old: Data, now: Data, parent: string): { rule: string; field: string } | undefined => {
     for (const [field, definition] of Object.entries(definitions)) {
       const value = has(old, field) ? old[field] : undefined;
       if (!concrete(value)) continue;
       const after = has(now, field) ? now[field] : undefined;
       const rule = !parent && field === "id" ? "FDR-102" : !parent && field === "created_at" ? "MN-302" : definition.immutable === true ? "FDR-98" : undefined;
-      if (rule && !equalFieldValues(value, after, definition, timezone)) return { rule, field: `${parent}${field}` };
+      if (rule && !same(value, after, definition)) return { rule, field: `${parent}${field}` };
       if (definition.type === "object" && definition.fields && isMapping(value)) {
         const nested = find(definition.fields, value, isMapping(after) ? after : {}, `${parent}${field}.`);
         if (nested) return nested;
@@ -62,21 +98,60 @@ export function immutableChange(fields: Fields, stored: Data, next: Data, timezo
   return find(fields, stored, next, "");
 }
 
+/** Every text in a canvas. A base, or a canvas that is not JSON, gives the texts between its quotes. */
+function textsOf(path: string, text: string): string[] {
+  if (/\.canvas$/iu.test(path))
+    try {
+      const texts: string[] = [];
+      const collect = (value: unknown): void => {
+        if (typeof value === "string") texts.push(value);
+        else if (value !== null && typeof value === "object") Object.values(value).forEach(collect);
+      };
+      collect(JSON.parse(text));
+      return texts;
+    } catch {
+      // Read it as text.
+    }
+  return [text, ...[...text.matchAll(/"([^"\r\n]*)"|'([^'\r\n]*)'/gu)].map((match) => match[1] ?? match[2] ?? "")];
+}
+
 /**
  * Whether a canvas or a base names one of the moved files by its old path, or by a
  * link that does not reach it any more. The specification has no rule for these
- * files, so a plan names them and does not change them.
+ * files, so a plan names them and does not change them. `root` is the folder of the
+ * collection: in a larger vault, a path starts above it.
  */
-export function namesOldPlace(text: string, moves: ReadonlyMap<string, string>, reach: (link: ParsedNoteLink, after: boolean) => string | undefined) {
-  for (const from of moves.keys())
-    for (const spelled of new Set([from, JSON.stringify(from).slice(1, -1)]))
-      for (let at = text.indexOf(spelled); at >= 0; at = text.indexOf(spelled, at + 1))
-        if (!/[\p{L}\p{N}_-]/u.test(text[at - 1] ?? "") && !/[\p{L}\p{N}_-]/u.test(text[at + spelled.length] ?? "")) return true;
-  for (const [raw] of text.matchAll(/\[\[[^[\]]+\]\]/gu)) {
-    const link = parseNoteLink(raw);
+export function namesOldPlace(
+  path: string,
+  text: string,
+  root: string,
+  moves: ReadonlyMap<string, string>,
+  reach: (link: ParsedNoteLink, after: boolean) => string | undefined,
+): boolean {
+  const spelled = (value: string) => value.normalize("NFC").toLowerCase();
+  const folder = `/${spelled(root.replaceAll("\\", "/")).replace(/^\/+|\/+$/gu, "")}/`;
+  const paths = new Set([...moves.keys()].flatMap((from) => [spelled(from), spelled(from).replace(/\.md$/u, "")]));
+  const names = new Set<string>();
+  for (const [from, to] of moves) {
+    const [old, next] = [from, to].map((each) => spelled(each.split("/").pop()!));
+    if (old !== next) names.add(old!).add(old!.replace(/\.md$/u, ""));
+  }
+  const isBase = !/\.canvas$/iu.test(path);
+  const named = (value: string) => {
+    if (paths.has(value) || (isBase && names.has(value))) return true;
+    for (let at = value.indexOf("/"); at >= 0; at = value.indexOf("/", at + 1))
+      if (paths.has(value.slice(at + 1)) && folder.endsWith(`/${value.slice(0, at + 1)}`)) return true;
+    return false;
+  };
+  const left = (link: ParsedNoteLink | undefined) => {
     const old = link && reach(link, false);
     const to = old === undefined ? undefined : moves.get(old);
-    if (to !== undefined && reach(link!, true) !== to) return true;
-  }
-  return false;
+    return to !== undefined && reach(link!, true) !== to;
+  };
+  return textsOf(path, text).some(
+    (value) =>
+      named(spelled(value)) || (value.includes("[") && value.includes("](") ? linksOf(value) : wikilinks(value)).some((raw) => left(parseNoteLink(raw))),
+  );
 }
+const wikilinks = (text: string) => [...text.matchAll(/\[\[[^[\]]+\]\]/gu)].map(([raw]) => raw);
+const linksOf = (text: string) => [...wikilinks(text), ...inspectBodyLinks(text).links.map((link) => link.source.raw)];
