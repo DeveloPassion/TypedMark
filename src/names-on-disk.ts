@@ -204,13 +204,15 @@ export function formatPaths(root: string, metadata: string) {
     if (found === undefined || found === name) continue;
     const prefix = parent && `${metadata}/`;
     logical.set(`${prefix}${found}`, `${prefix}${name}`);
-    disk.set(`${prefix}${name}`, `${prefix}${found}`);
+    disk.set(`${prefix}${name}`, parent ? `${parent}/${found}` : found);
   }
   const start = /^(?:[^/]+\/)?[^/]+/u;
   // A name in the root is one segment, and a name of the metadata directory two.
   const replaced = (names: Map<string, string>) => (path: string) => {
-    const whole = path.replace(start, (first) => names.get(first) ?? first);
-    return whole === path ? path.replace(/^[^/]+/u, (first) => names.get(first) ?? first) : whole;
+    // The metadata directory can have another Unicode form on the disk than in the configuration.
+    const known = (first: string) => names.get(first.normalize("NFC")) ?? first;
+    const whole = path.replace(start, known);
+    return whole === path ? path.replace(/^[^/]+/u, known) : whole;
   };
   return { logical: replaced(logical), disk: replaced(disk) };
 }

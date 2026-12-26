@@ -3,7 +3,7 @@ import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
-import { ignoresCase } from "../src/names-on-disk";
+import { formatPaths, ignoresCase } from "../src/names-on-disk";
 import { instantiateSystem } from "../src/system";
 import { applyUpdate, planUpdate } from "../src/update";
 import { folder } from "./compose-fixture";
@@ -168,4 +168,13 @@ test("update and add stop before they write a name beside one that differs in ca
   const plan = planUpdate({ collectionRoot: root, fromRoot: old, toRoot: next, schemaDirectory });
   expect(plan.unresolved.map(({ rule }) => rule)).toContain("SCE-54");
   expect(read(root, ".typedmark/templates/A.md")).toBe("Mine.\n");
+});
+
+onThisDisk("a folder in another case is found in a metadata directory of another Unicode form", () => {
+  const [root, composed, decomposed] = [folder(), "M\u00e9ta", "Me\u0301ta"];
+  write(root, "typedmark.md", "");
+  write(root, `${decomposed}/Views/mine.md`, "");
+  const names = formatPaths(root, composed);
+  for (const spelling of [composed, decomposed]) expect(names.logical(`${spelling}/Views/mine.md`)).toBe(`${composed}/views/mine.md`);
+  expect(names.disk(`${composed}/views/mine.md`)).toBe(`${decomposed}/Views/mine.md`);
 });
