@@ -25,9 +25,11 @@ import {
 } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { matchesNoteType } from "./reuse";
-import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
+import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback } from "./storage";
+import type { MaterializationRuntime } from "./materialization";
 import type { ValidationResult } from "./types";
 import { readCollectionModel } from "./validator";
+import { changesValue, derivedChanges, immutableChange, namesOldPlace, writeTimes } from "./writer-values";
 
 type Data = Record<string, unknown>;
 
@@ -306,6 +308,10 @@ export interface EditPlan {
   rewrites: Array<{ path: string; links: number }>;
   /** Links added and removed on the other side of inverse fields, per written note and field. */
   inverse: Array<{ path: string; field: string; added: string[]; removed: string[] }>;
+  /** Fields that the write completes: derived values, and the time of the write, per written note (FDR-233, MN-303). */
+  completed: Array<{ path: string; fields: string[] }>;
+  /** Canvases and bases that still name the old place of a file that moves. */
+  notRewritten: string[];
   files: Array<{ path: string; content: string }>;
   removed: string[];
   /** The digest of each note that the plan writes or removes, as the plan read it. Another content stops the write (ER-14). */
@@ -331,6 +337,8 @@ export interface EditRequest {
   onlyNote?: boolean;
   /** The collection before the note got the type that it has now. The links of the other notes keep the notes that they reach there (ER-10). */
   before?: CollectionModel;
+  /** The clock of the write. */
+  runtime?: MaterializationRuntime;
 }
 
 const stem = (path: string) => path.replace(/\.md$/u, "");
@@ -516,7 +524,19 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const interrupted = interruption(collectionRoot);
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
   const disk = namesOnDisk(collectionRoot);
-  const plan: EditPlan = { moves: [], rewrites: [], inverse: [], files: [], removed: [], read: new Map(), carried: [], leftBehind: [], unresolved: [] };
+  const plan: EditPlan = {
+    moves: [],
+    rewrites: [],
+    inverse: [],
+    completed: [],
+    notRewritten: [],
+    files: [],
+    removed: [],
+    read: new Map(),
+    carried: [],
+    leftBehind: [],
+    unresolved: [],
+  };
   plan.before = model.report.results;
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   if (interrupted) {
@@ -548,7 +568,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const shared = sharedPaths(disk, model.documents);
   for (const issue of shared) unresolved("ER-14", issue);
   if (shared.length) return plan;
-  const set = request.set ?? {};
+  const set: Data = { ...request.set };
   // A note without a type has no declared fields, but it can move like each other note (ER-7).
   if (Object.keys(set).length && !note) unresolved("ER-12", `${request.path} is not a managed note`);
   const valuesOf = (managed: ManagedNote): Data => {
@@ -556,6 +576,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     if (managed.path !== request.path && !synced) return managed.values;
     const values: Data = { ...managed.values };
     for (const [field, change] of synced ?? []) values[field] = change.value;
+    Object.assign(values, times.get(managed.path));
     if (managed.path !== request.path) return values;
     for (const [key, value] of Object.entries(set)) {
       if (value !== undefined) values[key] = value;
@@ -567,14 +588,51 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const storedOf = (managed: ManagedNote): Data => {
     const stored: Data = { ...managed.stored };
     for (const [field, change] of inverse?.changes.get(managed.path) ?? []) stored[field] = change.value;
+    Object.assign(stored, times.get(managed.path));
     if (managed.path === request.path) Object.assign(stored, set);
     for (const [key, value] of Object.entries(stored)) if (value === undefined) delete stored[key];
     return stored;
   };
   // Both sides of an inverse pair change together, in this one plan.
   let inverse: InversePlan | undefined;
+  /** The times that the write itself gives, per note (MN-303). */
+  const times = new Map<string, Data>();
+  const declaredFields = (managed: ManagedNote): Data => (model.schemas.get(managed.noteType)?.frontmatter as Data) ?? {};
+  const keepsImmutable = (managed: ManagedNote) => {
+    const changed = immutableChange(managed.fields, managed.stored, storedOf(managed), timezone);
+    if (changed) unresolved(changed.rule, `${managed.path}: ${changed.field} has a value that must not change. If it is wrong, correct it in the file`);
+  };
+  /** Values that a derived field reads. A title that is not stored is the name of the note (NTS-192). */
+  const readable = (managed: ManagedNote, path: string): Data => {
+    const values = valuesOf(managed);
+    if (!Object.hasOwn(storedOf(managed), "title") && !Object.hasOwn(managed.fields.title ?? {}, "default_value"))
+      values.title = titleFallback(model.schemas.get(managed.noteType)?.storage, path, values, managed.fields, timezone, reading(managed));
+    return values;
+  };
+  const changesNote = note !== undefined && changesValue(note.stored, set);
+  if (changesNote) {
+    keepsImmutable(note);
+    const derived = derivedChanges(note.fields, storedOf(note), readable(note, request.renameTo ?? note.path), timezone);
+    for (const [field, value] of Object.entries(derived)) {
+      if (!Object.hasOwn(set, field)) set[field] = value;
+      else
+        unresolved(
+          Object.hasOwn(note.fields[field]!, "from_date") ? "FDR-298" : "FDR-233",
+          `${field} is derived from other fields. Change those, and it follows`,
+        );
+    }
+  }
   if (note) inverse = planInverse(model, note, set, valuesOf(note));
   for (const issue of inverse?.issues ?? []) unresolved(issue.rule, issue.message);
+  for (const path of inverse?.changes.keys() ?? []) if (path !== request.path) keepsImmutable(model.notes.find((candidate) => candidate.path === path)!);
+  // A re-typing gives these values itself, and moves for a new release change no note.
+  const renamed = request.renameTo !== undefined && request.renameTo !== request.path && !request.before && !request.alsoRename;
+  for (const path of new Set([...(changesNote || (note && renamed) ? [request.path] : []), ...(inverse?.changes.keys() ?? [])])) {
+    const managed = model.notes.find((candidate) => candidate.path === path)!;
+    const own = writeTimes(managed.fields, declaredFields(managed), storedOf(managed), timezone, request.runtime);
+    for (const field of Object.keys(own)) if (path === request.path && Object.hasOwn(set, field)) delete own[field];
+    if (Object.keys(own).length) times.set(path, own);
+  }
   const moves = new Map<string, string>();
   if (request.renameTo !== undefined && request.renameTo !== request.path) moves.set(request.path, request.renameTo);
   for (const { from, to } of request.alsoRename ?? []) moves.set(from, to);
@@ -607,13 +665,22 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   };
   // Only notes that conformed before the change follow a moved note (ER-13). The requested moves are no part of "before".
   const conformed = new Map(model.notes.map((managed) => [managed.path, refiled(managed, managed.values, (path) => path) === managed.path]));
-  const editedInPlace = note !== undefined && request.renameTo === undefined && Object.keys(set).length > 0;
-  if (editedInPlace) {
+  const editedInPlace = note !== undefined && request.renameTo === undefined && changesNote;
+  /** Whether the change gives another value to a field that the storage reads, or another storage. */
+  const readsChange = (managed: ManagedNote): boolean => {
+    const storage = model.schemas.get(managed.noteType)?.storage;
+    const values = valuesOf(managed);
+    const [old, next] = [managed.values, values].map((own) => (own.archived === true && storage?.archive ? storage.archive : storage));
+    return old !== next || (!!next && storageFields(next).some((field) => !sameData(managed.values[field] ?? null, values[field] ?? null)));
+  };
+  // A note that is in a wrong place already stays there when the change has nothing to do with its place (ER-12).
+  const placed = editedInPlace && (conformed.get(note.path) === true || readsChange(note));
+  if (placed) {
     const target = refiled(note, valuesOf(note));
     if (target !== undefined && target !== note.path) moves.set(note.path, target);
   }
   // A changed back-link files its note again when the storage reads it (ER-12).
-  const refiling = new Set<string>(editedInPlace ? [request.path] : []);
+  const refiling = new Set<string>(placed ? [request.path] : []);
   for (const path of inverse?.changes.keys() ?? []) {
     const managed = model.notes.find((candidate) => candidate.path === path)!;
     const [old, next] = [refiled(managed, managed.values), refiled(managed, valuesOf(managed))];
@@ -717,6 +784,15 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     unresolved("ER-14", issue);
   for (const from of assetMoves.keys()) if (disk.forms(from).length > 1) unresolved("ER-14", severalFiles(from, disk.forms(from).length));
 
+  // A title that comes from the name changes with the path, and so does what is derived from it.
+  for (const { from, to } of plan.moves) {
+    const managed = model.notes.find((candidate) => candidate.path === from);
+    if (!managed || (from !== request.path && Object.keys(derivedChanges(managed.fields, managed.stored, managed.values, timezone)).length)) continue;
+    const derived = derivedChanges(managed.fields, storedOf(managed), readable(managed, to), timezone);
+    if (from === request.path) Object.assign(set, derived);
+    else if (Object.keys(derived).length) times.set(from, { ...times.get(from), ...derived });
+  }
+
   const after: CollectionModel = {
     ...model,
     documents: model.documents.map((candidate) => ({ ...candidate, path: mapped(candidate.path) })),
@@ -775,6 +851,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     const changes: Data = candidate.path === request.path ? { ...set } : {};
     const synced = [...(inverse?.changes.get(candidate.path)?.values() ?? [])];
     for (const { field, value } of synced) changes[field] = value;
+    Object.assign(changes, times.get(candidate.path));
+    const asked = candidate.path === request.path ? (request.set ?? {}) : {};
+    const completed = [...Object.keys(times.get(candidate.path) ?? {}), ...(candidate.path === request.path ? Object.keys(set) : [])];
+    const fields = completed.filter((field) => !Object.hasOwn(asked, field));
+    if (fields.length) plan.completed.push({ path: mapped(candidate.path), fields: fields.sort() });
     // Assigned links resolve before the change too, so a move takes them along. A new back-link is written for the new paths.
     for (const [key, value] of Object.entries(changes)) {
       const definition = managedNote?.fields[key];
@@ -850,6 +931,20 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     if (target !== candidate.path) plan.removed.push(candidate.path);
     if (rewrites) plan.rewrites.push({ path: target, links: rewrites });
   }
+  const moved = new Map([...moves, ...assetMoves]);
+  if (moved.size)
+    for (const path of model.assets) {
+      if (!/\.(?:canvas|base)$/iu.test(path)) continue;
+      let text: string;
+      try {
+        text = readFileSync(join(collectionRoot, disk.of(path)), "utf8");
+      } catch {
+        continue;
+      }
+      if (namesOldPlace(text, moved, (link, later) => (later ? resolved(link, mapped(path), after) : resolved(link, path, model))))
+        plan.notRewritten.push(mapped(path));
+    }
+  plan.notRewritten.sort();
   // The change of the other side can also break a rule that only a whole validation knows, such as a condition (ER-26).
   if (inverse?.changes.size && !plan.unresolved.length) {
     const restored = note!.values.deleted === true;

@@ -113,38 +113,53 @@ export function validateComputedFields(fields: Data, checkReferences = true): Co
   return failures;
 }
 
+/** The value that a derived field must have, or why it has none. Undefined for a field that is not derived. */
+export function derivedValue(field: string, fields: Data, values: Data, timezone: string): { value: unknown } | { failure: ValueFailure } | undefined {
+  const definition = fields[field];
+  if (Object.hasOwn(definition, "from_date")) {
+    // The source date formatted like a storage placeholder; null without a source (FDR-295, FDR-297).
+    const { field: name, part } = definition.from_date;
+    const source = values[name];
+    if (source === null || source === undefined || !Object.hasOwn(fields, name)) return { value: null };
+    try {
+      const text = formatted(String(source), fields[name]!, part, timezone);
+      return { value: definition.type === "integer" ? Number(text) : text };
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return { value: null };
+    }
+  }
+  if (!Object.hasOwn(definition, "computed")) return undefined;
+  try {
+    return { value: evaluateExpression(compileExpression(definition.computed), values) };
+  } catch (error) {
+    if (!(error instanceof ExpressionError)) throw error;
+    return { failure: { rule: "FDR-232", message: error.message } };
+  }
+}
+
 export function computedFailures(fields: Data, stored: Data, values: Data, timezone: string, vocabularies?: Vocabularies): ComputedFailure[] {
   const failures: ComputedFailure[] = [];
   for (const [field, definition] of Object.entries(fields))
     if (Object.hasOwn(definition, "from_date") && Object.hasOwn(stored, field)) {
-      // The source date formatted like a storage placeholder; null without a source (FDR-295, FDR-297).
-      const { field: name, part } = definition.from_date;
-      const source = values[name];
-      let expected: unknown = null;
-      if (source !== null && source !== undefined) {
-        try {
-          const text = formatted(String(source), fields[name]!, part, timezone);
-          expected = definition.type === "integer" ? Number(text) : text;
-        } catch (error) {
-          if (!(error instanceof RangeError)) throw error;
-        }
-      }
-      if (!equalFieldValues(stored[field], expected, { type: "any" }, timezone))
-        failures.push({ field, rule: "FDR-298", message: `Stored ${field} differs from its ${part} part of ${name}` });
+      const { value } = derivedValue(field, fields, values, timezone) as { value: unknown };
+      if (!equalFieldValues(stored[field], value, { type: "any" }, timezone))
+        failures.push({
+          field,
+          rule: "FDR-298",
+          message: `Stored ${field} differs from its ${definition.from_date.part} part of ${definition.from_date.field}`,
+        });
     }
   for (const [field, definition] of Object.entries(fields))
-    if (Object.hasOwn(definition, "computed")) {
-      let expected: string;
-      try {
-        expected = evaluateExpression(compileExpression(definition.computed), values);
-      } catch (error) {
-        if (!(error instanceof ExpressionError)) throw error;
-        failures.push({ field, rule: "FDR-232", message: error.message });
+    if (Object.hasOwn(definition, "computed") && !Object.hasOwn(definition, "from_date")) {
+      const derived = derivedValue(field, fields, values, timezone)!;
+      if ("failure" in derived) {
+        failures.push({ field, ...derived.failure });
         continue;
       }
-      if (Object.hasOwn(stored, field) && !equalFieldValues(stored[field], expected, { type: "any" }, timezone))
+      if (Object.hasOwn(stored, field) && !equalFieldValues(stored[field], derived.value, { type: "any" }, timezone))
         failures.push({ field, rule: "FDR-234", message: "Stored computed value differs from its expression" });
-      const invalid = validateFieldValue(expected, definition, timezone, vocabularies);
+      const invalid = validateFieldValue(derived.value, definition, timezone, vocabularies);
       if (invalid) failures.push({ field, rule: "FDR-235", message: `Computed result ${invalid.message}` });
     }
   return failures;

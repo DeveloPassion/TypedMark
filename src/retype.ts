@@ -15,6 +15,8 @@ import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
 import type { Severity, ValidationResult } from "./types";
 import { readCollectionModel, validateCollection } from "./validator";
+import { derivedChanges, immutableChange, writeTimes } from "./writer-values";
+import type { MaterializationRuntime } from "./materialization";
 
 type Data = Record<string, unknown>;
 const BLOCK_INFO = "typedmark-preserved";
@@ -39,6 +41,8 @@ export interface RetypeOptions {
   values?: Data;
   /** Paths of other notes that may stop conforming. */
   accept?: string[];
+  /** The clock of the write. */
+  runtime?: MaterializationRuntime;
 }
 /** What a re-typing changes for the worse on another note: a new finding, or a link that its field no longer admits. */
 export interface AffectedNote {
@@ -172,6 +176,11 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   }
   for (const [name, value] of Object.entries(options.values ?? {})) stored[name] = value;
 
+  // A value that the note carries over stays what it is, also when the caller gives another one.
+  const carriedValues = Object.fromEntries(Object.keys(stored).flatMap((name) => (Object.hasOwn(note.stored, name) ? [[name, note.stored[name]]] : [])));
+  const immutable = immutableChange(targetFields, carriedValues, stored, timezone);
+  if (immutable) unresolved(immutable.rule, `${path}: ${immutable.field} has a value that must not change. If it is wrong, correct it in the file`);
+
   // Mandatory tags (RT-6).
   const mandatory = [...((model.config.mandatory_tags as string[]) ?? []), ...((target.mandatory_tags as string[]) ?? [])];
   const tags = Array.isArray(stored.tags) ? [...(stored.tags as string[])] : [];
@@ -237,6 +246,16 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   // An unstored title keeps the source note's effective name-part title (NTS-192).
   if (effective.title === undefined)
     effective.title = typeof note.values.title === "string" ? note.values.title : (path.split("/").pop() ?? "").replace(/\.md$/u, "");
+  // Derived values, and the time of this write (FDR-233, MN-303).
+  const completed = {
+    ...derivedChanges(targetFields, stored, effective, timezone),
+    ...writeTimes(targetFields, (target.frontmatter as Data) ?? {}, stored, timezone, options.runtime),
+  };
+  for (const [name, value] of Object.entries(completed)) {
+    if (Object.hasOwn(options.values ?? {}, name) && !Object.hasOwn(targetFields[name]!, "computed") && !Object.hasOwn(targetFields[name]!, "from_date"))
+      continue;
+    stored[name] = frontmatter[name] = effective[name] = value;
+  }
   const storage = effective.archived === true && target.storage?.archive ? target.storage.archive : target.storage;
   const sourceSchema = model.schemas.get(note.noteType)!;
   const sourceStorage = note.values.archived === true && sourceSchema.storage?.archive ? sourceSchema.storage.archive : sourceSchema.storage;

@@ -57,6 +57,10 @@ function patterns(storage: StoragePatterns): string[] {
   return [storage.folder_pattern, storage.note_name_prefix?.pattern ?? "", storage.note_name_pattern ?? "", storage.note_name_suffix?.pattern ?? ""];
 }
 
+/** The fields that a storage contract reads. */
+export const storageFields = (storage: StoragePatterns): string[] =>
+  patterns(storage).flatMap((pattern) => [...pattern.matchAll(/\{([a-z][a-z0-9_]*)/gu)].map((match) => match[1]!));
+
 // Shape checks run first. Omit fields for an abstract contribution's intrinsic
 // syntax check; resolve references against each concrete schema after composition.
 // Both branches are checked even when there are no notes or archived notes.

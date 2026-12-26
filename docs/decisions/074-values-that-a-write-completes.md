@@ -1,0 +1,48 @@
+# Values that a write completes
+
+Status: 2026-12-26. Corrects `edit`, `rename` and `retype` (#93). Extends the
+[edits decision](040-edits-and-renames.md) and the
+[retype decision](064-retype-other-notes.md).
+
+## Decision
+
+The planner wrote the values that the caller gave and nothing else. Some rules ask for
+more, and one asks for less.
+
+- **Derived fields follow.** A write that changes a value of a note also stores each
+  `computed` and `from_date` value that is not up to date (`FDR-233`, `FDR-298`). The
+  validator and the writers use one function for the value. An assignment of another value
+  to a derived field stops the plan.
+- **The time of the write.** The same write refreshes a stored `updated_at` and each
+  declared `now_on_write` field, and adds a declared one that is absent (`MN-303`,
+  `FDR-69`). An explicit null stays (`MN-305`), a value from the caller is written as it
+  is, and a write that changes nothing refreshes nothing (`MN-304`).
+- **Immutable values stay.** A plan stops when it would change or remove a value of an
+  `immutable` field, also inside an object, an `id`, or a `created_at` (`FDR-98`,
+  `FDR-102`, `MN-302`). This also holds for the other side of a relationship.
+- **A note moves only for a reason.** An edit files its note again when a value that the
+  storage reads changes, or when the edit archives or restores it (`ER-12`). A note that
+  is in a wrong place already stays there when the edit has nothing to do with its place.
+
+The plan lists these fields in `completed`, so a preview shows them.
+
+## Where the text leaves room
+
+- `ER-6` forbids an edit to add keys that it does not assign, and `FDR-69` and `FDR-233`
+  ask for these keys. The tool follows the two rules about the fields, because they name
+  the case (DeveloPassion/TypedMarkSpecification#224).
+- The renamed note is written at the time of the rename, so its `updated_at` changes. A
+  note that only gets a new spelling of a link keeps its `updated_at`: the link reaches
+  the same note as before. The same is true for a note that follows another one.
+- The moves of `update` change no value, so they refresh nothing.
+
+## Canvases and bases
+
+A `.canvas` or `.base` file can name a note by its path or with a link. The specification
+has no rule for these files, and the tool does not change them. The plan lists the ones
+that still name the old place in `notRewritten`.
+
+## Verification
+
+`tests/writer-values.test.ts`. No golden vectors, because a writer is outside of
+validation reports.
