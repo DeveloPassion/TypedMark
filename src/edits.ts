@@ -6,7 +6,7 @@ import { addedFindings, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
-import { linkTo, silenced, planInverse, type InversePlan } from "./inverse-links";
+import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import type { FieldDefinition } from "./field-values";
 import { digest, interruption, message, WORK, writeFiles } from "./journal";
 import { admittedBy, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
@@ -619,7 +619,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     const [old, next] = [refiled(managed, managed.values), refiled(managed, valuesOf(managed))];
     if (old === next || path === request.path) continue;
     refiling.add(path);
-    if (next === undefined && conformed.get(path) && !silenced(model, "path"))
+    if (next === undefined && conformed.get(path) && !lowered(model, "path"))
       unresolved("NTS-130", `${path}: its place in the collection depends on ${[...inverse!.changes.get(path)!.keys()].join(", ")}`);
   }
   // Whether a managed note at `path` sits in its own folder under the contract `values` select (NTS-198).
@@ -854,8 +854,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   if (inverse?.changes.size && !plan.unresolved.length) {
     const restored = note!.values.deleted === true;
     const next = readCollectionModel({ collectionRoot, schemaDirectory }, { planned: plannedFiles(plan) }).report.results;
-    for (const { path, rule_id, code, message: text } of addedFindings(plan.before, next, plan.moves))
-      if (path !== request.path && !(restored && code === "inverse_mismatch")) unresolved(rule_id, `${path}: ${text}`);
+    for (const { path, rule_id, code, severity, message: text } of addedFindings(plan.before, next, plan.moves))
+      if (path !== request.path && severity === "error" && !(restored && code === "inverse_mismatch")) unresolved(rule_id, `${path}: ${text}`);
   }
   if (plan.unresolved.length) {
     plan.files = [];

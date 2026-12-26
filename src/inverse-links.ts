@@ -29,8 +29,8 @@ const isLink = (item: unknown) => {
 };
 const listed = (value: unknown): unknown[] => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
 
-/** Whether the collection reports no finding of a code. A warning is still a violation that another note would gain (ER-26). */
-export const silenced = (model: CollectionModel, code: string) => model.config.validation_defaults?.[code] === "off";
+/** Whether the collection gives a finding less than error severity; such a finding does not stop an edit (ER-26). */
+export const lowered = (model: CollectionModel, code: string) => ["off", "info", "warn"].includes(model.config.validation_defaults?.[code]);
 
 /** The first link that reaches `target`: its name, its path, or a Markdown link. */
 export function linkTo(target: string, reaches: (link: string) => boolean): string | undefined {
@@ -157,11 +157,11 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
       const owner = notes.get(path)!;
       const definition = owner.fields[field]!;
       if (value === null) {
-        if (definition.nullable !== true && !silenced(model, "missing_required_field"))
+        if (definition.nullable !== true && !lowered(model, "missing_required_field"))
           refuse("MN-99", `${path}: ${field} needs a value. Give ${field} its new value on that note instead, and ${note.path} changes with it`);
         continue;
       }
-      const failure = silenced(model, "invalid_field_value") ? undefined : validateFieldValue(value, definition, timezone, model.config.vocabularies);
+      const failure = lowered(model, "invalid_field_value") ? undefined : validateFieldValue(value, definition, timezone, model.config.vocabularies);
       if (!failure) continue;
       // The bound can be the one of the list or of its links.
       const [below, above] = (["min", "max"] as const).map(
@@ -174,7 +174,7 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
         refuse(failure.rule, `${path}: ${field} ${failure.message}`);
     }
   // The bounds of a relationship and the bans on cycles hold for the other side too (RHT-31, RHT-294, RHT-304).
-  if (silenced(model, "invalid_relationship_instance")) return plan;
+  if (lowered(model, "invalid_relationship_instance")) return plan;
   const failures = (candidate: CollectionModel) =>
     validateRelationships(candidate).filter((result) => result.code === "invalid_relationship_instance" && plan.changes.has(result.path));
   const changed = {

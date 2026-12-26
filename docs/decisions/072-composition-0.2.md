@@ -91,7 +91,7 @@ own: the plan compares the effective schemas before and after.
 
 ## Verification
 
-`tests/compose-line-02.test.ts` and `tests/update-line-02.test.ts` need a validator for
-line 0.2 and are skipped without one. `tests/version-merge.test.ts` covers the version
+`tests/compose-line-02.test.ts` and `tests/update-line-02.test.ts` cover the behavior under
+line 0.2. `tests/version-merge.test.ts` covers the version
 comparison. No golden vectors: writer behavior is outside the vector contract, as in
 [decision 040](040-edits-and-renames.md).

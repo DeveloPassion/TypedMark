@@ -12,8 +12,8 @@ export const newerVersion = (left: string, right: string): boolean => compareRel
 /** The version of a collection that several sources make together (SCE-67). */
 export const highestVersion = (versions: readonly string[]): string => versions.reduce((high, version) => (newerVersion(version, high) ? version : high));
 
-/** Whether line 0.2 decides, for a composition by the version of its target, for an operation by that of its history (FND-97). */
-export const followsLine02 = (version: string): boolean => !newerVersion("0.2.0", version);
+/** Line 0.2 decides for a composition by the version of its target, for an operation by that of its history (FND-97). */
+export { followsLine02 } from "./specification-lines";
 
 /** A checkout can change line endings; that is not a change. */
 export const sameText = (left: Buffer, right: Buffer): boolean => {

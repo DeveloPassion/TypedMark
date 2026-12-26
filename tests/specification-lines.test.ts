@@ -340,11 +340,11 @@ test.each(["0.1.0", "0.2.0"])("an edit keeps both sides of an inverse field in s
   read = run(restored, "P.md", { deleted: undefined, children: ["[[A]]", "[[B]]"] });
   expect(read("A")).toContain('parent: "[[Q]]"\n');
   expect(read("B")).toContain('parent: "[[P]]"\n');
-  // ER-26: a violation of another note stops the edit, also one that is a warning, and one that only a condition finds.
+  // ER-26: an error of another note stops the edit, also one that only a condition finds. A warning does not.
   const cycle = { Top: { children: ["[[Low]]"] }, Low: { parent: "[[Top]]", children: [] } };
   if (line === "0.2.0") {
     const warned = setup(cycle, { validation_defaults: { invalid_relationship_instance: "warn" } });
-    expect(planned(warned, "Top.md", { parent: "[[Low]]" }).unresolved).toMatchObject([{ rule: "RHT-304" }]);
+    expect(planned(warned, "Top.md", { parent: "[[Low]]" }).unresolved).toEqual([]);
   }
   const required = setup({ P: { children: ["[[A]]"] }, A: { parent: "[[P]]", title: "A" } }, { extensions: { "typedmark:reuse": "0.1.0" } });
   const schema = readFileSync(join(required, ".typedmark/schemas/task.md"), "utf8");
