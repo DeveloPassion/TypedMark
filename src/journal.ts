@@ -70,6 +70,8 @@ export function interruption(collectionRoot: string): string | undefined {
     : `Another write is running in process ${pid}; wait for it. If that process is something else, remove ${WORK}/${WRITER} and recover`;
 }
 
+const CONFIGURATION = "typedmark.md";
+
 /**
  * Write a change, all or nothing. The new and old contents and a journal go to a
  * work folder first; a failure restores from it, and so does `recoverFiles`
@@ -79,7 +81,9 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
   const inWork = (index: number, kind: string) => join(work, `${index}.${kind}`);
-  const { files, removed, moved = [], recased = [] } = change;
+  const { removed, moved = [], recased = [] } = change;
+  // A disk that ignores case finds `TypedMark.md` under the name of the format, and a rename onto it would change its name.
+  const files = change.files.map((file) => (file.path === CONFIGURATION ? { ...file, path: listedName(at(CONFIGURATION)) ?? CONFIGURATION } : file));
   const content = contentOf(at);
   try {
     // The folder keeps every other writer out, so it comes before the first look at a file.

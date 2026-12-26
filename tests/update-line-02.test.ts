@@ -150,6 +150,36 @@ test("a new template does not join a schema of the collection without a word (SC
   expect(read(asked, TEMPLATE)).toBe("Hello\n");
 });
 
+test("a source that brought the schema first does not add its template to that of the collection either (SCE-188)", async () => {
+  const [first, second] = [line02(release("first")), line02(release("second", { files: person(EMAIL) }))];
+  const next = line02(release("second", { files: person(EMAIL, "Hello\n") }, [templated]));
+  const newer = line02(release("second", { files: person(EMAIL, "Newer\n") }, [templated]));
+  write(newer, "typedmark.md", read(newer, "typedmark.md").replace("1.1.0", "1.2.0"));
+  write(
+    newer,
+    ".typedmark/history.md",
+    read(next, ".typedmark/history.md").replace(/---\n$/u, `  - version: 1.2.0\n    changes:\n      - ${templated}\n---\n`),
+  );
+  const own = raise(type("person", [PHONE]));
+  const make = async () => {
+    const root = await instantiated(first, { [PERSON]: own });
+    const joined = planAddition({ collectionRoot: root, systemRoot: second, schemaDirectory, options: { keep: [PERSON] } });
+    expect(joined.unresolved).toEqual([]);
+    applyUpdate(root, joined);
+    return root;
+  };
+  const left = [{ path: TEMPLATE, note_type: "person", sources: ["second"], replaced_by: "the collection" }];
+  const root = await make();
+  expect(update(root, second, next, [first]).left_out_templates).toEqual(left);
+  expect(existsSync(join(root, TEMPLATE))).toBe(false);
+  // The next change of the template is no conflict with a file that the collection never had.
+  expect(update(root, next, newer, [first]).left_out_templates).toEqual(left);
+  expect([existsSync(join(root, TEMPLATE)), read(root, PERSON)]).toEqual([false, own]);
+  const asked = await make();
+  update(asked, second, next, [first], { take: [TEMPLATE] });
+  expect(read(asked, TEMPLATE)).toBe("Hello\n");
+});
+
 // Versions of the specification (FND-7, SCE-67, SCE-196, SCE-197).
 
 const VIEWS = '"typedmark:queries": 0.1.0, "typedmark:views": 0.1.0, ';
@@ -455,6 +485,27 @@ test("a field that moves from a concrete type up to an abstract one keeps its va
   // A value that the new definition does not take is not kept without a word.
   const typedUp = { ...up, dated: { ...DATED, fields: [TITLE, "due: {type: integer, nullable: true}"] } };
   expect(problems(plan(root, from, line02(typed(first, { types: typedUp, changes: [remove, add] }))))).toContain("ME-17 notes/T.md");
+});
+
+test("a field that becomes required without a default names the option that gives it a value (MN-98, MN-306)", async () => {
+  const [optional, required] = ["rank: {type: integer, nullable: true}", "rank: {type: integer}"];
+  const own = { dated: DATED, task: { ...TASK, fields: [optional] } };
+  const inherited = { dated: { ...DATED, fields: [...DATED.fields!, optional] }, task: TASK };
+  const up = { dated: { ...DATED, fields: [...DATED.fields!, required] }, task: TASK };
+  const change = (name: string) => [`{op: change_field, note_type: ${name}, field: rank}`];
+  const every = ", or --value dated.rank=<yaml> for every type that inherits it";
+  for (const [first, types, changes, more] of [
+    [own, { task: { ...TASK, fields: [required] } }, change("task"), ""],
+    [inherited, up, change("dated"), every],
+    [own, up, ["{op: add_field, note_type: dated, field: rank}", "{op: remove_field, note_type: task, field: rank}"], every],
+  ] as Array<[Record<string, Shape>, Record<string, Shape>, string[], string]>) {
+    const [from, to] = [line02(typed(first)), line02(typed(first, { types, changes }))];
+    const root = await instantiated(from, { "notes/T.md": note("task", "T") });
+    expect(problems(plan(root, from, to))).toBe(`MN-98 notes/T.md: rank has no conforming effective value; use --value task.rank=<yaml>${more}`);
+    for (const name of more ? ["task.rank", "dated.rank"] : ["task.rank"]) expect(problems(plan(root, from, to, [], { values: { [name]: 3 } }))).toBe("");
+    update(root, from, to, [], { values: { "task.rank": 3 } });
+    expect(data(root, "notes/T.md")).toHaveProperty("rank", 3);
+  }
 });
 
 test("a field that another field replaces by name never mixes the values (ME-5, ME-52)", async () => {

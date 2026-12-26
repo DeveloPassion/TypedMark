@@ -18,7 +18,7 @@ type Data = Record<string, unknown>;
 export interface UpgradePlan {
   /** The version that each artifact and each embedded query gets. */
   to: string;
-  /** Each file to write by its name on the disk, with the number of versions that change in it. */
+  /** Each file to write by its name on the disk, or `typedmark.md`, with the number of versions that change in it. */
   files: Array<{ path: string; versions: number; content: Buffer; before: string }>;
   /** The findings that the collection does not have before the upgrade. An error stops it. */
   findings: ValidationResult[];

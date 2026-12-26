@@ -179,6 +179,22 @@ test("a folder in another case is upgraded where the validator reads it, and now
   expect(plan(root).files).toEqual([]);
 });
 
+test("the configuration keeps its name on the disk, also after a recovery (ER-14)", () => {
+  const root = collection({ "TypedMark.md": configuration, ".typedmark/schemas/note.md": schema("note") });
+  if (!existsSync(join(root, "typedmark.md"))) return;
+  const before = contents(root);
+  const planned = plan(root);
+  expect(planned.unresolved).toEqual([]);
+  // The last file changed after the plan, so the write stops.
+  const stale = { ...planned, files: planned.files.map((file) => (file.path === "typedmark.md" ? file : { ...file, before: "0" })) };
+  expect(() => applyUpgrade(root, stale)).toThrow("changed after the plan");
+  expect(contents(root)).toEqual(before);
+  applyUpgrade(root, planned);
+  expect(readdirSync(root).sort()).toEqual([".typedmark", "TypedMark.md"]);
+  expect(contents(root)["TypedMark.md"]).toContain("specification_version: 0.2.0");
+  expect(plan(root).files).toEqual([]);
+});
+
 test("a system is evaluated as a system, and what is not of the collection stays", () => {
   const system = configuration.replace("name: upgrade\n", "name: upgrade\nversion: 1.0.0\nscaffold: {}\nexclude_paths: [drafts/**]\n");
   const root = collection({

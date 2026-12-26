@@ -48,7 +48,7 @@ import {
   type Files,
   type UpdatePlan,
 } from "./update";
-import { declaredVersion, followsLine02, newerVersion, sameButVersion, sameText } from "./version-merge";
+import { atVersion, declaredVersion, followsLine02, newerVersion, sameButVersion, sameText } from "./version-merge";
 
 export interface AddOptions {
   /** Paths where the collection stays as it is: its version wins, or the new part stays out. */
@@ -411,7 +411,7 @@ function mergeFiles(
       if (settle(path, true, missing.length ? { lost_vendor_keys: missing } : {})) entries.set(path, { ...entry, path: present.path });
     }
   }
-  followSchemas(entries, brought, system, metadataDirectory, line02, options, settle, plan);
+  followSchemas(entries, brought, system, metadataDirectory, line02, options, settle, plan, unresolved);
   return entries;
 }
 
@@ -419,7 +419,8 @@ const otherVersion = (left: Buffer, right: Buffer): boolean => declaredVersion(l
 /**
  * The queries of a template have the version of its type (RHT-247). So a template that
  * differs from that of the system in this version only comes with the schema of the
- * system, unless the user keeps it. A template that the system wrote for its own schema
+ * system, unless the user keeps it. One that arrives for a schema that stays gets the
+ * version of that schema. A template that the system wrote for its own schema
  * stays out when the collection has another one, unless the user takes it (SCE-188).
  */
 function followSchemas(
@@ -431,6 +432,7 @@ function followSchemas(
   options: AddOptions,
   settle: Settle,
   plan: AddPlan,
+  unresolved: Unresolved,
 ): void {
   const open = new Set(plan.artifacts.filter(({ action }) => action === "conflict").map(({ path }) => path));
   for (const [type, schema] of schemasOf(entries, metadataDirectory)) {
@@ -440,6 +442,17 @@ function followSchemas(
       plan.artifacts.splice(arriving, 1);
       plan.left_out_templates.push({ path, note_type: type, sources: [system.name], replaced_by: COLLECTION });
       entries.delete(path);
+      continue;
+    }
+    const entry = entries.get(path);
+    const [own, query] = [declaredVersion(schema.content), entry?.winner === system.name ? declaredVersion(entry.content) : undefined];
+    if (own !== undefined && query !== undefined && own !== query && schema.data?.abstract !== true && !open.has(nfc(schema.path))) {
+      if (newerVersion(own, query)) entries.set(path, { ...entry!, content: atVersion(entry!.content, own) });
+      else
+        unresolved(
+          "RHT-247",
+          `${path}: its queries declare specification version ${query}, and the type ${type} stays at ${own}; raise the collection with the upgrade command first`,
+        );
       continue;
     }
     const index = plan.artifacts.findIndex((artifact) => artifact.path === path && artifact.action === "identical");

@@ -26,8 +26,8 @@ Only the sources decide this. A schema of the collection itself does not count a
 winner, and `SCE-195` does not stop a collection that has its own schema. The text allows
 that such a schema gets the template of a source. The tool does not do that without a word:
 the template stays out, `left_out_templates` names it with `the collection` as
-`replaced_by`, and `--take <template>` brings it. The exception is a source from which the
-schema of the collection comes: its new template arrives as before.
+`replaced_by`, and `--take <template>` brings it. This also holds for a schema that the
+user changed after it came from that source.
 
 The commands that change a collection never remove a file that the user could miss:
 
@@ -58,7 +58,8 @@ stop a composition.
   another source after it, or when `--replace` gives an older version. When all files of a
   source were raised, its new files are raised too, because a view and its dataset need
   one version (`CM-521`). A template that arrives gets at least the version of its type
-  (`RHT-247`).
+  (`RHT-247`). `add` does the same when the schema of the collection stays. When the
+  template is the newer one, the plan stops and names `upgrade`.
 - `add` leaves a template alone that differs from that of the system in the version of its
   queries only, when the schema stays. When the schema of the system arrives, its template
   comes with it. `--keep` still wins.
@@ -89,6 +90,7 @@ rename: then the plan asks for `--drop`.
 `--drop` and `--value` accept the abstract type: `--drop dated.due` answers for every
 type that takes `due` from `dated`. The name of the concrete type wins. Every name that a
 plan advises is accepted, also that of a field that exists only between two operations.
+A field that needs a value without an operation that adds it (`MN-98`) names `--value` too.
 
 Changes of `storage`, `headings`, `relationships`, and `template` need no step of their
 own: the plan compares the effective schemas before and after.

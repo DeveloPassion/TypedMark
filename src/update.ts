@@ -35,6 +35,7 @@ import { readStableCollection } from "./snapshot";
 import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type StorageDefinition } from "./storage";
 import { prepareSystem } from "./system-import";
 import { mandatoryTags } from "./templates";
+import type { ValidationResult } from "./types";
 import { readCollectionModel } from "./validator";
 import { atVersion, declaredVersion, followsLine02, highestVersion, newerVersion, sameButVersion, sameText, withoutVersion } from "./version-merge";
 
@@ -244,7 +245,14 @@ export function planUpdate(input: {
       refile(stage, schemaDirectory, before, read, plan, unresolved);
       if (plan.unresolved.length) return plan;
 
-      compareFindings(before, read(), plan, unresolved);
+      const result = read();
+      // A value that is not there has no operation that asks for it, so the finding names the option (MN-306).
+      compareFindings(before, result, plan, unresolved, ({ path, rule_id, field }) => {
+        const note = rule_id === "MN-98" ? result.notes.find((candidate) => candidate.path === path) : undefined;
+        // An option gives the whole value of a field, and not a part of one that the note has.
+        const whole = field !== undefined && note && Object.hasOwn(note.fields, field) && !Object.hasOwn(note.fields[field]!, "computed");
+        return whole ? valueOption(result, note.noteType, field) : undefined;
+      });
       if (stopped()) return plan;
       collectChanges(original, tree(stage), plan);
       checkPlaces(collectionRoot, plan, unresolved);
@@ -294,11 +302,18 @@ export function interpretable(after: CollectionModel, plan: Pick<UpdatePlan, "un
   return false;
 }
 /** Every error stops the change; a finding below error severity is reported when it is new. */
-export function compareFindings(before: CollectionModel, after: CollectionModel, plan: Pick<UpdatePlan, "warnings">, unresolved: Unresolved): void {
+export function compareFindings(
+  before: CollectionModel,
+  after: CollectionModel,
+  plan: Pick<UpdatePlan, "warnings">,
+  unresolved: Unresolved,
+  advice: (result: ValidationResult) => string | undefined = () => undefined,
+): void {
   const known = new Set(before.report.results.map((result) => `${result.path}: ${result.message}`));
   for (const result of after.report.results) {
     const line = `${result.path}: ${result.message}`;
-    if (result.severity === "error") unresolved(result.rule_id, line);
+    const way = result.severity === "error" ? advice(result) : undefined;
+    if (result.severity === "error") unresolved(result.rule_id, way ? `${line}; ${way}` : line);
     else if (!known.has(line)) plan.warnings.push(`${result.rule_id} ${line}`);
   }
   if (after.report.evaluation !== "complete") unresolved("SCE-119", "The updated collection cannot be fully validated");
@@ -728,14 +743,14 @@ function installArtifacts(
         orphan = `The composition leaves it out, because ${template.replaced_by} has another schema for ${template.note_type}`;
     }
     const schema = schemaOf(path);
-    if (line02 && schema !== undefined && to && !from && !mine && !replace.has(path)) {
+    if (line02 && schema !== undefined && to && !mine && !replace.has(path) && !(from && sameButVersion(from.content, to.content))) {
       const outcome = outcomes.get(posix.basename(schema, ".md")) ?? (present.has(schema) ? "local" : undefined);
-      // The schema of the collection comes from this one; a source that did not bring it wrote its template for another schema.
-      const origin = base.files.get(schema);
-      const own = outcome === "local" || (outcome === "reviewed" && template !== undefined);
-      if (own && !to.same.some((name) => origin?.same.includes(name))) {
-        if (take.has(path)) used.add(path);
-        else {
+      // While the choice of the schema is open, nothing is known about its template.
+      const open = plan.artifacts.some((artifact) => artifact.path === schema && artifact.action === "conflict");
+      // A source wrote its template for its own schema, so it does not join another one without a word.
+      if ((outcome === "local" && !open) || (outcome === "reviewed" && template !== undefined && to.winner !== next.name)) {
+        if (take.has(path) || keep.has(path)) used.add(path);
+        if (!take.has(path)) {
           apart.push({ path, note_type: posix.basename(schema, ".md"), sources: to.same, replaced_by: COLLECTION });
           continue;
         }
@@ -1101,6 +1116,11 @@ function inheritedFrom(model: CollectionModel, type: string, field: string): str
   const origin = origins && Object.hasOwn(origins, field) ? origins[field] : undefined;
   return origin?.kind === "ancestor" ? origin.source : undefined;
 }
+/** The options that give a value to a field of every note of a type (MN-306). */
+function valueOption(model: CollectionModel, type: string, field: string): string {
+  const owner = inheritedFrom(model, type, field);
+  return `use --value ${type}.${field}=<yaml>${owner ? `, or --value ${owner}.${field}=<yaml> for every type that inherits it` : ""}`;
+}
 /** The fields that each property set of the staged collection declares. */
 function propertySetFields(stage: string, metadataDirectory: string): Map<string, string[]> {
   const folder = join(stage, namesOnDisk(stage).of(`${metadataDirectory}/property-sets`));
@@ -1299,7 +1319,7 @@ function migrateNote(
     const owner = inheritedFrom(after, type, field);
     const option = [`${type}.${field}`, ...(owner ? [`${owner}.${field}`] : [])].find((name) => Object.hasOwn(options.values ?? {}, name));
     const supplied = option !== undefined;
-    const ask = `use --value ${type}.${field}=<yaml>${owner ? `, or --value ${owner}.${field}=<yaml> for every type that inherits it` : ""}`;
+    const ask = valueOption(after, type, field);
     const refused = stored[field] === null && !definition.nullable;
     if ((Object.hasOwn(stored, field) && !refused) || Object.hasOwn(definition, "computed")) continue;
     if (supplied && (operation || refused || (!definition.nullable && !Object.hasOwn(definition, "default_value")))) assign(field, options.values![option]);

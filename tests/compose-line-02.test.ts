@@ -184,6 +184,27 @@ test("a template that differs in the version of its queries comes with the schem
   expect(read(both, TEMPLATE)).toBe(read(next, TEMPLATE));
 });
 
+test("a template that arrives for a schema that stays gets its version, or the plan names the upgrade (RHT-247)", async () => {
+  const shared = (template?: string) => ({ extensions: LISTING, files: person(EMAIL, template) });
+  const raised = await instantiated(new_("first", shared()));
+  for (const options of [undefined, { take: [TEMPLATE] }]) {
+    const result = plan(raised, system("next", shared(listing("person"))), options);
+    expect(problems(result)).toBe("");
+    expect(result.artifacts).toContainEqual({ path: TEMPLATE, action: "add" });
+    expect(result.files.find(({ path }) => path === TEMPLATE)?.content.toString()).toBe(raise(listing("person")));
+  }
+  const behind = await instantiated(system("first", shared()));
+  const next = new_("next", shared(listing("person")));
+  expect(problems(plan(behind, next))).toBe(
+    `RHT-247 ${TEMPLATE}: its queries declare specification version 0.2.0, and the type person stays at 0.1.0; raise the collection with the upgrade command first`,
+  );
+  line02(behind);
+  const result = plan(behind, next);
+  expect(problems(result)).toBe("");
+  applyUpdate(behind, result);
+  expect(read(behind, TEMPLATE)).toBe(raise(listing("person")));
+});
+
 test("a system that replaces a schema never removes the template of the collection without a choice (SCE-188)", async () => {
   const root = await instantiated(new_("first", { files: person(EMAIL, "First\n") }));
   write(root, TEMPLATE, "My own words\n");
