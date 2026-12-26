@@ -28,7 +28,7 @@ import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
 import { digest, interruption, message, writeFiles } from "./journal";
 import { linkedNotePath, redirectedLinks } from "./note-links";
-import { namesOnDisk, obstacles, sharedPaths, type NamesOnDisk } from "./names-on-disk";
+import { formatPaths, namesOnDisk, obstacles, sharedPaths, type NamesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
 import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, without, type State, type StateFile } from "./recompose";
 import { readStableCollection } from "./snapshot";
@@ -190,10 +190,13 @@ export function planUpdate(input: {
       const changes = classifiedChanges(old, next, unresolved);
       if (plan.unresolved.length) return plan;
 
-      const original = tree(stage);
+      const found = tree(stage);
+      // The files of the collection by the names of the format, as those of the sources are.
+      const names = formatPaths(stage, nfc(old.metadataDirectory));
+      const original: Files = new Map([...found].map(([path, content]) => [names.logical(path), content]));
       const states = recompose(local!, original, old, next, others, unresolved);
       if (plan.unresolved.length) return plan;
-      const kept = installArtifacts(stage, original, local!, states, old, next, options, plan, unresolved);
+      const kept = installArtifacts(stage, names, original, local!, states, old, next, options, plan, unresolved);
       if (plan.unresolved.length) return plan;
       const after = read();
       if (!interpretable(after, plan, unresolved)) return plan;
@@ -256,7 +259,7 @@ export function planUpdate(input: {
         return whole ? valueOption(result, note.noteType, field) : undefined;
       });
       if (stopped()) return plan;
-      collectChanges(original, tree(stage), plan);
+      collectChanges(found, tree(stage), plan);
       checkPlaces(collectionRoot, plan, unresolved);
       return plan;
     },
@@ -581,6 +584,7 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
  */
 function installArtifacts(
   stage: string,
+  names: ReturnType<typeof formatPaths>,
   original: Files,
   local: Data,
   { base, target, metadataDirectory, root }: States,
@@ -646,8 +650,10 @@ function installArtifacts(
     });
   };
 
-  const present = new Map([...original].map(([path, content]) => [nfc(path), { path, content }]));
-  const place = namesOnDisk(stage).of;
+  // By the name of the format; `path` is the name on the disk, which stays.
+  const present = new Map([...original].map(([path, content]) => [nfc(path), { path: names.disk(path), content }]));
+  const disk = namesOnDisk(stage);
+  const place = (path: string) => disk.of(names.disk(path));
   // The configuration comes first, because the default property sets decide what a type leaves out.
   // A translation file that the user wrote or changed stays, so the collection keeps the declaration that it needs (TRN-8).
   const translates = [...present].some(([path, { content }]) => {
@@ -880,7 +886,7 @@ function installArtifacts(
   const templates: EditIssue[] = [];
   const known = new Set<string>();
   const baseline = new Map([...base.files].map(([path, file]) => [path, { ...file } as Entry]));
-  const written = new Set(writes.map(([path]) => nfc(path)));
+  const written = new Set(writes.map(([path]) => names.logical(nfc(path))));
   const holds = (path: string) => written.has(path) || (present.has(path) && !removals.has(present.get(path)!.path));
   if (line02)
     plan.left_out_templates = [
@@ -905,14 +911,12 @@ function installArtifacts(
     raise,
   );
   for (const { rule, message } of templates) if (!known.has(message)) unresolved(rule, `${message}; settle it with --replace`);
-  if (target.sources.length > 1) {
-    const paths = writes.map(([path]) => path).filter((path) => !original.has(path));
-    checkPathCase(
-      paths,
-      unresolved,
-      [...original.keys()].filter((path) => !removals.has(path)),
-    );
-  }
+  // Two names that differ in case are one file on some disks, so no new one goes beside an old one.
+  checkPathCase(
+    writes.map(([path]) => names.logical(path)).filter((path) => !original.has(path)),
+    unresolved,
+    [...original.keys()].filter((path) => !removals.has(names.disk(path))),
+  );
 
   const write = (path: string, content: Buffer) => {
     mkdirSync(dirname(join(stage, path)), { recursive: true });
@@ -935,7 +939,7 @@ function installArtifacts(
     const parts = /^(\uFEFF?---(?:\r\n|\r|\n)[\s\S]*?(?:\r\n|\r|\n)(?:---|\.\.\.)(?:\r\n|\r|\n|$))/u.exec(content)!;
     content = parts[1]! + next.body;
   }
-  write(CONFIG, Buffer.from(content, "utf8"));
+  write(names.disk(CONFIG), Buffer.from(content, "utf8"));
   plan.artifacts.push(...configured);
 
   for (const choice of new Set([...keep, ...take])) if (!used.has(choice)) unresolved("SCE-113", `${choice} is not a conflict; remove its --keep or --take`);

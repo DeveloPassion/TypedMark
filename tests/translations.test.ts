@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
 import { exportCollectionEffectiveSchema } from "../src/effective-schema";
+import { ignoresCase } from "../src/names-on-disk";
 import { presentView, renderPresentation } from "../src/present";
 import { reportTranslations } from "../src/translation-report";
 import { lookupTags, readTranslations, translator } from "../src/translations";
@@ -245,4 +246,48 @@ test("upgrade raises the translation files of an earlier line with the rest", as
   expect(plan).toMatchObject({ to: "0.3.0", unresolved: [] });
   applyUpgrade(root, plan);
   expect(readFileSync(join(root, `${TRANSLATIONS}/0-mine.md`), "utf8")).toContain("specification_version: 0.3.0");
+});
+
+test("a release that drops the declaration leaves it for a file of the user in a folder of another case", async () => {
+  const old = release("garden", { extensions: EXTENSION, files: french_("garden", "Tâche") });
+  const next = release("garden", { files: {} }, []);
+  const root = await instantiated(old, {});
+  write(root, `${TRANSLATIONS}/0-mine.md`, OWN);
+  renameSync(join(root, TRANSLATIONS), join(root, ".typedmark/tmp"));
+  renameSync(join(root, ".typedmark/tmp"), join(root, ".typedmark/Translations"));
+  const plan = planUpdate({ collectionRoot: root, fromRoot: old, toRoot: next, schemaDirectory });
+  // A disk that tells the cases apart stops here: that folder is none of the format there.
+  if (!ignoresCase(root)) return;
+  expect(plan.unresolved).toEqual([]);
+  applyUpdate(root, plan);
+  expect(read(root, "typedmark.md")).toContain("typedmark:translations");
+  expect(read(root, ".typedmark/Translations/0-mine.md")).toBe(OWN);
+});
+
+test("a backlog of a column named like a property of every object shows its name", () => {
+  const root = collection({ [`${TRANSLATIONS}/garden-fr.md`]: french });
+  const view = read(root, ".typedmark/views/days.md")
+    .replace("as: due_on}", "as: constructor}")
+    .replace("dates: [{column: due_on}]", "dates: [{column: constructor}, {column: status, label: To do}]")
+    .replace("field: status, as: status}", "field: due_on, as: status}");
+  write(root, ".typedmark/views/days.md", view);
+  const shown = renderPresentation(presentView(root, schemaDirectory, "days", "fr"));
+  expect(shown).toContain("## Backlog: constructor\n");
+  expect(shown).toContain("## Backlog: À faire\n");
+});
+
+test("a translation stays on its line in the text of a view, and keeps its characters in the JSON", () => {
+  const forged = "Tableau\n## Fake\u001b[2J\u2028x";
+  const root = collection({
+    [`${TRANSLATIONS}/garden-fr.md`]: artifact("garden-fr", "fr", [
+      ["board", forged],
+      ["To do", forged],
+    ]),
+  });
+  const shown = board(root, "fr");
+  expect(shown.label).toBe(forged);
+  const text = renderPresentation(shown);
+  expect(text).toStartWith("Tableau ## Fake [2J x (board)\n");
+  expect(text).toContain("## Tableau ## Fake [2J x (");
+  expect(text).not.toContain("\n## Fake");
 });

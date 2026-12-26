@@ -7,6 +7,7 @@ import { markerArchived } from "./archive-markers";
 import { noteFieldDefinitions, type CollectionModel, type ManagedNote } from "./collection-model";
 import { materializeStarters, MaterializationError, type StarterInput } from "./materialization";
 import { readStableCollection } from "./snapshot";
+import { formatPaths } from "./names-on-disk";
 import { checkStoragePath, titleFallback } from "./storage";
 import { deriveStarter, resolveTemplate } from "./templates";
 import { readCollectionModel } from "./validator";
@@ -35,6 +36,8 @@ export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
         (entry) => entry.isDirectory() && entry.name.normalize("NFC") === declaredMetadata.normalize("NFC"),
       );
       const metadataDirectory = metadataEntry?.name ?? declaredMetadata;
+      // A system can spell a folder of the format in another case; what it brings has the name of the format.
+      const { logical } = formatPaths(root, metadataDirectory.normalize("NFC"));
       const files = new Map<string, Buffer>();
       const directories = new Set<string>();
       const capture = (path: string) => {
@@ -42,9 +45,9 @@ export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
           entry = lstatSync(absolute);
         if (entry.isSymbolicLink()) throw new Error(`System import refuses symbolic link: ${path}`);
         if (entry.isDirectory()) {
-          directories.add(path);
+          directories.add(logical(path));
           for (const child of readdirSync(absolute)) capture(`${path}/${child}`);
-        } else if (entry.isFile()) files.set(path, readFileSync(absolute));
+        } else if (entry.isFile()) files.set(logical(path), readFileSync(absolute));
         else throw new Error(`System import refuses non-file artifact: ${path}`);
       };
       if (metadataEntry) capture(metadataDirectory);

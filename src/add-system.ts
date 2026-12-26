@@ -27,7 +27,7 @@ import { isMapping, type FieldDefinition } from "./field-values";
 import { interruption } from "./journal";
 import { MaterializationError } from "./materialization";
 import { admittedBy, extractBodyLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
-import { namesOnDisk, obstacles, occupied, sharedPaths, type NamesOnDisk } from "./names-on-disk";
+import { formatPaths, namesOnDisk, obstacles, occupied, sharedPaths, type NamesOnDisk } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./system";
@@ -148,7 +148,10 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       const disk = namesOnDisk(stage);
       for (const issue of sharedPaths(disk, before.documents)) unresolved("ER-14", issue);
       if (open()) return plan;
-      const original = tree(stage);
+      const found = tree(stage);
+      // The files of the collection by the names of the format, as those of the system are.
+      const names = formatPaths(stage, nfc(String(before.config.metadata_directory ?? ".typedmark")));
+      const original: Files = new Map([...found].map(([path, content]) => [names.logical(path), content]));
       const local: Data | undefined = exactFrontmatter(original.get(CONFIG)!.toString("utf8"));
       if (!local) {
         unresolved("SCE-54", `${CONFIG} cannot be read for a merge`);
@@ -192,12 +195,12 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       if (open()) return plan;
 
       const write = (path: string, content: string | Buffer) => {
-        // A path of the snapshot is a name on the disk already.
-        const target = join(stage, original.has(path) ? path : disk.of(path));
+        // A file of the snapshot keeps its name on the disk.
+        const target = join(stage, original.has(path) ? names.disk(path) : disk.of(names.disk(path)));
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, content);
       };
-      for (const path of removed) rmSync(join(stage, path), { force: true });
+      for (const path of removed) rmSync(join(stage, names.disk(path)), { force: true });
       for (const { path, content } of entries.values()) if (!original.get(path)?.equals(content)) write(path, content);
       editing(CONFIG, unresolved, () =>
         write(CONFIG, editFrontmatter(original.get(CONFIG)!.toString("utf8"), changes, [...Object.keys(system.config), "composition"])),
@@ -250,7 +253,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       plan.automations = plan.artifacts
         .filter(({ path, action }) => path.startsWith(`${metadataDirectory}/automations/`) && ["add", "replace", "reviewed"].includes(action))
         .map(({ path }) => String(entries.get(path)?.data?.automation));
-      collectChanges(original, tree(stage), plan);
+      collectChanges(found, tree(stage), plan);
       checkPlaces(collectionRoot, plan, unresolved);
       return plan;
     },

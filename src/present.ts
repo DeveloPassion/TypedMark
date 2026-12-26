@@ -102,7 +102,15 @@ export function presentView(
   if (language === undefined) return arrange(model, data, source.query, source.evaluation);
   const { artifacts, problems } = collectionTranslations(collectionRoot, schemaDirectory);
   for (const problem of problems) notice(`${problem.path}: ${problem.rule_id} ${problem.message}`);
-  return arrange(model, data, source.query, source.evaluation, translator(artifacts, language));
+  const find = translator(artifacts, language);
+  const found = new Set<string>();
+  const presentation = arrange(model, data, source.query, source.evaluation, (text) => {
+    const translation = find(text);
+    if (translation !== undefined) found.add(translation);
+    return translation;
+  });
+  translated.set(presentation, found);
+  return presentation;
 }
 
 /** A folder pattern of only placeholders names no folder, so a note below it is not expected to have the type. */
@@ -141,6 +149,8 @@ function untypedNotes(model: CollectionModel, types?: string[]): string[] {
 }
 
 type Find = (text: string) => string | undefined;
+/** The texts of a presentation that come from a translation file. */
+const translated = new WeakMap<Presentation, Set<string>>();
 
 function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluation: QueryEvaluation, find?: Find): Presentation {
   const shown = (text: string) => find?.(text) ?? text;
@@ -359,7 +369,11 @@ function spanText(start: string, end: string, timezone: string): string {
 
 /** A plain-text rendering of a presentation for terminals. */
 export function renderPresentation(presentation: Presentation): string {
-  const [primary, ...secondary] = presentation.fields;
+  // A translation stays on its line, so it cannot pass for a heading or send codes to the terminal.
+  const found = translated.get(presentation);
+  const plain = (text: string) => (found?.has(text) ? text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ") : text);
+  const fields = presentation.fields.map(({ column, label }) => ({ column, label: plain(label) }));
+  const [primary, ...secondary] = fields;
   const line = (row: PresentedRow, marks: string[] = []) => {
     const rest = secondary
       .map(({ column, label }) => (show(row.values[column]) ? `${label}: ${show(row.values[column])}${marks.includes(column) ? "*" : ""}` : ""))
@@ -367,12 +381,12 @@ export function renderPresentation(presentation: Presentation): string {
     const first = show(row.values[primary!.column]);
     return [first ? `${first}${marks.includes(primary!.column) ? "*" : ""}` : row.path, ...rest].join("  ·  ");
   };
-  const out: string[] = [`${presentation.label} (${presentation.layout})`, ""];
+  const out: string[] = [`${plain(presentation.label)} (${presentation.layout})`, ""];
   const section = (title: string, rows: PresentedRow[]) => out.push(`## ${title}`, ...rows.map((row) => `- ${line(row)}`), "");
   switch (presentation.layout) {
     case "table": {
-      const header = presentation.fields.map((field) => field.label);
-      const body = presentation.rows!.map((row) => presentation.fields.map(({ column }) => show(row.values[column])));
+      const header = fields.map((field) => field.label);
+      const body = presentation.rows!.map((row) => fields.map(({ column }) => show(row.values[column])));
       const widths = header.map((cell, index) => Math.max(cell.length, ...body.map((cells) => cells[index]!.length)));
       const format = (cells: string[]) =>
         cells
@@ -384,8 +398,8 @@ export function renderPresentation(presentation: Presentation): string {
     }
     case "board":
       for (const lane of presentation.lanes!) {
-        if (presentation.lanes!.length > 1 || lane.label) out.push(`# ${lane.label}`, "");
-        for (const column of lane.columns) section(`${column.label} (${column.rows.length})`, column.rows);
+        if (presentation.lanes!.length > 1 || lane.label) out.push(`# ${plain(lane.label)}`, "");
+        for (const column of lane.columns) section(`${plain(column.label)} (${column.rows.length})`, column.rows);
       }
       break;
     case "tree": {
@@ -399,8 +413,9 @@ export function renderPresentation(presentation: Presentation): string {
       break;
     }
     case "calendar":
-      for (const { day, entries } of presentation.days!) out.push(`## ${day}`, ...entries.map((entry) => `- [${entry.dimension}] ${line(entry)}`), "");
-      for (const [column, rows] of Object.entries(presentation.backlogs ?? {})) section(`Backlog: ${presentation.backlog_labels?.[column] ?? column}`, rows);
+      for (const { day, entries } of presentation.days!) out.push(`## ${day}`, ...entries.map((entry) => `- [${plain(entry.dimension)}] ${line(entry)}`), "");
+      for (const [column, rows] of Object.entries(presentation.backlogs ?? {}))
+        section(`Backlog: ${Object.hasOwn(presentation.backlog_labels ?? {}, column) ? plain(presentation.backlog_labels![column]!) : column}`, rows);
       break;
     case "timeline":
       for (const span of presentation.spans!) out.push(`- ${spanText(span.start, span.end, presentation.timezone)}  ${line(span)}`);
@@ -411,7 +426,7 @@ export function renderPresentation(presentation: Presentation): string {
       if (presentation.groups) for (const group of presentation.groups) section(group.key.map(show).join(" / ") || "(none)", group.rows);
       // A card is a block of its fields; a list entry is one line (CM-430, CM-431).
       else if (presentation.layout === "cards")
-        for (const row of presentation.rows!) out.push(...presentation.fields.map(({ column, label }) => `${label}: ${show(row.values[column])}`), "");
+        for (const row of presentation.rows!) out.push(...fields.map(({ column, label }) => `${label}: ${show(row.values[column])}`), "");
       else out.push(...presentation.rows!.map((row) => `- ${line(row)}`));
   }
   // Say how many notes were left out rather than hiding them (CM-621).
