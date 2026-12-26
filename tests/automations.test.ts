@@ -89,7 +89,7 @@ test("undeclared artifact/default uses and explicitly disabled evaluation remain
 
 test("unavailable model dependencies do not turn automation artifacts into invalid data", () => {
   const root = collection();
-  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.3.0", future_key: true });
+  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.4.0", future_key: true });
   const report = run(root);
   expect(report.evaluation).toBe("incomplete");
   expect(report.evaluated_extensions).not.toHaveProperty("typedmark:automation");

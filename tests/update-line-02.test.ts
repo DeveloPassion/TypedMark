@@ -623,7 +623,7 @@ test("a history of line 0.1 does not reach inherited fields, and names the way o
   const text = problems(plan(root, from, to));
   expect(text).toContain("ME-15 notes/T.md: due is no longer declared for task, and no operation on task explains it");
   expect(text).toContain(
-    "FND-97 The history of base declares specification version 0.1.0, under which rename_field on the abstract type dated changes no note; raise the new release to 0.2.0",
+    "FND-97 The history of base declares specification version 0.1.0, under which rename_field on the abstract type dated changes no note; raise the new release to 0.3.0",
   );
   update(root, from, line02(to));
   expect(data(root, "notes/T.md")).toHaveProperty("deadline", "2026-12-24");

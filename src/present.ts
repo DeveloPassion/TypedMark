@@ -12,6 +12,8 @@ import { matchesNoteType } from "./reuse";
 import { SchemaRegistry } from "./schema-registry";
 import { followsLine02 } from "./specification-lines";
 import { inNoteFolder, namePart } from "./storage";
+import { collectionTranslations } from "./translation-report";
+import { translator } from "./translations";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
 import { readCollectionModel } from "./validator";
 import { validateViews } from "./views";
@@ -53,6 +55,8 @@ export interface Presentation {
   /** The collection timezone that calendar days and timeline spans use. */
   timezone: string;
   fields: Array<{ column: string; label: string }>;
+  /** Calendar backlogs in the requested language; without one, the column names them. */
+  backlog_labels?: Record<string, string>;
   rows?: PresentedRow[];
   groups?: Array<{ key: unknown[]; rows: PresentedRow[] }>;
   lanes?: Array<{ label: string; value: unknown; columns: BoardColumn[] }>;
@@ -72,9 +76,16 @@ export interface Presentation {
 
 /**
  * Evaluate and arrange one saved view for display, read-only. The view must
- * validate first; a finding on it is reported instead of a partial view.
+ * validate first; a finding on it is reported instead of a partial view. A language
+ * changes only the texts about the structure (TRN-13); `notice` gets why a translation is not used.
  */
-export function presentView(collectionRoot: string, schemaDirectory: string, viewId: string): Presentation {
+export function presentView(
+  collectionRoot: string,
+  schemaDirectory: string,
+  viewId: string,
+  language?: string,
+  notice: (message: string) => void = () => {},
+): Presentation {
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
   const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
   // The folder can have the other Unicode form on the disk; a finding has the normalized path.
@@ -88,7 +99,10 @@ export function presentView(collectionRoot: string, schemaDirectory: string, vie
   if (source.error) throw new ViewPresentationError(source.error.rule_id, source.error.message);
   if (!source.evaluation || !source.query) throw new ViewPresentationError("CM-421", `View ${viewId} could not be evaluated`);
   const data = parseMarkdown(readFileSync(join(collectionRoot, path))).data as Data;
-  return arrange(model, data, source.query, source.evaluation);
+  if (language === undefined) return arrange(model, data, source.query, source.evaluation);
+  const { artifacts, problems } = collectionTranslations(collectionRoot, schemaDirectory);
+  for (const problem of problems) notice(`${problem.path}: ${problem.rule_id} ${problem.message}`);
+  return arrange(model, data, source.query, source.evaluation, translator(artifacts, language));
 }
 
 /** A folder pattern of only placeholders names no folder, so a note below it is not expected to have the type. */
@@ -126,11 +140,14 @@ function untypedNotes(model: CollectionModel, types?: string[]): string[] {
     .sort(compareUnicodeCodePoints);
 }
 
-function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluation: QueryEvaluation): Presentation {
+type Find = (text: string) => string | undefined;
+
+function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluation: QueryEvaluation, find?: Find): Presentation {
+  const shown = (text: string) => find?.(text) ?? text;
   const presentation = data.presentation as Data;
   const timezone = model.config.timezone ?? "UTC";
   // Display names are labels, or the column alias (CM-417, CM-427).
-  const fields = (presentation.fields as Data[]).map((field) => ({ column: field.column as string, label: (field.label as string) ?? field.column }));
+  const fields = (presentation.fields as Data[]).map((field) => ({ column: field.column as string, label: shown((field.label as string) ?? field.column) }));
   const presented = (values: Row): Row => Object.fromEntries(fields.map(({ column }) => [column, values[column] ?? null]));
   const rows: PresentedRow[] = evaluation.result.rows.map((values, index) => ({
     path: evaluation.paths[index]!,
@@ -140,7 +157,7 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
   const untyped = untypedNotes(model, query.note_types);
   const base: Presentation = {
     view: data.view,
-    label: data.label ?? data.view,
+    label: shown(data.label ?? data.view),
     layout: presentation.layout,
     timezone,
     fields,
@@ -156,7 +173,7 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
 
   switch (presentation.layout) {
     case "board":
-      return { ...base, lanes: arrangeBoard(rows, evaluation, presentation.board, timezone, data.specification_version) };
+      return { ...base, lanes: arrangeBoard(rows, evaluation, presentation.board, timezone, data.specification_version, shown) };
     case "tree": {
       const tree = presentation.tree as Data;
       const forest = viewTree(model, query, evaluation, { parent: tree.parent, context: tree.context });
@@ -197,11 +214,17 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
     }
     case "calendar": {
       const calendar = presentation.calendar as Data;
-      const arranged = arrangeCalendar(dated, calendar.dates, { timezone, backlog: calendar.backlog === true });
+      const dates = (calendar.dates as Array<{ column: string; label?: string }>).map(({ column, label }) => ({ column, label: shown(label ?? column) }));
+      const arranged = arrangeCalendar(dated, dates, { timezone, backlog: calendar.backlog === true });
+      const backlogLabels = (calendar.dates as Array<{ column: string; label?: string }>).flatMap(({ column, label }) => {
+        const found = find?.(label ?? column);
+        return found === undefined ? [] : [[column, found]];
+      });
       return {
         ...base,
         days: arranged.days.map(({ day, entries }) => ({ day, entries: entries.map((entry) => ({ ...rows[Number(entry.path)]!, dimension: entry.label })) })),
         backlogs: Object.fromEntries(Object.entries(arranged.backlogs).map(([column, keys]) => [column, keys.map((key) => rows[Number(key)]!)])),
+        ...(backlogLabels.length ? { backlog_labels: Object.fromEntries(backlogLabels) } : {}),
       };
     }
     case "timeline": {
@@ -239,6 +262,7 @@ export function arrangeBoard(
   board: Data,
   timezone: string,
   version: unknown,
+  shown: (text: string) => string = (text) => text,
 ): Array<{ label: string; value: unknown; columns: BoardColumn[] }> {
   const definition = (index: number, column: string): FieldDefinition => evaluation.rowDefinitions[index]?.[column] ?? { type: "text" };
   const raw = (index: number, column: string) => evaluation.result.rows[index]![column] ?? null;
@@ -266,7 +290,7 @@ export function arrangeBoard(
       }))
     : [{ label: "", value: null, members: indexes }];
   const nulls = laneColumn ? indexes.filter((index) => ownLanes[index] === null) : [];
-  if (nulls.length) lanes.push({ label: board.lanes.empty_label ?? "None", value: null, members: nulls });
+  if (nulls.length) lanes.push({ label: shown(board.lanes.empty_label ?? "None"), value: null, members: nulls });
 
   const rank = board.rank as string | undefined;
   const ranked = (members: number[]) =>
@@ -290,11 +314,22 @@ export function arrangeBoard(
         if (match) placed.add(index);
         return match;
       });
-      return { label: declared.label ?? String(declared.value), value: declared.value, unmapped: false, rows: ranked(members).map((index) => rows[index]!) };
+      // Without a label the column shows the value, which is never translated (TRN-13).
+      return {
+        label: declared.label === undefined ? String(declared.value) : shown(declared.label),
+        value: declared.value,
+        unmapped: false,
+        rows: ranked(members).map((index) => rows[index]!),
+      };
     });
     const unmapped = lane.members.filter((index) => !placed.has(index));
     if (unmapped.length)
-      columns.push({ label: board.unmapped_label ?? "Other", value: null, unmapped: true, rows: ranked(unmapped).map((index) => rows[index]!) });
+      columns.push({
+        label: shown(board.unmapped_label ?? "Other"),
+        value: null,
+        unmapped: true,
+        rows: ranked(unmapped).map((index) => rows[index]!),
+      });
     return { label: lane.label, value: lane.value, columns };
   });
 }
@@ -365,7 +400,7 @@ export function renderPresentation(presentation: Presentation): string {
     }
     case "calendar":
       for (const { day, entries } of presentation.days!) out.push(`## ${day}`, ...entries.map((entry) => `- [${entry.dimension}] ${line(entry)}`), "");
-      for (const [column, rows] of Object.entries(presentation.backlogs ?? {})) section(`Backlog: ${column}`, rows);
+      for (const [column, rows] of Object.entries(presentation.backlogs ?? {})) section(`Backlog: ${presentation.backlog_labels?.[column] ?? column}`, rows);
       break;
     case "timeline":
       for (const span of presentation.spans!) out.push(`- ${spanText(span.start, span.end, presentation.timezone)}  ${line(span)}`);

@@ -30,9 +30,9 @@ const report = (root: string, mode?: "system_definition" | "both") => validateCo
 const link = (extra: Data = {}) => ({ type: "link", format: "note_link", nullable: true, ...extra });
 
 test("a version is implemented, newer in its line, or of a line that this tool does not have (FND-8 to FND-12)", () => {
-  expect(["0.1.0", "0.1.1", "0.1.2", "0.2.0"].every(isImplementedVersion)).toBe(true);
-  expect(["0.1.3", "0.1.9007199254740993", "0.2.1"].every(isBestEffortVersion)).toBe(true);
-  for (const version of ["0.0.9", "0.3.0", "0.10.0", "1.2.0", "0.1", "0.1.0\n", "0.2.00", null, ["0.1.0"]]) {
+  expect(["0.1.0", "0.1.1", "0.1.2", "0.2.0", "0.3.0"].every(isImplementedVersion)).toBe(true);
+  expect(["0.1.3", "0.1.9007199254740993", "0.2.1", "0.3.1"].every(isBestEffortVersion)).toBe(true);
+  for (const version of ["0.0.9", "0.4.0", "0.10.0", "1.2.0", "0.1", "0.1.0\n", "0.2.00", null, ["0.1.0"]]) {
     expect(specificationLine(version)).toBeUndefined();
     expect(isImplementedVersion(version) || isBestEffortVersion(version)).toBe(false);
   }
@@ -41,8 +41,8 @@ test("a version is implemented, newer in its line, or of a line that this tool d
     "0.1.2",
     "0.2.0",
     "0.2.0",
-    "0.2.0",
-    "0.2.0",
+    "0.3.0",
+    "0.3.0",
   ]);
   // The edition of a suite stands for the highest version of its own line only.
   expect(["0.1.1", "0.1.3", "0.2.9", "9.0.0"].map((version) => evaluatedVersion(version, "0.1.0"))).toEqual(["0.1.1", "0.1.0", "0.2.0", "0.1.0"]);

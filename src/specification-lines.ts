@@ -4,11 +4,11 @@
  * `specification_version` goes through this module; the versions of extension
  * contracts are other versions.
  */
-export const IMPLEMENTED_LINES = { "0.1": "0.1.2", "0.2": "0.2.0" } as const;
+export const IMPLEMENTED_LINES = { "0.1": "0.1.2", "0.2": "0.2.0", "0.3": "0.3.0" } as const;
 export type SpecificationLine = keyof typeof IMPLEMENTED_LINES;
 
 /** The highest version of the newest line. A report names it when the collection declares nothing that can be used. */
-export const LATEST_VERSION = IMPLEMENTED_LINES["0.2"];
+export const LATEST_VERSION = IMPLEMENTED_LINES["0.3"];
 
 export function isSpecificationVersion(version: unknown): version is string {
   return typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?![\s\S])/u.test(version);
@@ -45,5 +45,8 @@ export function evaluatedVersion(declared: unknown, edition: string = LATEST_VER
   return specificationLine(edition) === line ? edition : IMPLEMENTED_LINES[line];
 }
 
-/** Whether the rules of line 0.2 decide. The version is that of the artifact, or of the note type for a note (FND-6, FND-96). */
-export const followsLine02 = (version: unknown): boolean => specificationLine(version) === "0.2";
+/**
+ * Whether the rules of line 0.2 decide. Line 0.3 has exactly these rules. The version is
+ * that of the artifact, or of the note type for a note (FND-6, FND-96).
+ */
+export const followsLine02 = (version: unknown): boolean => ["0.2", "0.3"].includes(specificationLine(version) ?? "");

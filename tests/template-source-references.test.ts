@@ -213,10 +213,10 @@ test("a pending view source preserves an unsupported transitive dataset as unava
   view(root);
   write(root, ".typedmark/datasets/notes.md", {
     ...version,
-    specification_version: "0.3.0",
+    specification_version: "0.4.0",
     dataset: "notes",
     row_identity: "path",
-    query: { ...query, specification_version: "0.3.0" },
+    query: { ...query, specification_version: "0.4.0" },
   });
   const report = validate(root);
   expect(report).toMatchObject({ evaluation: "incomplete", valid: false });

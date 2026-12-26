@@ -18,6 +18,8 @@ import { findingsOfEdit } from "./added-findings";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "./effective-schema";
 import { presentView, renderPresentation, ViewPresentationError } from "./present";
+import { reportTranslations } from "./translation-report";
+import { LANGUAGE_TAG } from "./translations";
 import { parse } from "yaml";
 
 const [command, target, ...rest] = Bun.argv.slice(2);
@@ -198,10 +200,11 @@ if (command === "capabilities") {
   const viewId = rest[0];
   const schemaDirectory = option(rest, "--schemas");
   const format = option(rest, "--format") ?? "text";
-  if (!viewId || !schemaDirectory || !["text", "json"].includes(format))
-    fail("view requires <collection> <view-id> --schemas <directory> [--format text|json]");
+  const language = rest.includes("--language") ? (option(rest, "--language") ?? "") : undefined;
+  if (!viewId || !schemaDirectory || !["text", "json"].includes(format) || (language !== undefined && !LANGUAGE_TAG.test(language)))
+    fail("view requires <collection> <view-id> --schemas <directory> [--format text|json] [--language <tag>]");
   try {
-    const presentation = presentView(resolve(target), resolve(schemaDirectory), viewId);
+    const presentation = presentView(resolve(target), resolve(schemaDirectory), viewId, language, (notice) => console.error(`Notice: ${notice}`));
     process.stdout.write(
       format === "json"
         ? `${JSON.stringify(presentation, null, 2)}
@@ -213,6 +216,12 @@ if (command === "capabilities") {
     console.error(JSON.stringify({ rule_id: error.rule_id, message: error.message }));
     process.exitCode = 1;
   }
+} else if (command === "translations" && target) {
+  // Read-only: what a translation file of this language needs.
+  const schemaDirectory = option(rest, "--schemas");
+  const language = option(rest, "--language");
+  if (!schemaDirectory || !language || !LANGUAGE_TAG.test(language)) fail("translations requires <collection> --language <tag> --schemas <directory>");
+  console.log(json(applied(() => reportTranslations(resolve(target), resolve(schemaDirectory), language))));
 } else if (command === "retype" && target) {
   // Dry run unless --write; prints the plan and exits non-zero with unresolved requirements (RT-10).
   const notePath = rest[0];
@@ -259,7 +268,7 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
-    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> [--edition <version>] | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | upgrade <collection-or-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] | suggest-types <collection> --schemas <directory> [--write]",
+    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> [--edition <version>] | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | upgrade <collection-or-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] [--language <tag>] | translations <collection> --language <tag> --schemas <directory> | suggest-types <collection> --schemas <directory> [--write]",
   );
 }
 

@@ -37,6 +37,8 @@ import { prepareSystem } from "./system-import";
 import { mandatoryTags } from "./templates";
 import type { ValidationResult } from "./types";
 import { readCollectionModel } from "./validator";
+import { LATEST_VERSION } from "./specification-lines";
+import { TRANSLATIONS } from "./translations";
 import { atVersion, declaredVersion, followsLine02, highestVersion, newerVersion, sameButVersion, sameText, withoutVersion } from "./version-merge";
 
 type Data = Record<string, any>;
@@ -234,7 +236,7 @@ export function planUpdate(input: {
         if (silent)
           unresolved(
             "FND-97",
-            `The history of ${next.name} declares specification version ${recorded}, under which ${silent.op} on the abstract type ${silent.note_type} changes no note; raise the new release to 0.2.0 with the upgrade command first`,
+            `The history of ${next.name} declares specification version ${recorded}, under which ${silent.op} on the abstract type ${silent.note_type} changes no note; raise the new release to ${LATEST_VERSION} with the upgrade command first`,
           );
         return true;
       };
@@ -562,6 +564,9 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
   const configuration = [old, next].map((system) => {
     const data = structural(system.configuration.toJS() as Data);
     for (const key of [...OWN_KEYS, "keywords", "audiences", "publisher", "license"]) delete data[key];
+    // A release can add a translation without an operation (TRN-19), so also the declaration that TRN-8 asks for.
+    const { [TRANSLATIONS]: _, ...extensions } = (data.extensions ?? {}) as Data;
+    data.extensions = extensions;
     return data;
   });
   if (!same(configuration[0], configuration[1]) && !recorded.has("collection")) diverges("no change_collection operation records the change to typedmark.md");
@@ -644,7 +649,12 @@ function installArtifacts(
   const present = new Map([...original].map(([path, content]) => [nfc(path), { path, content }]));
   const place = namesOnDisk(stage).of;
   // The configuration comes first, because the default property sets decide what a type leaves out.
-  const changes = mergeConfiguration(local, base, target, old, next, root, { settle: values, keep, take, used }, plan, unresolved);
+  // A translation file that the user wrote or changed stays, so the collection keeps the declaration that it needs (TRN-8).
+  const translates = [...present].some(([path, { content }]) => {
+    const from = base.files.get(path);
+    return path.startsWith(`${metadataDirectory}/translations/`) && !(from && sameButVersion(from.content, content));
+  });
+  const changes = mergeConfiguration(local, base, target, old, next, root, { settle: values, keep, take, used }, translates, plan, unresolved);
   const configured = plan.artifacts.splice(0);
   const localDefaults: string[] = local.default_property_sets ?? [];
   const defaults: string[] = (Object.hasOwn(changes, "default_property_sets") ? (changes.default_property_sets as string[] | undefined) : localDefaults) ?? [];
@@ -667,7 +677,9 @@ function installArtifacts(
   /** The version to which the user raised all files of one source; its new files follow, so that a view and its dataset stay together (CM-521). */
   const raised = (source: string): string | undefined => {
     const pairs = [...base.files.values()].flatMap((file) => {
-      const mine = file.winner === source && governed(file.path) ? present.get(file.path) : undefined;
+      // The version of a translation ties it to no other file, so it says nothing about the source.
+      const counts = file.winner === source && governed(file.path) && !file.path.startsWith(`${metadataDirectory}/translations/`);
+      const mine = counts ? present.get(file.path) : undefined;
       const [own, was] = [mine && declaredVersion(mine.content), declaredVersion(file.content)];
       return own !== undefined && was !== undefined ? [{ own, was }] : [];
     });
@@ -991,6 +1003,7 @@ function mergeConfiguration(
   next: Source,
   root: string | undefined,
   { settle, keep, take, used }: { settle: SettleValue; keep: ReadonlySet<string>; take: ReadonlySet<string>; used: Set<string> },
+  translates: boolean,
   plan: UpdatePlan,
   unresolved: Unresolved,
 ): Data {
@@ -1055,6 +1068,7 @@ function mergeConfiguration(
     for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
       const mine = local[key]?.[name];
       let [was, becomes] = [before[name], after[name]];
+      if (translates && key === "extensions" && name === TRANSLATIONS && becomes === undefined) continue;
       // As for files, a collection that chose the value of the updated source follows that source.
       if (mine !== undefined && !sameData(mine, was) && sameData(mine, old.config[key]?.[name])) {
         was = mine;

@@ -150,7 +150,7 @@ test.each(["offset: 3", "specification_version_note: x"])("a newer query with an
   const report = validate(
     {
       ".typedmark/schemas/note.md": schema("storage: {folder_pattern: Notes}\n"),
-      ".typedmark/datasets/all.md": `---\nspecification_version: 0.1.0\ndataset: all\ndescription: All.\nrow_identity: path\nquery:\n  specification_version: 0.3.0\n  ${key}\n  select: [{kind: path, as: path}]\n---\n`,
+      ".typedmark/datasets/all.md": `---\nspecification_version: 0.1.0\ndataset: all\ndescription: All.\nrow_identity: path\nquery:\n  specification_version: 0.4.0\n  ${key}\n  select: [{kind: path, as: path}]\n---\n`,
     },
     undefined,
     "extensions:\n  typedmark:queries: 0.1.0\n  typedmark:views: 0.1.0\n",

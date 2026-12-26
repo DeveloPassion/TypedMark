@@ -22,6 +22,7 @@ import { pathsOfSeveralFiles } from "./names-on-disk";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 import { readStableCollection } from "./snapshot";
 import { validateViews } from "./views";
+import { readTranslations, TRANSLATIONS } from "./translations";
 import { resolveSchemas, type FieldOrigin, type SchemaIssue } from "./reuse";
 import { conditionFailures, matchesFrontmatterPredicates, validateConditions } from "./conditions";
 import { validateReusableBlocks } from "./schema-semantics";
@@ -651,6 +652,11 @@ export function readCollectionModel(
     delete evaluatedExtensions[extension];
     evaluation = "incomplete";
   }
+  if (evaluatedExtensions[TRANSLATIONS]) {
+    const translations = readTranslations(root, metadataDirectory, registry);
+    for (const failure of translations.failures) add(results, config, failure.code, failure.path, failure.rule, failure.message);
+    if (translations.incomplete) evaluation = "incomplete";
+  }
   const automations = validateAutomations(
     root,
     metadataDirectory,
@@ -697,6 +703,7 @@ const STANDARD_EXTENSIONS: ExtensionMap = {
   "typedmark:items": "0.1.0",
   "typedmark:archive-markers": "0.1.0",
   "typedmark:systems": "0.1.0",
+  "typedmark:translations": "0.1.0",
 };
 
 // Knowing a standard contract's declaration requirements does not advertise
@@ -812,6 +819,7 @@ function validateOptionalArtifacts(root: string, metadataDirectory: string, requ
   const definitions = [
     ["typedmark:views", "datasets"],
     ["typedmark:views", "views"],
+    [TRANSLATIONS, "translations"],
   ] as const;
   for (const [extension, directory] of definitions) {
     const path = join(root, metadataDirectory, directory);

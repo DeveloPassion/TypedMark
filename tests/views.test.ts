@@ -231,7 +231,7 @@ test.each(["0.2.bad", "0.1.bad"])("treats malformed owner version %s as invalid 
 
 test("reports an independently known query/owner version mismatch before compatibility negotiation", () => {
   const root = collection();
-  write(root, ".typedmark/datasets/notes.md", { ...dataset, query: { ...query, specification_version: "0.3.0" } });
+  write(root, ".typedmark/datasets/notes.md", { ...dataset, query: { ...query, specification_version: "0.4.0" } });
   expect(run(root).results).toContainEqual(expect.objectContaining({ code: "invalid_dataset", rule_id: "CM-506" }));
 });
 

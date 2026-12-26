@@ -8,6 +8,7 @@ import { MaterializationError } from "./materialization";
 import { prepareStarters, prepareSystem } from "./system-import";
 import { readCollectionModel } from "./validator";
 import { getCapabilities } from "./adapter";
+import { LATEST_VERSION } from "./specification-lines";
 import { followsLine02, highestVersion, newerVersion, sameButVersion } from "./version-merge";
 
 export interface CompositionIssue {
@@ -77,7 +78,7 @@ export const NOT_INHERITED = new Set(["name", "label", "description", "keywords"
 export const CONCATENATED = ["default_property_sets", "mandatory_tags", "note_type_mappings", "exclude_paths"];
 export const KEYED = ["validation_defaults", "automation_defaults", "vocabularies"];
 const HANDLED = new Set([...NOT_INHERITED, ...CONCATENATED, ...KEYED, "extensions", "metadata_directory", "specification_version"]);
-const ARTIFACT_FOLDERS = new Set(["schemas", "property-sets", "automations", "datasets", "views"]);
+const ARTIFACT_FOLDERS = new Set(["schemas", "property-sets", "automations", "datasets", "views", "translations"]);
 
 export const nfc = (path: string) => path.normalize("NFC");
 const list = (names: string[]) => names.join(", ");
@@ -471,7 +472,7 @@ export function schemasOf(files: Map<string, Entry>, metadataDirectory: string):
  * note must not end with a template that another source wrote for something else,
  * and must not name one that the merge leaves out (SCE-190, SCE-195). A schema of the
  * collection takes any template that the user gave it. Under line 0.1 nothing is left
- * out; `raise` then names what to raise to 0.2.0 as the way out.
+ * out; `raise` then names what to raise as the way out.
  */
 export function checkTemplates(
   files: Map<string, Entry>,
@@ -485,7 +486,7 @@ export function checkTemplates(
     unresolved(
       raise ? "SCE-56" : "SCE-195",
       raise && leftOut.some((template) => template.path === path)
-        ? `${message}; specification 0.2.0 leaves that template out, so raise ${raise} to 0.2.0 with the upgrade command first`
+        ? `${message}; specification 0.2.0 leaves that template out, so raise ${raise} to ${LATEST_VERSION} with the upgrade command first`
         : message,
     );
   const schemas = schemasOf(files, metadataDirectory);

@@ -9,7 +9,7 @@ import { FrontmatterError, parseMarkdown } from "./frontmatter";
 import { digest, interruption, message, writeFiles } from "./journal";
 import { compareUnicodeCodePoints } from "./order";
 import { readStableCollection } from "./snapshot";
-import { isImplementedVersion, LATEST_VERSION, specificationLine } from "./specification-lines";
+import { isImplementedLine, isImplementedVersion, LATEST_VERSION, specificationLine } from "./specification-lines";
 import type { ValidationMode, ValidationResult } from "./types";
 import { readCollectionModel } from "./validator";
 
@@ -32,16 +32,17 @@ const ARTIFACTS: Record<string, string[][]> = {
   automations: [],
   datasets: [["query"]],
   views: [["query"]],
+  translations: [],
 };
 const VERSION = "specification_version";
 
 /** A version of the earlier line that an upgrade raises. */
-const earlier = (version: unknown) => specificationLine(version) === "0.1";
+const earlier = (version: unknown) => isImplementedLine(version) && specificationLine(version) !== specificationLine(LATEST_VERSION);
 const at = (data: unknown, path: readonly string[]): unknown =>
   path.reduce<unknown>((value, key) => (value !== null && typeof value === "object" && Object.hasOwn(value, key) ? (value as Data)[key] : undefined), data);
 
 class Unsafe extends Error {}
-/** What this tool does not know can be in an artifact of a newer version, so nothing may call it an artifact of 0.2. */
+/** What this tool does not know can be in an artifact of a newer version, so nothing may call it an artifact of a later line. */
 function known(version: unknown): void {
   if (!isImplementedVersion(version)) throw new Unsafe(`${VERSION} ${version} is newer than this tool, so it cannot tell what the upgrade would change`);
 }
@@ -163,8 +164,8 @@ function markdownFiles(root: string, folder = ""): string[] {
 }
 
 /**
- * Plan the move of a collection or a system from line 0.1 to line 0.2. No artifact
- * changes its shape between them, so only the version values change, and every other
+ * Plan the move of a collection or a system from line 0.1 or 0.2 to the newest line. No
+ * artifact changes its shape between them, so only the version values change, and every other
  * byte stays. Nothing is written here.
  */
 export function planUpgrade(collectionRoot: string, schemaDirectory: string): UpgradePlan {
