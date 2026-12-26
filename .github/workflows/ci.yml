@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DeveloPassion/TypedMarkSpecification
-          ref: 98b270623403fbf1eded5c6378113472e8bf292d
+          ref: 95d8fa7c20e50ef0c9dad5060b67d1edccea528f
           path: TypedMarkSpecification
 
       - name: Check out the example system
@@ -73,7 +73,7 @@ jobs:
           - line: "0.2"
             ref: 0.2.0
           - line: "0.3"
-            ref: 98b270623403fbf1eded5c6378113472e8bf292d
+            ref: 95d8fa7c20e50ef0c9dad5060b67d1edccea528f
     name: conformance (line ${{ matrix.line }})
     steps:
       - name: Check out tooling
