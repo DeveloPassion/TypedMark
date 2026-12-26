@@ -15,7 +15,9 @@ more, and one asks for less.
   to a derived field stops the plan.
 - **The order.** A written note gets its times first, then its date parts, then its
   expressions, because each of them can read the one before (`FDR-231`). Notes on the
-  other side of a relationship get the same.
+  other side of a relationship get the same. A title that comes from the name can change a
+  derived value, and that value can change the place, so the plan repeats the two until they
+  settle, and judges assigned values after that.
 - **The time of the write.** The same write refreshes a stored `updated_at` and each
   declared `now_on_write` field, and adds a declared one that is absent (`MN-303`,
   `FDR-69`). An explicit null stays (`MN-305`), a value from the caller is written as it
@@ -42,12 +44,15 @@ The plan lists these fields in `completed`, so a preview shows them.
   the case (DeveloPassion/TypedMarkSpecification#224).
 - The renamed note is written at the time of the rename, so its `updated_at` changes. A
   note that only gets a new spelling of a link keeps its `updated_at`: the link reaches
-  the same note as before. The same is true for a note that follows another one.
+  the same note as before. The same is true for a note that follows another one, except when
+  a derived value reads its new name. Then the note is written, and completed as each other.
 - A date part of a source that is no valid date stays as it is. `FDR-297` asks for null only
   when the source has no value, and the finding about the source comes first.
 - A generated value that would break its own field is not written (`FDR-65`).
 - An item of a list has no name, so the check of immutable values does not look inside
   lists of objects, and a time in such an item, or a missing one in an object, stays.
+- A time behind an alias or in a block stays old, and the plan names it in `notCompleted`.
+- An immutable value stays as a whole, also when it is an object with a time inside.
 - The moves of `update` change no value, so they refresh nothing.
 
 ## Canvases and bases

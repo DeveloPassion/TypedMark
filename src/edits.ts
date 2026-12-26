@@ -29,7 +29,19 @@ import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallbac
 import type { MaterializationRuntime } from "./materialization";
 import type { ValidationResult } from "./types";
 import { readCollectionModel } from "./validator";
-import { derivedChanges, immutableChange, isDerived, namesOldPlace, nestedValue, realChanges, withNested, writeTimes, type WriteTimes } from "./writer-values";
+import {
+  derivedChanges,
+  derivedConflicts,
+  derivedResults,
+  immutableChange,
+  isDerived,
+  namesOldPlace,
+  nestedValue,
+  realChanges,
+  withNested,
+  writeTimes,
+  type WriteTimes,
+} from "./writer-values";
 
 type Data = Record<string, unknown>;
 
@@ -329,6 +341,8 @@ export interface EditPlan {
   inverse: Array<{ path: string; field: string; added: string[]; removed: string[] }>;
   /** Fields that the write completes: derived values, and the time of the write, per written note (FDR-233, MN-303). */
   completed: Array<{ path: string; fields: string[] }>;
+  /** Times that stay old, because the text shows them behind an alias or in a block, per written note. */
+  notCompleted: Array<{ path: string; fields: string[] }>;
   /** Canvases and bases that still name the old place of a file that moves. */
   notRewritten: string[];
   files: Array<{ path: string; content: string }>;
@@ -548,6 +562,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     rewrites: [],
     inverse: [],
     completed: [],
+    notCompleted: [],
     notRewritten: [],
     files: [],
     removed: [],
@@ -624,6 +639,15 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     if (archived !== undefined) values.archived = archived;
     return values;
   };
+  /** The values that a derived field reads. The validator reads an unstored title without links, because no derived value depends on one (FDR-236). */
+  const readable = (managed: ManagedNote, place?: string): Data => {
+    const values = { ...valuesOf(managed) };
+    if (!Object.hasOwn(storedOf(managed), "title") && !Object.hasOwn(managed.fields.title ?? {}, "default_value")) {
+      const storage = model.schemas.get(managed.noteType)?.storage;
+      values.title = titleFallback(storage, place ?? managed.path, place === undefined ? managed.values : values, managed.fields, timezone);
+    }
+    return values;
+  };
   /**
    * Complete a note that this plan writes: the times first, because a date part can read one, then the derived fields.
    * `place` is the path after the change, when it is known. Before that, a title that comes from the name stays (NTS-192).
@@ -640,17 +664,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       }
       completions.set(managed.path, (own = { times, derived: {} }));
     }
-    const values = valuesOf(managed);
-    if (!Object.hasOwn(storedOf(managed), "title") && !Object.hasOwn(managed.fields.title ?? {}, "default_value"))
-      // The validator reads this title without links, because no derived value depends on one (FDR-236).
-      values.title = titleFallback(
-        model.schemas.get(managed.noteType)?.storage,
-        place ?? managed.path,
-        place === undefined ? managed.values : values,
-        managed.fields,
-        timezone,
-      );
-    for (const [field, value] of Object.entries(derivedChanges(managed.fields, storedOf(managed), values, timezone)))
+    own.derived = {};
+    for (const [field, value] of Object.entries(derivedChanges(managed.fields, storedOf(managed), readable(managed, place), timezone)))
       if (managed.path !== request.path || !Object.hasOwn(set, field)) own.derived[field] = value;
   };
   const keepsImmutable = (managed: ManagedNote) => {
@@ -673,15 +688,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   for (const path of writtenNotes) {
     const managed = noteAt(path)!;
     complete(managed, path === request.path ? request.renameTo : undefined);
-    keepsImmutable(managed);
   }
-  if (note && changesNote)
-    for (const [field, value] of Object.entries(derivedChanges(note.fields, storedOf(note), valuesOf(note), timezone)))
-      if (Object.hasOwn(set, field) && !(value === null && set[field] === undefined))
-        unresolved(
-          Object.hasOwn(note.fields[field]!, "from_date") ? "FDR-298" : "FDR-233",
-          `${field} is derived from other fields. Change those, and it follows`,
-        );
   const moves = new Map<string, string>();
   if (request.renameTo !== undefined && request.renameTo !== request.path) moves.set(request.path, request.renameTo);
   for (const { from, to } of request.alsoRename ?? []) moves.set(from, to);
@@ -726,7 +733,10 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const placed = editedInPlace && (conformed.get(note.path) === true || readsChange(note));
   if (placed) {
     const target = refiled(note, valuesOf(note));
-    if (target !== undefined && target !== note.path) moves.set(note.path, target);
+    if (target !== undefined && target !== note.path) {
+      moves.set(note.path, target);
+      if (completes) complete(note, target);
+    }
   }
   // A changed back-link files its note again when the storage reads it (ER-12).
   const refiling = new Set<string>(placed ? [request.path] : []);
@@ -777,18 +787,24 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   };
   // Dependents stored through a moved note follow it, until nothing else moves (ER-13).
   do {
-    for (let changed = true, rounds = 0; changed && rounds <= model.notes.length; rounds++) {
+    // A derived value can read the new name, and the place can read that value, so a small collection needs some rounds too.
+    for (let changed = true, rounds = 0; changed && rounds <= model.notes.length + 4; rounds++) {
       changed = false;
       for (const managed of model.notes) {
         if (requested.has(managed.path) || !(refiling.has(managed.path) || (managed.path !== request.path && conformed.get(managed.path)))) continue;
         const target = refiled(managed, valuesOf(managed));
         if (target !== undefined && target !== mapped(managed.path)) {
           moves.set(managed.path, target);
+          if (completes && writtenNotes.has(managed.path)) complete(managed, target);
           changed = true;
         }
       }
     }
   } while (carry());
+  for (const path of refiling) {
+    const target = requested.has(path) ? undefined : refiled(noteAt(path)!, valuesOf(noteAt(path)!));
+    if (target !== undefined && target !== mapped(path)) unresolved("ER-12", `${path}: its place depends on its own name, and does not settle`);
+  }
   plan.moves = [...moves].map(([from, to]) => ({ from, to }));
   plan.carried = [...assetMoves].map(([from, to]) => ({ from, to }));
   const hidden = [...leftFolders].flatMap((folder) =>
@@ -834,19 +850,22 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   for (const from of assetMoves.keys()) if (disk.forms(from).length > 1) unresolved("ER-14", severalFiles(from, disk.forms(from).length));
 
   // A title that comes from the name changes with the path, and so does what is derived from it.
-  if (completes)
+  if (!request.alsoRename)
     for (const path of new Set([...writtenNotes, ...plan.moves.map(({ from }) => from)])) {
       const managed = noteAt(path);
-      if (!managed) continue;
+      if (!managed || (request.before && path === request.path)) continue;
       if (!writtenNotes.has(path)) {
-        // A note that only follows another one is no repair of an old value, and no write when nothing follows from its new name.
-        const names = [path, mapped(path)].map((place) =>
-          titleFallback(model.schemas.get(managed.noteType)?.storage, place, managed.values, managed.fields, timezone),
-        );
-        if (Object.hasOwn(managed.stored, "title") || names[0] === names[1] || !Object.values(managed.fields).some(isDerived)) continue;
+        // A note that only follows another one is written when a derived value reads its new name.
+        if (!Object.values(managed.fields).some(isDerived)) continue;
+        const [old, next] = [path, mapped(path)].map((place) => derivedResults(managed.fields, readable(managed, place), timezone));
+        if (sameData(old, next)) continue;
       }
       complete(managed, mapped(path));
     }
+  // The final name is known now, so the assigned values can be judged.
+  for (const path of writtenNotes) keepsImmutable(noteAt(path)!);
+  if (note && changesNote)
+    for (const { rule, message } of derivedConflicts(note.fields, set, readable(note, mapped(note.path)), timezone)) unresolved(rule, message);
 
   const after: CollectionModel = {
     ...model,
@@ -944,12 +963,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       if (next !== value) changes[key] = next;
     }
     // A note archived only by a marker stays archived when it leaves every marker (ARC-12).
-    if (
-      managedNote?.values.archived === true &&
-      valuesOf(managedNote).archived === true &&
-      mapped(candidate.path) !== candidate.path &&
-      !Object.hasOwn(changes, "archived")
-    ) {
+    if (managedNote && valuesOf(managedNote).archived === true && mapped(candidate.path) !== candidate.path && !Object.hasOwn(changes, "archived")) {
       const storedAfter: Data = { ...managedNote.stored };
       for (const [key, value] of Object.entries(changes)) {
         if (value === undefined) delete storedAfter[key];
@@ -991,6 +1005,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       else content = next;
     }
     const completed = [...Object.keys({ ...completion?.times.fields, ...completion?.derived }), ...times];
+    const old = nested.map(({ path }) => path.join(".")).filter((name) => !times.has(name));
+    if (old.length) plan.notCompleted.push({ path: mapped(candidate.path), fields: old.sort() });
     if (completed.length) plan.completed.push({ path: mapped(candidate.path), fields: completed.sort() });
     if (rewrittenBody !== body) content = content.slice(0, content.length - body.length) + rewrittenBody;
     const target = mapped(candidate.path);

@@ -12,11 +12,11 @@ import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
 import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
 import { matchesNoteType } from "./reuse";
-import { inNoteFolder, namePart, resolveStoragePath } from "./storage";
+import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./storage";
 import type { Severity, ValidationResult } from "./types";
 import { sameData } from "./canonical";
 import { readCollectionModel, validateCollection } from "./validator";
-import { derivedChanges, immutableChange, isDerived, nestedValue, withNested, writeTimes } from "./writer-values";
+import { derivedChanges, derivedConflicts, immutableChange, isDerived, nestedValue, withNested, writeTimes } from "./writer-values";
 import type { MaterializationRuntime } from "./materialization";
 
 type Data = Record<string, unknown>;
@@ -253,27 +253,6 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   for (const [name, value] of Object.entries(times.fields)) if (!Object.hasOwn(given, name)) store(name, value);
   for (const { path: names, value } of times.nested)
     if (nestedValue(given, names) === undefined) store(names[0]!, withNested(stored[names[0]!], names.slice(1), value));
-  for (const [name, value] of Object.entries(derivedChanges(targetFields, stored, effective, timezone))) {
-    if (Object.hasOwn(given, name))
-      unresolved(Object.hasOwn(targetFields[name]!, "from_date") ? "FDR-298" : "FDR-233", `${name} is derived from other fields. Change those, and it follows`);
-    else store(name, value);
-  }
-  // The same date part is no loss. Another value stays in the preservation block (RT-4).
-  for (const name of Object.keys(preservedFields))
-    if (Object.hasOwn(targetFields[name] ?? {}, "from_date") && Object.hasOwn(stored, name) && sameData(stored[name], preservedFields[name])) {
-      delete preservedFields[name];
-      plan.preservedFields.splice(plan.preservedFields.indexOf(name), 1);
-      plan.carried.push(name);
-    }
-
-  // Preservation block (RT-13..RT-18).
-  const entry: PreservedEntry = { from: note.noteType };
-  if (Object.keys(preservedFields).length) entry.fields = { ...preservedFields };
-  if (sections.length) entry.sections = sections;
-  const remaining = entries.filter((existing) => Object.keys(existing.fields ?? {}).length || (existing.sections ?? []).length);
-  if (entry.fields || entry.sections) remaining.push(entry);
-  if (remaining.length) body = `${body.replace(/\n+$/u, "")}\n\n${preservationBlock(remaining)}`;
-
   // Target path (RT-9): a change moves the note and rewrites links through the edit planner.
   const storage = effective.archived === true && target.storage?.archive ? target.storage.archive : target.storage;
   const sourceSchema = model.schemas.get(note.noteType)!;
@@ -291,15 +270,47 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   // A field that admits other types can give a name another meaning.
   for (const { target: name, from, to: next } of redirectedLinks(model, note, model, converted))
     unresolved("ER-10", `The link to ${name} would go to ${next} instead of ${from}; give it the full path of the note, or another value`);
-  const resolved = resolveStoragePath(storage, effective, targetFields, timezone, source.name, linkedNotePath(model, converted), carried);
-  if ("failure" in resolved) {
-    unresolved(resolved.failure.rule, `Target path: ${resolved.failure.message}`);
-    return plan;
+  // A derived value can read the title that the new name gives, and the path can read that value.
+  let readable = effective;
+  for (let round = 0; ; round++) {
+    for (const [name, value] of Object.entries(derivedChanges(targetFields, stored, readable, timezone))) if (!Object.hasOwn(given, name)) store(name, value);
+    const resolved = resolveStoragePath(storage, effective, targetFields, timezone, source.name, linkedNotePath(model, converted), carried);
+    if ("failure" in resolved) {
+      unresolved(resolved.failure.rule, `Target path: ${resolved.failure.message}`);
+      return plan;
+    }
+    const settled = resolved.path === plan.targetPath && round > 0;
+    plan.targetPath = resolved.path;
+    if (settled) break;
+    if (round > 4) {
+      unresolved("RT-9", "Target path: it depends on the name of the note, and does not settle");
+      return plan;
+    }
+    if (!Object.hasOwn(stored, "title") && !Object.hasOwn(targetFields.title ?? {}, "default_value"))
+      readable = { ...effective, title: titleFallback(target.storage, resolved.path, effective, targetFields, timezone) };
   }
-  plan.targetPath = resolved.path;
+  for (const { rule, message } of derivedConflicts(targetFields, given, readable, timezone)) unresolved(rule, message);
+  // The same derived value is no loss. Another value stays in the preservation block (RT-4).
+  const derivedAgain = (name: string, value: unknown) =>
+    Object.hasOwn(targetFields, name) && isDerived(targetFields[name]) && Object.hasOwn(stored, name) && sameData(stored[name], value);
+  for (const [name, value] of Object.entries(preservedFields))
+    if (derivedAgain(name, value)) {
+      delete preservedFields[name];
+      plan.preservedFields.splice(plan.preservedFields.indexOf(name), 1);
+      plan.carried.push(name);
+    }
+  if (back >= 0) for (const [name, value] of Object.entries(entries[back]!.fields ?? {})) if (derivedAgain(name, value)) delete entries[back]!.fields![name];
+
+  // Preservation block (RT-13..RT-18).
+  const entry: PreservedEntry = { from: note.noteType };
+  if (Object.keys(preservedFields).length) entry.fields = { ...preservedFields };
+  if (sections.length) entry.sections = sections;
+  const remaining = entries.filter((existing) => Object.keys(existing.fields ?? {}).length || (existing.sections ?? []).length);
+  if (entry.fields || entry.sections) remaining.push(entry);
+  if (remaining.length) body = `${body.replace(/\n+$/u, "")}\n\n${preservationBlock(remaining)}`;
 
   plan.content = `---\n${stringify(frontmatter, { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
-  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, read, options.accept ?? [], unresolved);
+  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, read, options, unresolved);
   if (plan.unresolved.length) delete plan.content;
   return plan;
 }
@@ -330,7 +341,7 @@ function stageAndValidate(
   plan: RetypePlan,
   before: CollectionModel,
   read: string | undefined,
-  accept: string[],
+  { accept = [], runtime }: RetypeOptions,
   unresolved: (rule: string, message: string) => void,
 ) {
   const stage = mkdtempSync(join(tmpdir(), "typedmark-retype-"));
@@ -345,7 +356,7 @@ function stageAndValidate(
     writeFileSync(join(stage, forms[0]!), plan.content!);
     // A path change is an edit-planner rename of the re-typed note: dependents move and links are rewritten (RT-9, ER-7 to ER-14).
     // Without one, a link of another note can still need its full path, because the note has another type now (ER-10).
-    const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before });
+    const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before, runtime });
     for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
     // The copy has no links, so the collection itself shows what is at a target.
     const leaving = new Set([...edit.moves, ...edit.carried].map(({ from }) => from));

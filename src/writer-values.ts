@@ -1,3 +1,4 @@
+import { parse } from "yaml";
 import { sameData } from "./canonical";
 import { derivedValue } from "./expressions";
 import { equalFieldValues, isMapping, validateFieldValue, type FieldDefinition } from "./field-values";
@@ -17,23 +18,39 @@ export const realChanges = (stored: Data, set: Data): Data =>
   );
 
 /**
- * The derived fields whose stored value is not the one that `values` give (FDR-233, FDR-298).
- * An expression can read a date part, so the date parts come first (FDR-231). A value
- * without a result stays as it is, and the finding about its source says why (FDR-232).
+ * The value of each derived field that has a result. An expression can read a date part,
+ * so the date parts come first (FDR-231). A field without a result keeps what it has, and
+ * the finding about its source says why (FDR-232).
  */
-export function derivedChanges(fields: Fields, stored: Data, values: Data, timezone: string): Data {
-  const changes: Data = {};
-  const known = { ...values };
+export function derivedResults(fields: Fields, values: Data, timezone: string): Data {
+  const results: Data = {};
   for (const kind of ["from_date", "computed"])
     for (const [field, definition] of Object.entries(fields)) {
       if (!has(definition, kind)) continue;
-      const derived = derivedValue(field, fields, known, timezone);
-      if (!derived || "failure" in derived || derived.invalid) continue;
-      known[field] = derived.value;
-      if (has(stored, field) ? !equalFieldValues(stored[field], derived.value, { type: "any" }, timezone) : derived.value !== null)
-        changes[field] = derived.value;
+      const derived = derivedValue(field, fields, { ...values, ...results }, timezone);
+      if (derived && !("failure" in derived) && !derived.invalid) results[field] = derived.value;
     }
-  return changes;
+  return results;
+}
+const equalAny = (left: unknown, right: unknown, timezone: string) => equalFieldValues(left, right, { type: "any" }, timezone);
+
+/** The derived fields whose stored value is not the one that `values` give (FDR-233, FDR-298). */
+export const derivedChanges = (fields: Fields, stored: Data, values: Data, timezone: string): Data =>
+  Object.fromEntries(
+    Object.entries(derivedResults(fields, values, timezone)).filter(([field, value]) =>
+      has(stored, field) ? !equalAny(stored[field], value, timezone) : value !== null,
+    ),
+  );
+
+/** The assignments that give a derived field another value than its own, or a value when it can have none. */
+export function derivedConflicts(fields: Fields, given: Data, values: Data, timezone: string): Array<{ rule: string; message: string }> {
+  const results = derivedResults(fields, values, timezone);
+  return Object.entries(given).flatMap(([field, value]) => {
+    if (!has(fields, field) || !isDerived(fields[field])) return [];
+    const result = has(results, field) ? results[field] : null;
+    if (concrete(value) || concrete(result) ? equalAny(value, result, timezone) : true) return [];
+    return [{ rule: has(fields[field], "from_date") ? "FDR-298" : "FDR-233", message: `${field} is derived from other fields. Change those, and it follows` }];
+  });
 }
 
 export interface WriteTimes {
@@ -50,6 +67,8 @@ export function writeTimes(fields: Fields, declared: Data, stored: Data, timezon
   const visit = (definitions: Fields, own: Data, parents: string[]) => {
     for (const [field, definition] of Object.entries(definitions)) {
       const value = has(own, field) ? own[field] : undefined;
+      // An immutable value, with all that is in it, stays (FDR-98).
+      if (definition.immutable === true && concrete(value)) continue;
       if (definition.generated === "now_on_write") {
         if (!concrete(value) && (parents.length || value === null || !has(declared, field))) continue;
         const next = generate(definition, timezone, runtime);
@@ -98,22 +117,26 @@ export function immutableChange(fields: Fields, stored: Data, next: Data, timezo
   return find(fields, stored, next, "");
 }
 
-/** Every text in a canvas. A base, or a canvas that is not JSON, gives the texts between its quotes. */
+/** Every text in a canvas or a base. A file that cannot be read as data is one text. */
 function textsOf(path: string, text: string): string[] {
-  if (/\.canvas$/iu.test(path))
-    try {
-      const texts: string[] = [];
-      const collect = (value: unknown): void => {
-        if (typeof value === "string") texts.push(value);
-        else if (value !== null && typeof value === "object") Object.values(value).forEach(collect);
-      };
-      collect(JSON.parse(text));
-      return texts;
-    } catch {
-      // Read it as text.
-    }
-  return [text, ...[...text.matchAll(/"([^"\r\n]*)"|'([^'\r\n]*)'/gu)].map((match) => match[1] ?? match[2] ?? "")];
+  const texts: string[] = [];
+  const collect = (value: unknown): void => {
+    if (typeof value === "string") texts.push(value);
+    else if (value !== null && typeof value === "object") Object.values(value).forEach(collect);
+  };
+  try {
+    collect(/\.canvas$/iu.test(path) ? JSON.parse(text) : parse(text, { version: "1.2", logLevel: "silent" }));
+    return texts;
+  } catch {
+    return [text];
+  }
 }
+/** The strings in an expression of a base, and whether each one is the name of a file or the target of a link. */
+const literals = (expression: string) =>
+  [...expression.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/gu)].map((match) => ({
+    value: (match[1] ?? match[2] ?? "").replace(/\\(.)/gu, "$1"),
+    name: /(?:\bfile\.(?:name|basename)\s*[!=]=\s*|\b(?:link|hasLink|file)\(\s*)$/u.test(expression.slice(0, match.index)),
+  }));
 
 /**
  * Whether a canvas or a base names one of the moved files by its old path, or by a
@@ -137,8 +160,8 @@ export function namesOldPlace(
     if (old !== next) names.add(old!).add(old!.replace(/\.md$/u, ""));
   }
   const isBase = !/\.canvas$/iu.test(path);
-  const named = (value: string) => {
-    if (paths.has(value) || (isBase && names.has(value))) return true;
+  const named = (value: string, name = false) => {
+    if (paths.has(value) || (name && names.has(value))) return true;
     for (let at = value.indexOf("/"); at >= 0; at = value.indexOf("/", at + 1))
       if (paths.has(value.slice(at + 1)) && folder.endsWith(`/${value.slice(0, at + 1)}`)) return true;
     return false;
@@ -150,7 +173,9 @@ export function namesOldPlace(
   };
   return textsOf(path, text).some(
     (value) =>
-      named(spelled(value)) || (value.includes("[") && value.includes("](") ? linksOf(value) : wikilinks(value)).some((raw) => left(parseNoteLink(raw))),
+      named(spelled(value)) ||
+      (isBase && literals(value).some((literal) => named(spelled(literal.value), literal.name))) ||
+      (value.includes("[") && value.includes("](") ? linksOf(value) : wikilinks(value)).some((raw) => left(parseNoteLink(raw))),
   );
 }
 const wikilinks = (text: string) => [...text.matchAll(/\[\[[^[\]]+\]\]/gu)].map(([raw]) => raw);
