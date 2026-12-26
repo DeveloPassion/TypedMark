@@ -447,7 +447,9 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
       }
       if (definition.type !== "link" || definition.format !== "note_link") return;
       attempt(() => {
-        const candidate = typeof value === "string" ? inspectNoteLink(value) : undefined;
+        // A value of another type is a finding of the field (FDR-19).
+        if (typeof value !== "string") return;
+        const candidate = inspectNoteLink(value);
         if (candidate?.kind === "invalid") throw candidate.error;
         if (candidate?.kind !== "parsed" || candidate.link.embed) throw new NoteLinkError("NL-7", "A note-link field stores one non-embed internal link");
         record(candidate.link, kind, present ? definition.targets : undefined, present && definition.validate_exists, true, kind ? field : undefined);

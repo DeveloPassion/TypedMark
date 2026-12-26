@@ -204,6 +204,30 @@ export function resolveSchemas(input: ResolveInput): ResolvedSchemas {
     result.sources.set(name, sources);
   };
 
+  /** The types whose `extends` chain returns to them. A schema of another version line ends the chain, because its meaning is unknown. */
+  const loops = (): Set<string> => {
+    const found = new Set<string>();
+    const seen = new Set<string>();
+    for (const start of input.schemas.keys()) {
+      const chain = new Map<string, number>();
+      let name: string | undefined = start;
+      while (name !== undefined && !seen.has(name)) {
+        const local = input.schemas.get(name);
+        if (!local || !String(local.specification_version).startsWith("0.1.")) break;
+        seen.add(name);
+        chain.set(name, chain.size);
+        name = local.extends;
+      }
+      if (name !== undefined && chain.has(name)) for (const [member, index] of chain) if (index >= chain.get(name)!) found.add(member);
+    }
+    return found;
+  };
+  let looping: Set<string> | undefined;
+  const inLoop = (name: string) => {
+    looping ??= loops();
+    return looping.has(name);
+  };
+
   // Iterative parent-first traversal: no call-stack limit or repeated replay of
   // a full ancestor chain. Each local contribution is composed once.
   for (const start of input.schemas.keys()) {
@@ -238,7 +262,8 @@ export function resolveSchemas(input: ResolveInput): ResolvedSchemas {
         mark(name, result.issues.get(local.extends)!);
         break;
       }
-      if (!parent || parent.abstract !== true) {
+      // A loop is the error, also when a concrete type is part of it (CR-115).
+      if ((!parent || parent.abstract !== true) && !inLoop(name)) {
         problem(name, "NTS-36", `Parent ${local.extends} does not resolve to an abstract schema`);
         break;
       }

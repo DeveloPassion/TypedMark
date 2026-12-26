@@ -15,7 +15,6 @@ const NOT_SHOWN: Record<string, string[]> = {
   "another check reports the case first": ["CM-301", "FDR-7", "FDR-29", "FDR-142", "FND-71", "NTS-47"],
   "it needs a collection that changes during the read": ["CM-305"],
   "it needs two folder names that some file systems cannot keep apart": ["CM-24"],
-  "the text and the validator do not agree yet (TypedMarkSpecification 216)": ["FDR-22", "FDR-24", "RHT-163", "RHT-185", "RHT-190"],
 };
 
 /** The rule identifiers in the modules that validation and queries load. Comments do not count. */

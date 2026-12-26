@@ -57,42 +57,52 @@ export function parseBodyRegions(body: string, kind: Kind) {
   const failures: RegionFailure[] = [];
   const open: Array<{ line: number; descriptor?: { id?: unknown } }> = [];
   const ids = new Set<string>();
+  const enclosing = new Set<string>();
   const rule = rules[kind];
   const startPattern = new RegExp(`^ {0,3}<!-- typedmark:${kind} (\\{.*\\}) -->(?![\\s\\S])`, "u");
   const endPattern = new RegExp(`^ {0,3}<!-- /typedmark:${kind} -->(?![\\s\\S])`, "u");
+  // Marker text elsewhere in a line is ordinary text, such as an example in a sentence.
+  const markerPattern = new RegExp(`^ *<!-- (/?)typedmark:${kind}(?= |-->|$)`, "u");
   let used = false;
   const fail = (rule: string, message: string, id?: unknown) =>
     failures.push({ rule, message, ...(typeof id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) ? { id } : {}) });
   for (let line = 0; line < lines.length; line++) {
     if (excluded.has(line)) continue;
     const text = lines[line]!;
-    if (text.includes(`<!-- typedmark:${kind}`)) {
+    const role = markerPattern.exec(text)?.[1];
+    if (role === "") {
       used = true;
-      if (open.length) fail(rule.nested, `${kind} regions cannot be nested`, kind === "template-region" ? open.at(-1)?.descriptor?.id : undefined);
+      // One result for the nested marker; the regions around it are only not usable.
+      const nested = open.length > 0;
+      for (const { descriptor } of nested ? open : []) if (typeof descriptor?.id === "string") enclosing.add(descriptor.id);
+      const nest = (id?: unknown) => nested && fail(rule.nested, `${kind} regions cannot be nested`, kind === "template-region" ? id : undefined);
       const entry: { line: number; descriptor?: { id?: unknown } } = { line };
       open.push(entry);
       const marker = startPattern.exec(text);
       if (!marker) {
+        nest();
         fail(rule.start, `Invalid ${kind} start marker`);
         continue;
       }
       if (marker[1]!.includes("--")) {
+        nest();
         fail(rule.hyphen, "Region descriptor contains a double hyphen");
         continue;
       }
       try {
         entry.descriptor = JSON.parse(marker[1]!);
       } catch {
+        nest();
         fail(rule.start, "Region descriptor is not a JSON object");
         continue;
       }
       const id = entry.descriptor?.id;
-      if (kind === "template-region" && open.length > 1) fail(rule.nested, `${kind} regions cannot be nested`, id);
+      nest(id);
       if (typeof id === "string") {
         if (ids.has(id)) fail(rule.duplicate, "Duplicate region identifier", id);
         ids.add(id);
       }
-    } else if (text.includes(`<!-- /typedmark:${kind}`)) {
+    } else if (role === "/") {
       used = true;
       const entry = open.pop();
       if (!endPattern.test(text)) fail(rule.end, `Invalid ${kind} closing marker`, kind === "template-region" ? entry?.descriptor?.id : undefined);
@@ -109,5 +119,5 @@ export function parseBodyRegions(body: string, kind: Kind) {
     fail(rule.unmatchedStart, "Region start marker has no closing marker", entry.descriptor?.id);
     ranges.push({ line: entry.line, endLine: lines.length });
   }
-  return { used, regions, ranges, failures };
+  return { used, regions, ranges, failures, enclosing };
 }

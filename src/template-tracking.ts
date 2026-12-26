@@ -69,7 +69,7 @@ export function validateTemplateTracking(model: CollectionModel, registry: Schem
     const enrolled = Object.hasOwn(document.stored, "template_regions");
     declaration(document, parsed.used || enrolled);
     const regions = new Map<string, string>();
-    const invalid = new Set(parsed.failures.flatMap((failure) => (failure.id ? [failure.id] : [])));
+    const invalid = new Set([...parsed.enclosing, ...parsed.failures.flatMap((failure) => (failure.id ? [failure.id] : []))]);
     if (!enabled) return { regions, invalid, valid: false, used: parsed.used };
     if (!String(version).startsWith("0.1.")) {
       if (parsed.used || enrolled) {
@@ -137,11 +137,12 @@ export function validateTemplateTracking(model: CollectionModel, registry: Schem
       finding(document.path, "CR-88", "Tracking state requires an enrolled managed note with valid frontmatter");
       continue;
     }
+    // One marker that cannot be read makes the regions of the file unreliable (RHT-220).
+    if (!note.valid) continue;
     if (!enrolled) {
       for (const id of note.regions.keys()) finding(document.path, "RHT-211", "Region marker requires a baseline receipt", id);
       continue;
     }
-    if (!note.valid) continue;
     const issue = model.schemaIssues?.get(type!);
     if (issue?.kind === "unavailable") {
       incomplete = true;

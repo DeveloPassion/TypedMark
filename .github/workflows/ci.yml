@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DeveloPassion/TypedMarkSpecification
-          ref: fc696a0ee72a98ff9ae66c311a1011f3793b943a
+          ref: f9d3c61bb70eb0d5f7fed3d01b7f6fa7d9dd0e80
           path: TypedMarkSpecification
 
       - name: Check out the example system

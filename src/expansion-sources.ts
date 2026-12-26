@@ -19,6 +19,16 @@ export class ExpansionError extends Error {
   }
 }
 
+/** An invalid schema makes a source fail as a source (RHT-163), not as a query. */
+function requireSource(model: CollectionModel, type: string): void {
+  try {
+    requireSchemaModel(model, type);
+  } catch (error) {
+    if (error instanceof QueryError && !error.unavailable) throw new ExpansionError("RHT-163", error.message);
+    throw error;
+  }
+}
+
 export function expansionValues(value: unknown, definition?: FieldDefinition): string[] {
   if (value === null || value === undefined) return [];
   const scalar = (value: unknown, definition?: FieldDefinition): string => {
@@ -63,7 +73,7 @@ export function validatePendingSource(
   if (source.kind === "relationship") {
     for (const type of source.target_note_types ?? []) {
       if (!model.schemas.has(type)) throw new ExpansionError("RHT-170", `Unknown relationship filter type ${type}`);
-      requireSchemaModel(model, type);
+      requireSource(model, type);
     }
   }
   if (!["query", "dataset", "view"].includes(source.kind)) return true;
@@ -95,7 +105,7 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
   const fieldValues = (document: CollectionNote, field: string, rule: string): string[] => {
     const note = notes.get(document.path);
     if (note) {
-      requireSchemaModel(model, note.noteType);
+      requireSource(model, note.noteType);
       if (!Object.hasOwn(note.fields, field)) throw new ExpansionError(rule, `Undeclared source field ${field}`);
     }
     return expansionValues(Object.hasOwn(document.stored, field) ? document.stored[field] : undefined, note?.fields[field]);
@@ -118,10 +128,10 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
     if (source.kind === "relationship") {
       const note = notes.get(document.path);
       if (!note) throw new ExpansionError("RHT-125", "Relationship sources require a managed note");
-      requireSchemaModel(model, note.noteType);
+      requireSource(model, note.noteType);
       for (const type of source.target_note_types ?? []) {
         if (!model.schemas.has(type)) throw new ExpansionError("RHT-170", `Unknown relationship filter type ${type}`);
-        requireSchemaModel(model, type);
+        requireSource(model, type);
       }
       graph ??= buildRelationshipGraph(model, (actual, requested) => matchesNoteType(model.schemas, actual, requested));
       // A link that resolves to nothing gives no relationship (RHT-34), so it leaves the other targets in place.
@@ -151,7 +161,7 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
         selected = selected.filter((target) => source.target_note_types.some((type: string) => matchesNoteType(model.schemas, target.noteType, type)));
       selected.sort((a, b) => compareUnicodeCodePoints(a.path, b.path));
       return selected.flatMap((target) => {
-        requireSchemaModel(model, target.noteType);
+        requireSource(model, target.noteType);
         return source.field === undefined ? [relationshipLink(target.path)] : fieldValues(target, source.field, "RHT-173");
       });
     }
