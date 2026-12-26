@@ -688,3 +688,9 @@ or nothing and keeps every target inside the collection. It adds no golden vecto
 writers are outside the vector contract. The corpus still reports 165 discovered, 163 passed
 and 55 queries passed, with the two precondition skips. See
 [decision 068](../../docs/decisions/068-safe-writes.md).
+The edition 0.1.2 increment (specification `f9d3c61`, adapter `c64e20b`) gives one finding
+for one defect and adds a golden vector for each new case. A rename can also change only
+the case of a name, which no vector covers, because writers are outside the vector contract.
+The corpus reports 168 discovered, 166 passed and 55 queries passed, with the two
+precondition skips. See [decision 069](../../docs/decisions/069-one-finding-for-a-defect.md)
+and [decision 068](../../docs/decisions/068-safe-writes.md).

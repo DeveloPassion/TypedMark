@@ -1,8 +1,8 @@
 {
-  "specification_revision": "fc696a0ee72a98ff9ae66c311a1011f3793b943a",
-  "adapter_revision": "bb5296ed6a86cad44f1c13dd495fc956ba55e518",
-  "started_at": "2026-12-25T23:41:57.504Z",
-  "finished_at": "2026-12-25T23:44:05.580Z",
+  "specification_revision": "f9d3c61bb70eb0d5f7fed3d01b7f6fa7d9dd0e80",
+  "adapter_revision": "c64e20b364f8b200705a96d571fc1db22a6d77c1",
+  "started_at": "2026-12-26T08:35:00.838Z",
+  "finished_at": "2026-12-26T08:36:08.515Z",
   "capabilities": {
     "core": {
       "0.1": "0.1.0"
@@ -26,9 +26,9 @@
     }
   },
   "summary": {
-    "discovered": 165,
-    "executed": 163,
-    "passed": 163,
+    "discovered": 168,
+    "executed": 166,
+    "passed": 166,
     "failed": 0,
     "skipped": 2,
     "changed": 0
@@ -2387,6 +2387,72 @@
       }
     },
     {
+      "name": "expansion-target-schema-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:expressions": "0.1.0",
+          "typedmark:expansion": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:expansion": "0.1.0",
+          "typedmark:expressions": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/broken.md",
+            "rule_id": "FDR-195",
+            "message": "size: Field minimum exceeds maximum"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Broken/Item.md",
+            "rule_id": "RHT-163",
+            "message": "CM-308: size: Field minimum exceeds maximum",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "Pages/Linked note with an invalid schema.md",
+            "rule_id": "RHT-163",
+            "message": "size: Field minimum exceeds maximum",
+            "expansion": "source"
+          },
+          {
+            "code": "invalid_expansion",
+            "severity": "error",
+            "path": "People/Bo.md",
+            "rule_id": "RHT-163",
+            "message": "size: Field minimum exceeds maximum",
+            "expansion": "source"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
       "name": "explicit-type-property-set-valid",
       "status": "passed",
       "collection_changed": false,
@@ -4534,6 +4600,117 @@
         },
         "valid": true,
         "results": []
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "overlapping-rules-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:reuse": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/loop-concrete.md",
+            "rule_id": "NTS-37",
+            "message": "Schema inheritance is cyclic",
+            "note_type": "loop-concrete"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/mixed-a.md",
+            "rule_id": "NTS-37",
+            "message": "Schema inheritance is cyclic",
+            "note_type": "mixed-a"
+          },
+          {
+            "code": "invalid_note_type_schema",
+            "severity": "error",
+            "path": ".typedmark/schemas/mixed-b.md",
+            "rule_id": "NTS-37",
+            "message": "Schema inheritance is cyclic",
+            "note_type": "mixed-b"
+          },
+          {
+            "code": "invalid_note_link",
+            "severity": "error",
+            "path": "Samples/Empty link.md",
+            "rule_id": "NL-7",
+            "message": "NL-7: A note-link field stores one non-embed internal link",
+            "note_type": "sample",
+            "field": "target"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Samples/Empty tag.md",
+            "rule_id": "FDR-22",
+            "message": "labels must not contain an empty tag",
+            "note_type": "sample",
+            "field": "labels"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Samples/Hash tag.md",
+            "rule_id": "FDR-24",
+            "message": "labels must not contain a leading # in #home",
+            "note_type": "sample",
+            "field": "labels"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Samples/Number link.md",
+            "rule_id": "FDR-19",
+            "message": "target must satisfy the link value contract",
+            "note_type": "sample",
+            "field": "target"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Samples/Only a hash.md",
+            "rule_id": "FDR-24",
+            "message": "labels must not contain a leading # in #",
+            "note_type": "sample",
+            "field": "labels"
+          },
+          {
+            "code": "invalid_field_value",
+            "severity": "error",
+            "path": "Samples/Two bad tags.md",
+            "rule_id": "FDR-24",
+            "message": "labels must not contain a leading # in #home",
+            "note_type": "sample",
+            "field": "labels"
+          }
+        ]
       },
       "requested_extensions": {
         "typedmark:template-tracking": "0.1.0",
@@ -8036,6 +8213,61 @@
             "path": "Guides/Text after start marker.md",
             "rule_id": "RHT-181",
             "message": "Invalid template-region start marker"
+          }
+        ]
+      },
+      "requested_extensions": {
+        "typedmark:template-tracking": "0.1.0",
+        "typedmark:authoring": "0.1.0",
+        "typedmark:automation": "0.1.0",
+        "typedmark:expansion": "0.1.0",
+        "typedmark:expressions": "0.1.0",
+        "typedmark:reuse": "0.1.0",
+        "typedmark:queries": "0.1.0",
+        "typedmark:views": "0.1.0",
+        "typedmark:items": "0.1.0",
+        "typedmark:archive-markers": "0.1.0",
+        "typedmark:systems": "0.1.0"
+      }
+    },
+    {
+      "name": "template-region-nesting-invalid",
+      "status": "passed",
+      "collection_changed": false,
+      "differences": [],
+      "actual_report": {
+        "specification_version": "0.1.0",
+        "mode": "instantiated_collection",
+        "evaluation": "complete",
+        "required_extensions": {
+          "typedmark:template-tracking": "0.1.0"
+        },
+        "evaluated_extensions": {
+          "typedmark:template-tracking": "0.1.0"
+        },
+        "valid": false,
+        "results": [
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Double hyphen.md",
+            "rule_id": "RHT-185",
+            "message": "Region descriptor contains a double hyphen"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Nested.md",
+            "rule_id": "RHT-190",
+            "message": "template-region regions cannot be nested",
+            "template_region": "aside"
+          },
+          {
+            "code": "invalid_template_region",
+            "severity": "error",
+            "path": "Guides/Text before start marker.md",
+            "rule_id": "RHT-188",
+            "message": "Region closing marker has no start"
           }
         ]
       },
