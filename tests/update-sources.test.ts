@@ -154,7 +154,7 @@ test("a collection of line 0.1 stops at the template of a replaced schema, and l
   const next = release("second", { files: { [PERSON]: type("person", [EMAIL]) } }, ["{op: add_field, note_type: person, field: email}"]);
   const root = await composed([first, second]);
   const before = snapshot(root);
-  const way = "specification 0.2.0 leaves that template out, so raise the collection to 0.3.0 with the upgrade command first";
+  const way = "specification 0.2.0 leaves that template out, so raise the collection to 0.4.0 with the upgrade command first";
   expect(problems(plan(root, second, next, [first]))).toBe(
     `SCE-56 The type person comes from second, but its template ${template} comes from first; ${way}; settle it with --replace`,
   );

@@ -84,7 +84,7 @@ for (const kind of kinds) {
     });
   });
 
-  test.each(["0.4.0", "9.0.0"])(`${kind} unsupported version %s is not evaluated as a known shape`, (version) => {
+  test.each(["0.5.0", "9.0.0"])(`${kind} unsupported version %s is not evaluated as a known shape`, (version) => {
     const { root, path } = collection(kind, version);
     const report = run(root);
     expect(report).toMatchObject({ valid: false, evaluation: "incomplete" });

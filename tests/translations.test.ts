@@ -243,9 +243,9 @@ test("upgrade raises the translation files of an earlier line with the rest", as
   const root = await composed([source("garden", "Tâche"), source("meetings", "Réunion")]);
   write(root, `${TRANSLATIONS}/0-mine.md`, OWN.replace("0.3.0", "0.2.0"));
   const plan = planUpgrade(root, schemaDirectory);
-  expect(plan).toMatchObject({ to: "0.3.0", unresolved: [] });
+  expect(plan).toMatchObject({ to: "0.4.0", unresolved: [] });
   applyUpgrade(root, plan);
-  expect(readFileSync(join(root, `${TRANSLATIONS}/0-mine.md`), "utf8")).toContain("specification_version: 0.3.0");
+  expect(readFileSync(join(root, `${TRANSLATIONS}/0-mine.md`), "utf8")).toContain("specification_version: 0.4.0");
 });
 
 test("a release that drops the declaration leaves it for a file of the user in a folder of another case", async () => {

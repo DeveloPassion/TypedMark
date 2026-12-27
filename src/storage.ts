@@ -25,6 +25,21 @@ type Resolution = { path: string } | { failure: ValueFailure };
 type Parts = { folder: string; prefix: string; name: string; suffix: string };
 const formats = new Set(["YYYY", "MM", "DD", "YYYY-MM", "YYYY-MM-DD", "Q", "WW", "GGGG"]);
 const linkFormats = new Set(["name", "folder"]);
+// The part before the first dot names a device, also with spaces at its end (NTS-200).
+const DEVICE = /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/iu;
+/** The text as a name that every system can hold, in the steps of the safe-name table (NTS-200). */
+export function safeName(text: string): string {
+  const name = text
+    .normalize("NFC")
+    .replace(/\p{Cc}/gu, " ")
+    .replaceAll(": ", " - ")
+    .replace(/[:/\\|]/gu, "-")
+    .replace(/[`?*"<>#^[\]]/gu, "")
+    .replace(/ +/gu, " ")
+    .replace(/^[ .]+|[ .]+$/gu, "")
+    .normalize("NFC");
+  return DEVICE.test(name) ? `_${name}` : name;
+}
 /** Resolves a note-link field value to the collection-relative path of a managed note (NTS-184). */
 export type LinkedNotePath = (field: string, value: unknown) => string | undefined;
 // Marks a folder segment left empty by `{field:folder}` for a root-level note (NTS-185).
@@ -36,18 +51,21 @@ export function usesLinkedNotes(storage: StorageDefinition | StoragePatterns | u
   return branches.some((branch) => patterns(branch).some((pattern) => /\{[a-z][a-z0-9_]*:(?:name|folder)\}/u.test(pattern)));
 }
 
-function reference(token: string, fields?: Fields, position = 0): Reference | ValueFailure {
+function reference(token: string, fields?: Fields, position = 0, safe = true): Reference | ValueFailure {
   const [field = "", format] = token.split(":");
   if (field.includes(".")) return { rule: "NTS-125", message: "Storage placeholders cannot traverse nested fields" };
   if (!/^[a-z][a-z0-9_]*(?::[^:{}]+)?(?![\s\S])/u.test(token)) return { rule: "NTS-117", message: "Invalid storage placeholder" };
-  if (format !== undefined && !formats.has(format) && !linkFormats.has(format)) return { rule: "NTS-127", message: `Unknown storage format ${format}` };
+  if (format !== undefined && !formats.has(format) && !linkFormats.has(format) && !(safe && format === "safe"))
+    return { rule: "NTS-127", message: `Unknown storage format ${format}` };
   if (format === "folder" && position !== 0) return { rule: "NTS-185", message: "A :folder placeholder can only appear in folder_pattern" };
   if (!fields) return { field, format };
   const definition = Object.hasOwn(fields, field) ? fields[field] : undefined;
   if (!definition) return { rule: "NTS-124", message: `Unknown storage field ${field}` };
   if (["list", "tags", "object", "any"].includes(definition.type)) return { rule: "NTS-132", message: `Storage field ${field} is not an eligible scalar` };
   const linkField = definition.type === "link" && definition.format === "note_link";
-  if (format !== undefined && (linkFormats.has(format) ? !linkField : !["date", "datetime"].includes(definition.type))) {
+  const fits = (name: string) =>
+    name === "safe" ? definition.type === "text" : linkFormats.has(name) ? linkField : ["date", "datetime"].includes(definition.type);
+  if (format !== undefined && !fits(format)) {
     return { rule: "NTS-127", message: `Invalid storage format for ${field}` };
   }
   return { field, format };
@@ -64,12 +82,13 @@ export const storageFields = (storage: StoragePatterns): string[] =>
 // Shape checks run first. Omit fields for an abstract contribution's intrinsic
 // syntax check; resolve references against each concrete schema after composition.
 // Both branches are checked even when there are no notes or archived notes.
-export function validateStorageDefinition(storage: StorageDefinition, fields?: Fields): ValueFailure[] {
+// `safe` says whether the line of the type has the safe format.
+export function validateStorageDefinition(storage: StorageDefinition, fields?: Fields, safe = true): ValueFailure[] {
   const failures: ValueFailure[] = [];
   for (const branch of [storage, ...(storage.archive ? [storage.archive] : [])]) {
     for (const [position, pattern] of patterns(branch).entries())
       for (const match of pattern.matchAll(/\{([^{}]*)\}/gu)) {
-        const parsed = reference(match[1]!, fields, position);
+        const parsed = reference(match[1]!, fields, position, safe);
         if ("rule" in parsed) failures.push(parsed);
       }
     if (branch.note_name_regex !== undefined) {
@@ -146,6 +165,11 @@ function resolveParts(
       if (!["string", "number", "boolean"].includes(typeof value)) {
         failure = { rule: "NTS-129", message: `Storage field ${parsed.field} has no scalar value` };
         return "";
+      }
+      if (parsed.format === "safe") {
+        const name = safeName(String(value));
+        if (!name) failure = { rule: "NTS-201", message: `Nothing is left of ${parsed.field} in a safe name` };
+        return name;
       }
       if (parsed.format && validateFieldValue(value, { type: definition.type }, timezone)) {
         failure = { rule: "NTS-128", message: `Cannot extract date components from ${parsed.field}` };

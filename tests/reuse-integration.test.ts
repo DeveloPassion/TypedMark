@@ -89,7 +89,7 @@ test.each(["parent", "property-set"])("unsupported %s versions block dependent q
   const root = collection();
   const path = source === "parent" ? ".typedmark/schemas/base.md" : ".typedmark/property-sets/shared.md";
   const data = source === "parent" ? { abstract: true, future_key: true } : { property_set: "shared", frontmatter: {}, future_key: true };
-  write(root, path, { ...version, ...data, specification_version: "0.4.0" });
+  write(root, path, { ...version, ...data, specification_version: "0.5.0" });
   const loaded = model(root);
   expect(loaded.report).toMatchObject({ evaluation: "incomplete", valid: false });
   expect(loaded.report.results).toContainEqual(expect.objectContaining({ code: "unsupported_specification_version", path }));
@@ -98,7 +98,7 @@ test.each(["parent", "property-set"])("unsupported %s versions block dependent q
     evaluateQuery(loaded, { ...query, note_types: ["note"] });
     throw new Error("Expected query to be unavailable");
   } catch (error) {
-    expect(error).toMatchObject({ unavailable: { specificationVersion: "0.4.0", path } });
+    expect(error).toMatchObject({ unavailable: { specificationVersion: "0.5.0", path } });
   }
 });
 
@@ -166,7 +166,7 @@ test("abstract target expansion exposes overlapping relationship kinds", () => {
 
 test("inbound relationship queries leave out a source whose type cannot be interpreted (CM-619)", () => {
   const root = collection();
-  write(root, ".typedmark/schemas/future.md", { ...version, specification_version: "0.4.0", future_key: true });
+  write(root, ".typedmark/schemas/future.md", { ...version, specification_version: "0.5.0", future_key: true });
   write(root, "Notes/Future.md", { note_type: "future" }, "[[A]]");
   const loaded = model(root);
   const result = evaluateQuery(loaded, {

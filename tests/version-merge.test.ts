@@ -34,5 +34,5 @@ test("a file declares its own version, and a template that of its queries", () =
   expect(declaredVersion(Buffer.from(marker("0.1.2")))).toBe("0.1.2");
   expect(declaredVersion(Buffer.from("Text.\n"))).toBeUndefined();
   expect(highestVersion(["0.1.2", "0.10.0", "0.2.0"])).toBe("0.10.0");
-  expect(["0.1.0", "0.1.2", "0.2.0", "0.2.1", "0.3.0", "1.0.0"].map(followsLine02)).toEqual([false, false, true, true, true, false]);
+  expect(["0.1.0", "0.1.2", "0.2.0", "0.2.1", "0.3.0", "0.4.0", "1.0.0"].map(followsLine02)).toEqual([false, false, true, true, true, true, false]);
 });

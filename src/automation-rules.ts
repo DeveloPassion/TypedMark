@@ -42,6 +42,8 @@ function patternAccepts(path: string, folder: string, prefix: string, namePatter
     WW: "(?:0[1-9]|[1-4][0-9]|5[0-3])",
     "YYYY-MM": "[0-9]{4}-(?:0[1-9]|1[0-2])",
     "YYYY-MM-DD": "[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])",
+    // Every safe name is a non-empty segment (NTS-200, NTS-201).
+    safe: "[^/\\\\\\p{Cc}]+",
     // Linked-note placeholders: a name segment, or zero or more folder segments (NTS-184).
     name: "[^/\\\\\\p{Cc}]+",
     folder: "(?:[^/\\\\\\p{Cc}]+(?:/[^/\\\\\\p{Cc}]+)*)?",

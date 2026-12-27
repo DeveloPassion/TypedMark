@@ -54,7 +54,7 @@ successful Core-only result. Validation runs are read-only; the vector runner
 also hashes every input file before and after evaluation.
 
 Reports identify the implemented version used for evaluation: the declared one, the
-highest implemented version of its line for a newer one, and `0.3.0` for an unsupported or
+highest implemented version of its line for a newer one, and `0.4.0` for an unsupported or
 malformed one. A newer
 compatible root remains best-effort/incomplete; an unsupported root prevents
 child interpretation and querying even when its diagnostic is suppressed.
@@ -272,13 +272,15 @@ Every writer keeps the name that a note has on the disk, in NFC or NFD: see the 
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
-The tooling implements three specification lines: `0.1` up to `0.1.2`, `0.2` up to
-`0.2.0`, and `0.3` up to `0.3.0`, which has the rules of `0.2`. A collection can hold
+The tooling implements four specification lines: `0.1` up to `0.1.2`, `0.2` up to
+`0.2.0`, `0.3` up to `0.3.0`, which has the rules of `0.2`, and `0.4` up to `0.4.0`. A collection can hold
 artifacts of several lines, and the version of each artifact decides which rules apply to
-it. `upgrade` raises the versions of a collection or a system to `0.3.0`, changes nothing
+it. `upgrade` raises the versions of a collection or a system to `0.4.0`, changes nothing
 else, and stops when the collection would get a new error. Use the JSON Schemas of
-edition `0.3.0` for every line. See the [line 0.2 decision](docs/decisions/071-line-0.2.md)
+edition `0.4.0` for every line. See the [line 0.2 decision](docs/decisions/071-line-0.2.md)
 and the [translations decision](docs/decisions/073-translations.md).
+A type of line `0.4` can file its notes under `{title:safe}`, which gives `Dune: Part Two`
+the name `Dune - Part Two.md`. See the [safe-names decision](docs/decisions/075-safe-names.md).
 Relationships now have four kinds (`belongs_to`, `related_to`, `contains`,
 `depends_on`), one field per kind and target type, optional `inverse` fields
 whose one-sided links are `inverse_mismatch` warnings, and acyclic dependencies.
@@ -354,7 +356,7 @@ To make a French translation file:
 
    ```yaml
    ---
-   specification_version: 0.3.0
+   specification_version: 0.4.0
    translation: my-fr
    locale: fr
    texts:

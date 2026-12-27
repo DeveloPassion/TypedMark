@@ -2,6 +2,7 @@ import { validateFieldDefinition } from "./field-definitions";
 import type { FieldDefinition, ValueFailure } from "./field-values";
 import { matchesNoteType } from "./reuse";
 import { aliasValueFailure, noteFieldDefinitions } from "./collection-model";
+import { followsLine04 } from "./specification-lines";
 import { validateStorageDefinition } from "./storage";
 import { RELATIONSHIP_KINDS } from "./types";
 
@@ -82,6 +83,9 @@ export function validateReusableBlocks(schema: Data, schemas: Map<string, Data>,
   const capture = schema.headings?.capture_h2;
   if (typeof capture === "string" && ![...required, ...optional].includes(capture.normalize("NFC")))
     fail("RHT-302", `capture_h2 ${capture} is not a declared H2 heading`);
-  if (schema.storage) failures.push(...validateStorageDefinition(schema.storage, schema.abstract ? undefined : noteFieldDefinitions(schema)));
+  if (schema.storage)
+    failures.push(
+      ...validateStorageDefinition(schema.storage, schema.abstract ? undefined : noteFieldDefinitions(schema), followsLine04(schema.specification_version)),
+    );
   return failures;
 }

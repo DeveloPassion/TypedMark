@@ -47,12 +47,12 @@ test.each(["0.1.99", "0.1.9007199254740993"])("newer root %s reports the evaluat
   expect(readFileSync(join(root, "typedmark.md"))).toEqual(before);
 });
 
-test.each(["0.0.9", "0.4.0", "9.0.0"])("unsupported root %s never claims child interpretation", (version) => {
+test.each(["0.0.9", "0.5.0", "9.0.0"])("unsupported root %s never claims child interpretation", (version) => {
   const root = collection({ specification_version: version, extensions: { "typedmark:reuse": "0.1.0" } });
   const report = run(root);
   expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
   expect(report).toMatchObject({
-    specification_version: "0.3.0",
+    specification_version: "0.4.0",
     evaluation: "incomplete",
     valid: false,
     required_extensions: { "typedmark:reuse": "0.1.0" },
@@ -83,7 +83,7 @@ test.each(["0.1.bad", "9.bad", "0.1.00", "0.1.0\n", "0.1.0+build", null, ["0.1.1
   "malformed root %j cannot become the report edition or an unsupported-version claim",
   ({ version }) => {
     const report = run(collection({ specification_version: version }));
-    expect(report).toMatchObject({ specification_version: "0.3.0", evaluation: "complete", valid: false });
+    expect(report).toMatchObject({ specification_version: "0.4.0", evaluation: "complete", valid: false });
     expect(report.results).toEqual([expect.objectContaining({ code: "invalid_collection_configuration" })]);
     expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
   },
@@ -121,7 +121,7 @@ test.each(["missing", "unparseable"])("%s root configuration still emits a suppo
   if (kind === "missing") rmSync(join(root, "typedmark.md"));
   else writeFileSync(join(root, "typedmark.md"), "---\nname: [\n---\n");
   const report = run(root);
-  expect(report).toMatchObject({ specification_version: "0.3.0", valid: false });
+  expect(report).toMatchObject({ specification_version: "0.4.0", valid: false });
   expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
 });
 

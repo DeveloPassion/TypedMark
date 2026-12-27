@@ -153,7 +153,7 @@ test("an invalid receipt does not hide drift for another structurally valid iden
 
 test("unavailable schema versions and missing explicit templates never become removal drift", () => {
   const root = collection();
-  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.4.0", future_key: true });
+  write(root, ".typedmark/schemas/note.md", { ...version, specification_version: "0.5.0", future_key: true });
   const unsupported = run(root);
   expect(unsupported.evaluation).toBe("incomplete");
   expect(unsupported.evaluated_extensions).not.toHaveProperty("typedmark:template-tracking");
