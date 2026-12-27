@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { storageAccepts } from "../src/automation-rules";
 import { planEdit } from "../src/edits";
+import { computedFailures } from "../src/expressions";
 import type { FieldDefinition } from "../src/field-values";
 import { checkStoragePath, resolveStoragePath, safeName, validateStorageDefinition } from "../src/storage";
+import { validateCollection } from "../src/validator";
 
 const fields: Record<string, FieldDefinition> = {
   title: { type: "text" },
@@ -110,4 +112,36 @@ test("an edit of the title files the note under its new safe name, and its links
   });
   // The note stays, and the validator reports NTS-201, as it reports NTS-133 for {title}.
   expect(nothing.moves).toEqual([]);
+});
+
+test("an edit does not use the format in a type of an older line, also when it inherits it", () => {
+  const old = mkdtempSync(join(root, "old-"));
+  const schemas = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
+  const write = (path: string, content: string) => {
+    mkdirSync(dirname(join(old, path)), { recursive: true });
+    writeFileSync(join(old, path), content);
+  };
+  const storage = 'storage: {folder_pattern: Topics, note_name_pattern: "{title:safe}"}\n';
+  write("typedmark.md", "---\nspecification_version: 0.4.0\nname: old\ndescription: Lines.\nextensions: {typedmark:reuse: 0.1.0}\n---\n");
+  write(".typedmark/schemas/older.md", `---\nspecification_version: 0.3.0\ndescription: Older.\n${storage}---\n`);
+  write(".typedmark/schemas/newer.md", `---\nspecification_version: 0.4.0\ndescription: Newer.\n${storage}---\n`);
+  write(".typedmark/schemas/base.md", `---\nspecification_version: 0.4.0\nabstract: true\ndescription: Base.\n${storage}---\n`);
+  write(".typedmark/schemas/child.md", "---\nspecification_version: 0.3.0\ndescription: Child.\nextends: base\n---\n");
+  for (const type of ["older", "newer", "child"]) write(`Topics/${type}.md`, `---\nnote_type: ${type}\ntitle: ${type}\n---\n`);
+  const moves = (type: string) => planEdit(old, schemas, { path: `Topics/${type}.md`, set: { title: "a/b" } }).moves.map(({ to }) => to);
+  expect(moves("newer")).toEqual(["Topics/a-b.md"]);
+  expect(moves("older")).toEqual([]);
+  expect(moves("child")).toEqual([]);
+  const report = validateCollection({ collectionRoot: old, schemaDirectory: schemas });
+  expect(report.results.filter(({ rule_id }) => rule_id === "NTS-127").map(({ path }) => path)).toEqual([
+    ".typedmark/schemas/child.md",
+    ".typedmark/schemas/older.md",
+  ]);
+});
+
+test("a date part has no result of its own when its source is not valid (FDR-299)", () => {
+  const dated = { day: { type: "date" }, week: { type: "text", from_date: { field: "day", part: "WW" } } };
+  const rules = (day: string) => computedFailures(dated, { day, week: "52" }, { day, week: "52" }, "UTC").map(({ rule }) => rule);
+  expect(rules("2026-13-45")).toEqual([]);
+  expect(rules("2026-01-08")).toEqual(["FDR-298"]);
 });

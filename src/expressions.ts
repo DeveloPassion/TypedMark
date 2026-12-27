@@ -147,7 +147,9 @@ export function computedFailures(fields: Data, stored: Data, values: Data, timez
   const failures: ComputedFailure[] = [];
   for (const [field, definition] of Object.entries(fields))
     if (Object.hasOwn(definition, "from_date") && Object.hasOwn(stored, field)) {
-      const { value } = derivedValue(field, fields, values, timezone) as { value: unknown };
+      const { value, invalid } = derivedValue(field, fields, values, timezone) as { value: unknown; invalid?: true };
+      // Only the source has a result when its value is not valid (FDR-299).
+      if (invalid) continue;
       if (!equalFieldValues(stored[field], value, { type: "any" }, timezone))
         failures.push({
           field,

@@ -25,7 +25,8 @@ import {
 } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { matchesNoteType } from "./reuse";
-import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback } from "./storage";
+import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
+import { followsLine04 } from "./specification-lines";
 import type { MaterializationRuntime } from "./materialization";
 import type { ValidationResult } from "./types";
 import { readCollectionModel } from "./validator";
@@ -700,7 +701,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const refiled = (managed: ManagedNote, values: Data, follow = mapped): string | undefined => {
     const schema = model.schemas.get(managed.noteType);
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
-    if (!storage) return undefined;
+    // A format that the line of the type does not have gives no path (NTS-127).
+    if (!storage || validateStorageDefinition(storage, undefined, followsLine04(schema?.specification_version)).length) return undefined;
     const before = reading(managed);
     const after = values === managed.values ? before : reading({ ...managed, stored: storedOf(managed) });
     const linked = (field: string, value: unknown) => {

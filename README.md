@@ -3,7 +3,7 @@
 TypedMark tooling for the open [TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification).
 
 The current package provides a read-only semantic validation adapter for the
-`0.1.x`, `0.2.x` and `0.3.x` compatibility lines. JSON Schema checks are loaded from a local
+`0.1.x` to `0.4.x` compatibility lines. JSON Schema checks are loaded from a local
 TypedMarkSpecification checkout so the prose and schema repository remains the
 source of truth.
 
@@ -38,7 +38,7 @@ bun run validate update <collection-directory> --from <old-system-directory> --t
 # Plan adding a system to a collection that exists; add --write to apply
 bun run validate add <collection-directory> --system <system-directory> --schemas <specification-schema-directory>
 
-# Plan raising a collection or a system from specification 0.1 or 0.2 to 0.3; add --write to apply
+# Plan raising a collection or a system from an earlier line of the specification to 0.4; add --write to apply
 bun run validate upgrade <collection-or-system> --schemas <specification-schema-directory>
 
 # List what a translation file of a language still needs

@@ -146,7 +146,7 @@ function markdownFiles(root: string, folder = ""): string[] {
 }
 
 /**
- * Plan the move of a collection or a system from line 0.1 or 0.2 to the newest line. No
+ * Plan the move of a collection or a system from an earlier line to the newest one. No
  * artifact changes its shape between them, so only the version values change, and every other
  * byte stays. Nothing is written here.
  */

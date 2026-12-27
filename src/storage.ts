@@ -51,11 +51,12 @@ export function usesLinkedNotes(storage: StorageDefinition | StoragePatterns | u
   return branches.some((branch) => patterns(branch).some((pattern) => /\{[a-z][a-z0-9_]*:(?:name|folder)\}/u.test(pattern)));
 }
 
-function reference(token: string, fields?: Fields, position = 0, safe = true): Reference | ValueFailure {
+function reference(token: string, fields: Fields | undefined, position: number, safe: boolean): Reference | ValueFailure {
   const [field = "", format] = token.split(":");
   if (field.includes(".")) return { rule: "NTS-125", message: "Storage placeholders cannot traverse nested fields" };
   if (!/^[a-z][a-z0-9_]*(?::[^:{}]+)?(?![\s\S])/u.test(token)) return { rule: "NTS-117", message: "Invalid storage placeholder" };
-  if (format !== undefined && !formats.has(format) && !linkFormats.has(format) && !(safe && format === "safe"))
+  if (format === "safe" && !safe) return { rule: "NTS-127", message: "The storage format safe needs a note type of specification line 0.4" };
+  if (format !== undefined && !formats.has(format) && !linkFormats.has(format) && format !== "safe")
     return { rule: "NTS-127", message: `Unknown storage format ${format}` };
   if (format === "folder" && position !== 0) return { rule: "NTS-185", message: "A :folder placeholder can only appear in folder_pattern" };
   if (!fields) return { field, format };
@@ -83,7 +84,7 @@ export const storageFields = (storage: StoragePatterns): string[] =>
 // syntax check; resolve references against each concrete schema after composition.
 // Both branches are checked even when there are no notes or archived notes.
 // `safe` says whether the line of the type has the safe format.
-export function validateStorageDefinition(storage: StorageDefinition, fields?: Fields, safe = true): ValueFailure[] {
+export function validateStorageDefinition(storage: StorageDefinition, fields: Fields | undefined, safe: boolean): ValueFailure[] {
   const failures: ValueFailure[] = [];
   for (const branch of [storage, ...(storage.archive ? [storage.archive] : [])]) {
     for (const [position, pattern] of patterns(branch).entries())
@@ -140,7 +141,8 @@ function resolveParts(
   const resolved = patterns(storage).map((pattern, position) =>
     pattern.replace(/\{([^{}]*)\}/gu, (_match, token: string) => {
       if (failure) return "";
-      const parsed = reference(token, fields, position);
+      // A caller that writes first checks that the line of the type has each format.
+      const parsed = reference(token, fields, position, true);
       if ("rule" in parsed) {
         failure = parsed;
         return "";
