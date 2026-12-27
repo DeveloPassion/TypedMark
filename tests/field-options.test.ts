@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stringify } from "yaml";
 import { planEdit } from "../src/edits";
-import { parseValue } from "../src/exact-integers";
+import { parseUntyped, parseValue } from "../src/exact-integers";
 import { planRetype } from "../src/retype";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -147,4 +147,59 @@ test("retype reads the values by the target type (#107)", () => {
   const { code, out } = run("retype", "N/A.md", "--to", "two", "--set", "n=007", "--write");
   expect([code, JSON.parse(out).written]).toEqual([0, true]);
   expect(readFileSync(join(root, "N/A.md"), "utf8")).toContain('n: "007"\n');
+});
+
+test("a field without a known type takes only a text that YAML reads as the same one", () => {
+  for (const text of ["Plan", " Plan ", "it's", '"Plan # 2"', '"5"', "", "null", "~", "\u00a0x"])
+    expect(parseUntyped(text)).toBe(parseValue(text, { type: "text" }) as string);
+  for (const text of ["Plan # 2", "# 1", "Call: Ana", "007", "5", "true", "[a]", "[[Link]]", '"a" # b', '"open', "a\nb"])
+    expect(parseUntyped(text)).toBeUndefined();
+});
+
+test("a no-break space is a character of the text, and the spaces and tabs around it are not", () => {
+  for (const text of ["\u00a0x\u00a0", "\u00a0", "\u2028x", '"a"\u00a0']) expect(parseValue(` \t${text}\t `, { type: "text" })).toBe(text);
+});
+
+const broken: Array<[string, string, string]> = [
+  ["an unknown key", "description: T.", "description: T.\ncolour: 1"],
+  ["a newer line", "specification_version: 0.4.0", "specification_version: 0.9.0"],
+  ["another field with a wrong type", "type: integer", "type: colour"],
+];
+test.each(broken)("edit does not guess what a text means when the type of the note has %s", (_, from, to) => {
+  const schema = join(root, ".typedmark/schemas/one.md");
+  writeFileSync(schema, readFileSync(schema, "utf8").replace(from, to));
+  const before = readFileSync(join(root, "N/A.md"), "utf8");
+  for (const text of ["Plan # 2", "# 1", "Call: Ana", "007"]) {
+    const { code, out } = run("edit", "N/A.md", "--set", `t=${text}`, "--write");
+    const { written, unresolved } = JSON.parse(out);
+    expect({ text, code, written, count: unresolved.length }).toEqual({ text, code: 1, written: false, count: 1 });
+    expect(unresolved[0].message).toContain("the type one cannot be used: ");
+    expect(unresolved[0].message).toContain(`t=${JSON.stringify(text)}`);
+  }
+  expect(readFileSync(join(root, "N/A.md"), "utf8")).toBe(before);
+  expect(run("edit", "N/A.md", "--set", 't="Plan # 2"', "--write").code).toBe(0);
+  expect(readFileSync(join(root, "N/A.md"), "utf8")).toContain('t: "Plan # 2"\n');
+});
+
+test("each command refuses an unclear text for a field that the type does not declare", () => {
+  for (const call of calls.slice(1)) {
+    const { code, out } = run(...call, "--set", "x=Plan # 2");
+    expect([call[0], code]).toEqual([call[0]!, 1]);
+    expect(JSON.parse(out).unresolved[0].message).toContain("does not declare it");
+  }
+  expect(run("create", "one", "--name", "B", "--set", "x=Plan # 2").code).toBe(1);
+});
+
+test("a new type in the same edit gives the types of the fields", () => {
+  const schema = join(root, ".typedmark/schemas/two.md");
+  writeFileSync(schema, readFileSync(schema, "utf8").replace("  t:\n", "  only_new:\n"));
+  const { code, out } = run("edit", "N/A.md", "--set", "only_new=Plan # 2", "--set", "note_type=two", "--write");
+  expect([code, JSON.parse(out).written]).toEqual([0, true]);
+  expect(readFileSync(join(root, "N/A.md"), "utf8")).toContain('only_new: "Plan # 2"\n');
+  // The old type has `t` and the new one does not.
+  writeFileSync(join(root, "N/A.md"), "---\nnote_type: one\n---\n");
+  const old = run("edit", "N/A.md", "--set", "t=Plan # 2", "--set", "note_type=two");
+  expect(JSON.parse(old.out).unresolved[0].message).toContain("the type two does not declare it");
+  expect(JSON.parse(run("retype", "N/A.md", "--to", "two", "--set", "t=Plan # 2").out).unresolved[0].message).toContain("the type two does not declare it");
+  expect(JSON.parse(run("edit", "N/A.md", "--set", "x=Plan # 2", "--set", "note_type=nope").out).unresolved[0].message).toContain("no type nope");
 });

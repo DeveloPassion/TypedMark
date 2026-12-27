@@ -28,6 +28,7 @@ import {
   roundingIssues,
   withNested,
   writeTimes,
+  unclearIssues,
   type GivenValues,
 } from "./writer-values";
 import type { MaterializationRuntime } from "./materialization";
@@ -138,8 +139,8 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   const target = model.schemas.get(to);
-  const given = givenValues(options.values, target && noteFieldDefinitions(target));
-  plan.unresolved.push(...roundingIssues(given));
+  const { values: given, unclear } = givenValues(options.values, target && noteFieldDefinitions(target));
+  plan.unresolved.push(...roundingIssues(given), ...unclearIssues(unclear, model, to));
   if (!note) unresolved("RT-1", `${notePath} is not a managed note`);
   if (!target || target.abstract || model.schemaIssues?.has(to)) unresolved("RT-1", `${to} is not a valid concrete note type`);
   if (!note || !target || plan.unresolved.length) return plan;

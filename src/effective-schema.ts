@@ -1,5 +1,5 @@
 import { InputError } from "./errors";
-import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
+import { noteFieldDefinitions, refuseConfiguration, type CollectionModel } from "./collection-model";
 import { readStableCollection } from "./snapshot";
 import { DEFAULT_SEVERITIES, readCollectionModel } from "./validator";
 
@@ -13,6 +13,7 @@ export class EffectiveSchemaError extends InputError {}
  * effective values only (ES-3), fields with the layer that last declared them (ES-5, ES-6).
  */
 export function exportEffectiveSchema(model: CollectionModel, type: string): Data {
+  refuseConfiguration(model);
   const schema = model.schemas.get(type);
   if (!schema || schema.abstract || model.schemaIssues?.has(type)) throw new EffectiveSchemaError(`${type} is not a valid concrete note type`);
   const origins = model.fieldOrigins?.get(type) ?? {};

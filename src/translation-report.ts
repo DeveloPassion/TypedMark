@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import type { CollectionModel } from "./collection-model";
+import { refuseConfiguration, type CollectionModel } from "./collection-model";
 import { InputError } from "./errors";
 import { parseMarkdown } from "./frontmatter";
 import { namesOnDisk } from "./names-on-disk";
@@ -35,7 +35,7 @@ export function usableTranslations(model: CollectionModel): { artifacts: Transla
 /** What a translation file of one language still needs, and what it no longer needs. */
 export function reportTranslations(collectionRoot: string, schemaDirectory: string, language: string): TranslationReport {
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
-  if (model.configurationIssue) throw new InputError(model.configurationIssue);
+  refuseConfiguration(model);
   const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
   const metadata = namesOnDisk(collectionRoot).forms(declared, "folder")[0]!;
   const { artifacts, problems } = usableTranslations(model);

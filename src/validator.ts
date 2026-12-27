@@ -30,7 +30,7 @@ import { pathsOfSeveralFiles } from "./names-on-disk";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 import { readStableCollection } from "./snapshot";
 import { validateViews } from "./views";
-import { exactData, holdsRounded } from "./exact-integers";
+import { digitTexts, mayLoseDigits } from "./exact-integers";
 import { readTranslations, TRANSLATIONS } from "./translations";
 import { resolveSchemas, type FieldOrigin, type SchemaIssue } from "./reuse";
 import { conditionFailures, matchesFrontmatterPredicates, validateConditions } from "./conditions";
@@ -562,12 +562,15 @@ export function readCollectionModel(
     const notePath = name.normalize("NFC");
     let document;
     let bodyLine = 1;
+    let longNumbers = false;
     const bytes = read(name);
     try {
       document = parseMarkdown(bytes, { preserveBodyLineEndings: true });
       // The body is the file's tail, so its first line follows every line before it (ITM-10).
       const lines = (text: string) => text.split(/\r\n|\r|\n/u).length;
-      bodyLine = lines(new TextDecoder().decode(bytes)) - lines(document.body) + 1;
+      const text = new TextDecoder().decode(bytes);
+      bodyLine = lines(text) - lines(document.body) + 1;
+      longNumbers = document.hasFrontmatter && mayLoseDigits(text.slice(0, text.length - document.body.length));
     } catch (error) {
       add(results, config, "invalid_note_frontmatter", notePath, frontmatterFailureRule(error, "MN-118"), errorMessage(error));
       documents.push({
@@ -591,7 +594,7 @@ export function readCollectionModel(
       hasFrontmatter: document.hasFrontmatter,
       frontmatterValid: true,
       candidates,
-      ...(holdsRounded(document.data) ? { exact: exactData(parseMarkdownWithNodes(bytes).frontmatter!) as Data } : {}),
+      ...(longNumbers ? { exact: digitTexts(parseMarkdownWithNodes(bytes).frontmatter!) as Data } : {}),
     });
     if (!association.matched) continue;
     if (!candidates.length || !schemas.has(candidates[0]!)) {
@@ -1069,6 +1072,9 @@ function validateHeadings(path: string, body: string, title: unknown, headings: 
   }
 }
 
+/** The message about a value that a note shares with an earlier one. Only the later note has the finding. */
+export const duplicateOf = (field: string, path: string): string => `${field} duplicates ${path}`;
+
 function validateUniqueness(notes: ManagedNote[], schemas: Map<string, Data>, config: Data, results: ValidationResult[]) {
   type Policy = { collection: boolean; types: Set<string> };
   type Entry = { note: ManagedNote; value: unknown; definition: FieldDefinition };
@@ -1108,7 +1114,7 @@ function validateUniqueness(notes: ManagedNote[], schemas: Map<string, Data>, co
     for (const entry of group.entries) {
       if (first && compare(first, entry) === 0) {
         const rule = group.field === "id" ? "MN-48" : group.collection ? "FDR-84" : "FDR-83";
-        add(results, config, "duplicate_unique_value", entry.note.path, rule, `${group.field} duplicates ${first.note.path}`, {
+        add(results, config, "duplicate_unique_value", entry.note.path, rule, duplicateOf(group.field, first.note.path), {
           note_type: entry.note.noteType,
           field: group.field,
         });
@@ -1171,7 +1177,7 @@ function withPlanned(root: string, found: string[], planned: PlannedFiles | unde
 
 type Association = { matched: false } | { matched: true; candidate: unknown };
 
-function candidateTypes(association: Association): string[] {
+export function candidateTypes(association: Association): string[] {
   return association.matched && typeof association.candidate === "string" ? [association.candidate] : [];
 }
 
@@ -1213,7 +1219,7 @@ function validateMappingDeclarations(config: Data, schemas: Map<string, Data>) {
   return failures;
 }
 
-function selectNoteType(config: Data, path: string, frontmatter: Data, hasFrontmatter: boolean): Association {
+export function selectNoteType(config: Data, path: string, frontmatter: Data, hasFrontmatter: boolean): Association {
   path = path.normalize("NFC");
   const mappings = Array.isArray(config.note_type_mappings) ? config.note_type_mappings : [{ kind: "frontmatter_field", field: "note_type" }];
   for (const mapping of mappings) {

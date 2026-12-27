@@ -20,7 +20,7 @@ import { serializeMarkdown } from "./system";
 import { deriveStarter, resolveTemplate } from "./templates";
 import type { ValidationResult } from "./types";
 import { noteFieldDefinitions, readCollectionModel } from "./validator";
-import { derivedChanges, derivedConflicts, givenValues, isDerived, type GivenValues } from "./writer-values";
+import { derivedChanges, derivedConflicts, givenValues, isDerived, unclearIssues, type GivenValues } from "./writer-values";
 
 type Data = Record<string, any>;
 type Fields = Record<string, FieldDefinition>;
@@ -85,10 +85,11 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const registry = new SchemaRegistry(schemaDirectory);
   const before = readCollectionModel({ collectionRoot, schemaDirectory }, { registry });
   const type = before.schemas.get(noteType);
-  const values = givenValues(request.values, type && (noteFieldDefinitions(type) as Fields));
+  const { values, unclear } = givenValues(request.values, type && (noteFieldDefinitions(type) as Fields));
   const given: Data = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   const refused = refusals(before, noteType, given, name);
   if (refused.length) return refuse(...refused);
+  if (unclear.length) return refuse(...unclearIssues(unclear, before, noteType));
   if (name !== undefined && /[/\\\p{Cc}]/u.test(name)) {
     const message = `The name ${JSON.stringify(name)} cannot be the name of a file`;
     plan.needs.name = nameNeed(message, before.schemas.get(noteType)!.storage);

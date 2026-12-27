@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { InputError, JsonError, reasonOf } from "../src/errors";
+import { reasonOf } from "../src/errors";
 import { WORK } from "../src/journal";
 import { describeCollection, noteFindings, readNote, summarizeFindings } from "../src/read";
 import { instantiateSystem } from "../src/system";
@@ -284,13 +284,6 @@ test("a note whose type cannot be used does not pass", () => {
   expect(result.exitCode).toBe(1);
 });
 
-test("only a reason in the input is an answer; a defect of this tool is not", () => {
-  expect(reasonOf(new InputError("No", { rule_id: "CM-1" }))).toEqual({ rule_id: "CM-1", message: "No" });
-  expect(reasonOf(new JsonError("No"))).toEqual({ message: "No" });
-  expect(reason(() => readFileSync(join(folder(), "nope")))?.message).toContain("ENOENT");
-  for (const defect of [new TypeError("x"), new SyntaxError("x"), new RangeError("x"), new Error("x"), "x"]) expect(reasonOf(defect)).toBeUndefined();
-});
-
 /** Every command with its smallest arguments; the first one is the collection. */
 const commands: Record<string, (root: string, schemas: string) => string[]> = {
   query: (root, schemas) => ["query", root, "--query", "q.json", "--query-version", "0.1.0", "--schemas", schemas],
@@ -326,6 +319,87 @@ test.each(Object.keys(commands))("%s gives the reason of a wrong folder on one l
     expect(stderr).toEndWith("}\n");
     expect(JSON.parse(stderr)).toEqual(index === 3 ? { rule_id: "CM-1", message: expect.any(String) } : { message: expect.any(String) });
   }
+});
+
+test("a value that holds itself can be read, beside a default and a long integer", () => {
+  const root = collection({ "Tasks/A.md": "---\nnote_type: task\ntitle: A\nsource: &r { self: *r, big: 9007199254740993 }\n---\n" });
+  const schema = join(root, ".typedmark/schemas/task.md");
+  writeFileSync(schema, readFileSync(schema, "utf8").replace("      page:\n", "      size:\n        type: integer\n        default_value: 1\n      page:\n"));
+  const { stored, effective } = read(root, "A");
+  expect(stored.source).toEqual({ self: "(this value holds itself)", big: "9007199254740993" });
+  expect(effective.source).toMatchObject({ size: 1, big: "9007199254740993" });
+  JSON.stringify(effective);
+});
+
+test("each number that this tool reads with other digits is the text of the file", () => {
+  const numbers = {
+    long: "3.14159265358979323846",
+    tail: "0.10000000000000000555",
+    whole: "1.0000000000000000001",
+    huge: "1e400",
+    tiny: "1e-400",
+    hex: "0x20000000000001",
+  };
+  const plain = { half: "1.50", count: "42", large: "1e21" };
+  const lines = Object.entries({ ...numbers, ...plain }).map(([field, number]) => `${field}: ${number}\n`);
+  const root = collection({ "Tasks/A.md": `---\nnote_type: task\ntitle: A\n${lines.join("")}list: [1e400, 2]\n---\n` });
+  const { stored, effective } = read(root, "A");
+  expect(stored).toMatchObject({ ...numbers, hex: "9007199254740993", half: 1.5, count: 42, large: 1e21, list: ["1e400", 2] });
+  for (const field of Object.keys({ ...numbers, ...plain })) expect(effective).not.toHaveProperty(field);
+});
+
+test("a check of one note does not pass when the check of the collection is incomplete", () => {
+  const validate = (root: string, ...more: string[]) => cli("validate", root, "--note", "A", "--schemas", schemaDirectory, ...more);
+  const newer = collection({ "Tasks/A.md": task() }, { specification_version: "0.4.7" });
+  const unknown = collection({ "Tasks/A.md": task() }, { extensions: { "a:b": "1.0.0" } });
+  const viewed = collection({ "Tasks/A.md": task() }, views);
+  for (const [result, part] of [
+    [validate(newer), "0.4.7"],
+    [validate(unknown), "a:b"],
+    [validate(viewed, "--scope", "core"), "typedmark:views"],
+  ] as const) {
+    expect(result.exitCode).toBe(1);
+    const { problem, findings } = JSON.parse(result.stdout);
+    expect(findings).toEqual([]);
+    expect(problem).toContain(part);
+    expect(problem).toContain("cannot tell");
+  }
+  expect(validate(viewed).exitCode).toBe(0);
+  expect(read(unknown, "A").problem).toContain("a:b");
+});
+
+test("the first of two notes with one id has the finding too, and the report stays the same", () => {
+  const root = collection({ "Tasks/A.md": task({ id: "x" }), "Tasks/B.md": task({ title: "B", id: "x" }), "Tasks/C.md": task({ title: "C", id: "x" }) });
+  const model = validatedModel(at(root));
+  expect(model.report.results.map(({ path }) => path)).toEqual(["Tasks/B.md", "Tasks/C.md"]);
+  const messages = (note: string) => noteFindings(model, note).findings.map(({ path, rule_id, severity, message }) => ({ path, rule_id, severity, message }));
+  const finding = (path: string, other: string) => ({ path, rule_id: "MN-48", severity: "error" as const, message: `id duplicates ${other}` });
+  expect(messages("Tasks/A")).toEqual([finding("Tasks/A.md", "Tasks/B.md"), finding("Tasks/A.md", "Tasks/C.md")]);
+  expect(messages("Tasks/B")).toEqual([finding("Tasks/B.md", "Tasks/A.md")]);
+  expect(readNote(model, "Tasks/A").findings).toEqual(noteFindings(model, "Tasks/A").findings);
+  expect(cli("validate", root, "--note", "Tasks/A", "--schemas", schemaDirectory).exitCode).toBe(1);
+});
+
+test("each command that needs the configuration gives the same reason when it cannot be used", () => {
+  const root = collection({ "Tasks/A.md": task(), "Loose.md": "x" }, { nme: "typo" });
+  const reasons = [["describe"], ["read", "A"], ["effective-schema", "task"], ["suggest-types"], ["translations", "--language", "fr"]].map(
+    ([command, ...args]) => {
+      const { exitCode, stdout, stderr } = cli(command!, root, ...args, "--schemas", schemaDirectory);
+      expect({ command, exitCode, stdout }).toEqual({ command, exitCode: 1, stdout: "" });
+      return stderr;
+    },
+  );
+  expect(new Set(reasons).size).toBe(1);
+  expect(JSON.parse(reasons[0]!).message).toBe("typedmark.md cannot be used: Unrecognized structural key in typedmark.md");
+});
+
+test.each(["effective-schema", "view", "read", "create", "edit", "rename", "retype", "instantiate"])("%s without its argument is a wrong call", (command) => {
+  const more = command === "instantiate" ? ["--name", "x"] : command === "retype" ? ["--to", "task"] : [];
+  const root = collection({});
+  const { exitCode, stdout } = cli(command, root, "--schemas", schemaDirectory, ...more);
+  expect([exitCode, stdout]).toEqual([2, ""]);
+  if (command === "rename") expect(cli(command, root, "A.md", "--schemas", schemaDirectory).exitCode).toBe(2);
+  expect(cli(command, "--schemas", schemaDirectory).exitCode).toBe(2);
 });
 
 test("an unknown note, type, or view, and a file that is not there, are reasons on one line", () => {

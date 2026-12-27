@@ -1,3 +1,4 @@
+import { InputError } from "./errors";
 import type { FieldDefinition, ValueFailure } from "./field-values";
 import type { ValidationReport, ValidationResult } from "./types";
 import type { FieldOrigin, SchemaIssue, SchemaSource } from "./reuse";
@@ -8,7 +9,7 @@ type Data = Record<string, any>;
 export interface CollectionNote {
   path: string;
   stored: Data;
-  /** The stored values with each digit of their integers, when `stored` has a rounded one (#101). */
+  /** The stored values with a text for each number that has other digits in the file, when there can be one (#101). */
   exact?: Data;
   body: string;
   /** The digest of the file as the model read it, on each document. */
@@ -113,4 +114,11 @@ export function aliasValueFailure(value: unknown): ValueFailure | undefined {
   }
   if (normalized.some((alias) => /[/\\#^|\r\n]/u.test(alias)))
     return { rule: "MN-82", message: "aliases cannot contain path separators, link metacharacters, or line breaks" };
+}
+
+/** Without its configuration, a collection has no types and no notes, and an empty answer would hide that. */
+export function refuseConfiguration({ configurationIssue: issue, report }: CollectionModel): void {
+  if (!issue) return;
+  const rule_id = report.results.find(({ path, message }) => path === "typedmark.md" && message === issue)?.rule_id;
+  throw new InputError(`typedmark.md cannot be used: ${issue}`, { rule_id });
 }

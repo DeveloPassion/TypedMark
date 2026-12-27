@@ -1,18 +1,19 @@
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { CollectionModel, CollectionNote, ManagedNote } from "./collection-model";
+import { refuseConfiguration, type CollectionModel, type CollectionNote, type ManagedNote } from "./collection-model";
 import { InputError } from "./errors";
-import { withDigits } from "./exact-integers";
+import { withTexts } from "./exact-integers";
 import { present } from "./field-needs";
 import { isMapping } from "./field-values";
 import { logicalPath, severalFiles } from "./names-on-disk";
 import { admittedBy, inspectBodyLinks, isNamed, NoteLinkError, notesNamed, resolveNoteLink, storedLinks, type ParsedNoteLink } from "./note-links";
 import { compareUnicodeCodePoints } from "./order";
+import { isImplementedVersion, isSpecificationVersion } from "./specification-lines";
 import type { StorageDefinition } from "./storage";
 import { usableTranslations, type TranslationReport } from "./translation-report";
 import { translator } from "./translations";
 import type { Severity, ValidationReport, ValidationResult } from "./types";
-import { validatedModel } from "./validator";
+import { duplicateOf, validatedModel } from "./validator";
 
 /*
  * Answers about a collection as plain data, for a command, a server, or an editor. Nothing here
@@ -163,13 +164,6 @@ export function describeCollection(source: CollectionSource, options: { language
   });
 }
 
-/** Without its configuration, a collection has no types and no notes, and an empty answer would hide that. */
-function refuseConfiguration({ configurationIssue: issue, report }: CollectionModel): void {
-  if (!issue) return;
-  const rule_id = report.results.find(({ path, message }) => path === "typedmark.md" && message === issue)?.rule_id;
-  throw new InputError(`typedmark.md cannot be used: ${issue}`, { rule_id });
-}
-
 /** The most paths that the error about an ambiguous name lists. */
 const LISTED = 20;
 
@@ -206,18 +200,42 @@ function problemOf(model: CollectionModel, document: CollectionNote, managed: Ma
   const issue = managed && model.schemaIssues?.get(managed.noteType);
   if (issue) return `The type ${managed.noteType} cannot be used, so the note is not checked against it: ${issue.message}`;
   const [unknown] = managed ? [] : (document.candidates ?? []);
-  return unknown === undefined ? undefined : `The collection has no type ${JSON.stringify(unknown)} that a note can have`;
+  if (unknown !== undefined) return `The collection has no type ${JSON.stringify(unknown)} that a note can have`;
+  return model.report.evaluation === "incomplete" ? `${unchecked(model)}, so a finding on this note can be missing, and this tool cannot tell` : undefined;
+}
+
+/** What an incomplete evaluation left out, as far as the model tells. It does not tell which notes that concerns. */
+function unchecked({ config, schemas, tables = new Map(), report }: CollectionModel): string {
+  const newer = (what: string, version: unknown) =>
+    isSpecificationVersion(version) && !isImplementedVersion(version) ? [`${what} (version ${version} of the specification)`] : [];
+  const parts = [
+    ...newer("typedmark.md", config.specification_version),
+    ...[...schemas].flatMap(([type, schema]) => newer(`the type ${type}`, schema.specification_version)),
+    ...[...tables.values()].flatMap(({ path, version }) => newer(path, version)),
+    ...Object.keys(report.required_extensions).filter((extension) => !Object.hasOwn(report.evaluated_extensions, extension)),
+  ];
+  return `The collection is not checked completely${parts.length ? `: this tool did not evaluate ${parts.join(", ")} with every rule` : ""}`;
 }
 
 export interface NoteFindings {
   path: string;
   type: string | null;
-  /** Why the note is not checked against a type, although it should have one. */
+  /** Why the note is not checked, or not completely. */
   problem?: string;
   findings: ValidationResult[];
   collection: CheckedCollection;
 }
-const findingsAt = ({ report }: CollectionModel, path: string) => report.results.filter((result) => result.path === path);
+/**
+ * The findings of the report on one note, and each value that a later note shares with it. The
+ * report names such a value only on the later note, and this one is as wrong.
+ */
+function findingsOn({ report }: CollectionModel, path: string, managed: ManagedNote | undefined): ValidationResult[] {
+  const shared = report.results.filter(({ code, field, message }) => code === "duplicate_unique_value" && field && message === duplicateOf(field, path));
+  return [
+    ...report.results.filter((result) => result.path === path),
+    ...shared.map((result) => ({ ...result, path, message: duplicateOf(result.field!, result.path), note_type: managed?.noteType })),
+  ];
+}
 
 /** The findings on one note, from the check of the complete collection. */
 export function noteFindings(source: CollectionSource, note: string): NoteFindings {
@@ -228,7 +246,7 @@ export function noteFindings(source: CollectionSource, note: string): NoteFindin
     path: document.path,
     type: managed?.noteType ?? null,
     problem: problemOf(model, document, managed),
-    findings: findingsAt(model, document.path),
+    findings: findingsOn(model, document.path, managed),
     collection: checkedCollection(model.report),
   });
 }
@@ -258,7 +276,7 @@ export interface NoteReading {
   title: string | null;
   archived?: true;
   deleted?: true;
-  /** Why the frontmatter, or its type, cannot be used. */
+  /** Why the frontmatter, or its type, cannot be used, or why the note is not checked completely. */
   problem?: string;
   /** The frontmatter as the file has it. */
   stored: Data;
@@ -289,7 +307,7 @@ export function readNote(source: CollectionSource, note: string): NoteReading {
     body: document.body,
     links_out: linksOf(model, document, managed),
     links_in: incoming(model).get(document.path) ?? [],
-    findings: findingsAt(model, document.path),
+    findings: findingsOn(model, document.path, managed),
   });
 }
 
@@ -299,14 +317,14 @@ function effectiveOnly({ stored, exact }: CollectionNote, { values }: ManagedNot
     Object.entries(values).flatMap(([field, value]) => {
       if (Object.hasOwn(stored, field) ? isDeepStrictEqual(value, stored[field]) : (value ?? null) === null) return [];
       // The defaults inside an object stand beside values of the file, which keep their digits.
-      return [[field, exact && Object.hasOwn(exact, field) ? (withDigits(value, exact[field])?.value ?? value) : value]];
+      return [[field, exact && Object.hasOwn(exact, field) ? withTexts(value, stored[field], exact[field]) : value]];
     }),
   );
 }
 
-/** A value of YAML as JSON can show it: an integer above 2^53 and `.inf` as text, a set as a list, and no value inside itself. */
+/** A value of YAML as JSON can show it: `.inf` as text, a set as a list, and no value inside itself. */
 function plain(value: unknown, open: readonly unknown[] = []): unknown {
-  if (typeof value === "bigint" || (typeof value === "number" && !Number.isFinite(value))) return String(value);
+  if (typeof value === "number" && !Number.isFinite(value)) return String(value);
   if (value === null || typeof value !== "object") return value;
   if (value instanceof Date) return value.toJSON();
   if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");

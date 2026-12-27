@@ -1,6 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
 import { isAlias, isNode, isScalar, parseDocument, visit, type Document, type Scalar } from "yaml";
 import { digitsOf } from "./canonical";
-import { isMapping, maybeRounded, type FieldDefinition } from "./field-values";
+import { InputError, reasonOf } from "./errors";
+import { isMapping, type FieldDefinition } from "./field-values";
 
 /**
  * The data of a YAML document, with a bigint for each integer that a number would write with
@@ -10,17 +12,47 @@ export function exactData(document: Document): unknown {
   const exact = document.clone() as Document;
   visit(exact, {
     Scalar(_, node) {
-      if (typeof node.value !== "number" || !/^(?:[-+]?[0-9]+|0x[0-9a-f]+|0o[0-7]+)$/iu.test(node.source ?? "")) return;
-      const integer = BigInt(node.source!);
-      if (String(integer) !== String(node.value)) node.value = integer;
+      const integer = largeInteger(node);
+      if (integer !== undefined) node.value = integer;
     },
   });
   return exact.toJS({ maxAliasCount: -1 });
 }
 
+/** The integer of a scalar when a number would write it with other digits. */
+function largeInteger({ value, source = "" }: Scalar): bigint | undefined {
+  if (typeof value !== "number" || !/^(?:[-+]?[0-9]+|0x[0-9a-f]+|0o[0-7]+)$/iu.test(source)) return undefined;
+  const integer = BigInt(source);
+  return String(integer) === String(value) ? undefined : integer;
+}
+
 /** Whether a decimal has digits that a number does not keep. */
 const losesDigits = ({ value, source = "" }: Scalar) =>
   typeof value === "number" && /^[-+.0-9e]+$/iu.test(source) && /[.e]/iu.test(source) && digitsOf(String(value)) !== digitsOf(source);
+
+/** Whether a text can have a number that this tool reads with other digits: a long one, or a large exponent. */
+export const mayLoseDigits = (text: string): boolean => /(?:\d\.?){16}|0x[\da-f]{14}|\de[-+]?\d{3}/iu.test(text);
+
+/** The data of a YAML document, with a text for each number that this tool reads with other digits. */
+export function digitTexts(document: Document): unknown {
+  const exact = document.clone() as Document;
+  visit(exact, {
+    Scalar(_, node) {
+      const integer = largeInteger(node);
+      if (integer !== undefined) node.value = String(integer);
+      else if (losesDigits(node)) node.value = node.source;
+    },
+  });
+  return exact.toJS({ maxAliasCount: -1 });
+}
+
+/** A value that this tool completed, with the parts that did not change as `texts` has them. `read` is the value before that. */
+export function withTexts(value: unknown, read: unknown, texts: unknown): unknown {
+  if (isDeepStrictEqual(value, read)) return texts;
+  if (Array.isArray(value) && Array.isArray(read) && Array.isArray(texts)) return value.map((item, index) => withTexts(item, read[index], texts[index]));
+  if (!isMapping(value) || !isMapping(read) || !isMapping(texts)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, Object.hasOwn(read, key) ? withTexts(item, read[key], texts[key]) : item]));
+}
 
 /** The first decimal of a document, or of one key of it, that this tool cannot write with each of its digits. */
 export function inexactDecimal(document: Document, key?: string): string | undefined {
@@ -50,35 +82,44 @@ export function parseValue(text: string, definition?: FieldDefinition): unknown 
   if (definition?.type === "text" || definition?.type === "link") return parseText(text);
   const document = parseDocument(text, YAML);
   const [error] = document.errors;
-  if (error) throw new Error(error.message.split("\n")[0]!.replace(/ at line \d+, column \d+:$/u, ""));
+  if (error) throw new InputError(error.message.split("\n")[0]!.replace(/ at line \d+, column \d+:$/u, ""));
   const decimal = inexactDecimal(document);
-  if (decimal !== undefined) throw new Error(`the number ${decimal} would lose precision`);
+  if (decimal !== undefined) throw new InputError(`the number ${decimal} would lose precision`);
   return exactData(document);
 }
 
+/**
+ * The value of a field whose type is not known: the one that the characters give both as a text
+ * and as YAML. Undefined when the two differ, because then only the type tells which one is meant.
+ */
+export function parseUntyped(text: string): string | null | undefined {
+  const value = parseText(text);
+  try {
+    return parseValue(text) === value ? value : undefined;
+  } catch (error) {
+    if (!reasonOf(error)) throw error;
+    return undefined;
+  }
+}
+
+/** The text without the white space around it that YAML removes. A no-break space is a character of the text. */
+const trimmed = (text: string) => text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/gu, "");
+
 /** Only nothing, null, and a text in quotes or in a block have their YAML meaning. A comment behind one makes it a text too. */
 function parseText(text: string): string | null {
-  const plain = text.trim();
+  const plain = trimmed(text);
   if (/^(?:~|null|Null|NULL)?$/u.test(plain)) return null;
   const { contents, errors } = parseDocument(text, YAML);
   if (errors.length || !isScalar(contents) || typeof contents.value !== "string") return plain;
   const [start, end] = contents.range!;
   const marked = /^(?:"|'|[|>].*\n)/u.test(text.slice(start));
-  return marked && !text.slice(0, start).trim() && !text.slice(end).trim() ? contents.value : plain;
+  return marked && !trimmed(text.slice(0, start)) && !trimmed(text.slice(end)) ? contents.value : plain;
 }
 
 /** The integers of a value that this tool reads as another number. */
 export function largeIntegers(value: unknown): bigint[] {
   if (typeof value === "bigint") return String(Number(value)) === String(value) ? [] : [value];
   return value !== null && typeof value === "object" ? Object.values(value).flatMap(largeIntegers) : [];
-}
-
-/** Whether a value that this tool read has a number that can have other digits in its file. A YAML value can hold itself. */
-export function holdsRounded(value: unknown, seen = new Set<unknown>()): boolean {
-  if (value === null || typeof value !== "object") return maybeRounded(value);
-  if (seen.has(value)) return false;
-  seen.add(value);
-  return Object.values(value).some((part) => holdsRounded(part, seen));
 }
 
 /** The value as this tool reads it from a note. */

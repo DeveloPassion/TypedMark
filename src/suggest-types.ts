@@ -1,6 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CORE_FIELDS, noteFieldDefinitions, type CollectionNote } from "./collection-model";
+import { CORE_FIELDS, noteFieldDefinitions, refuseConfiguration, type CollectionNote } from "./collection-model";
 import { storageAccepts } from "./automation-rules";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
 import { parseMarkdownWithNodes } from "./frontmatter";
@@ -37,6 +37,7 @@ const MEDIUM = 0.4;
  */
 export function suggestTypes(collectionRoot: string, schemaDirectory: string): TypeSuggestion[] {
   const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" });
+  refuseConfiguration(model);
   const managed = new Set(model.notes.map((note) => note.path));
   const timezone = String(model.config.timezone ?? "UTC");
   const types = [...model.schemas].filter(([name, schema]) => !schema.abstract && !model.schemaIssues?.has(name));

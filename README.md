@@ -286,7 +286,9 @@ that has the path already. See the
 In `create`, `edit`, and `retype`, `--set` takes the text of a `text` or `link` field as it is, so it
 needs no YAML quotes: `--set "title=Call Ana: part two"`, `--set "title=# 1"`, `--set "project=[[Launch]]"`.
 Nothing after the `=`, `null`, and `~` mean no value, and `--set 'title="null"'` gives the word. Every
-other field takes YAML, so a link in a list keeps its quotes: `--set 'attendees=["[[Ana]]"]'`. `create` stores
+other field takes YAML, so a link in a list keeps its quotes: `--set 'attendees=["[[Ana]]"]'`. When the type
+of a field is not known, because its schema has a problem or does not declare it, only a plain word, a text in
+quotes, `null`, or nothing is taken, and the plan refuses each other text. `create` stores
 an integer above 2^53 with each of its digits, and `edit` and `retype` refuse it as a given value.
 In these commands, a value that is not YAML and a field that is given twice end with exit code 2.
 In every command, so does an option without its value.
@@ -298,9 +300,10 @@ a note would leave the collection. See the [safe-writes decision](docs/decisions
 `describe` and `read` answer without a change to any file. `describe` takes `--language <tag>` for its
 labels and descriptions. In `read` and in `validate --note <note>`, `<note>` is a path, with or without
 `.md`, or an id, a file name, or an alias of one note. `read` gives `stored`, the frontmatter of the file,
-and `effective`, the values that count and that the file does not show. An integer above 2^53 is text in
-the output, with each of its digits, because JSON readers round it. `validate --note` prints the findings of
-one note, and `validate --summary` prints the number of findings for each problem with a few paths. Both
+and `effective`, the values that count and that the file does not show. A number that JSON readers would
+change is text there, with each of its digits: an integer above 2^53, a long decimal, and `1e400`.
+`validate --note` prints the findings of one note. It fails with a `problem` when the note, or a part of the
+collection, could not be checked. `validate --summary` prints the number of findings for each problem with a few paths. Both
 check the complete collection and give its result under `collection`. The functions are in `src/read.ts`.
 See the [read-commands decision](docs/decisions/077-read-commands.md).
 In every command, a missing folder, a wrong `--schemas`, an unreadable file, and an unknown name give one

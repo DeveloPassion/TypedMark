@@ -22,12 +22,28 @@ and prepares the server of [#92](https://github.com/DeveloPassion/TypedMark/issu
 - **A part never looks like the complete report.** `validate --note` and `--summary` still
   check the complete collection. Its `valid` and `evaluation` are under `collection`, and not
   at the top. With `--note`, the exit code follows the errors of that note. It is also `1`
-  when the type of the note cannot be used, because nothing checked the note then.
+  when the type of the note cannot be used, because nothing checked the note then, and when the
+  evaluation of the collection is incomplete, as in plain `validate`. `problem` then names what
+  the tool did not evaluate. The tool cannot tell whether that concerns the note, and says so.
+- **Both notes with one value have the finding.** The report names a value that must be unique
+  only on the later note. `noteFindings` and `readNote` give the finding to the first one too,
+  with the path of each other note. The report of `validate` stays as it is.
 - **A reason in the input is one line of JSON.** A missing folder, a folder without
   `typedmark.md`, a wrong `--schemas`, a file that cannot be read, and an unknown note, type,
   or view end with exit code `1` in every command. `reasonOf` in `src/errors.ts` knows these
   errors by their class, or by the system call that failed. Each other error is a defect of
-  this tool, and keeps its stack. Wrong arguments still end with `2`.
+  this tool, and keeps its stack. A place that gives an error another form, such as `ER-14` for
+  a write, uses `messageOf`, which throws a defect again. A defect in the middle of a write still
+  puts the old files back first. Wrong arguments still end with `2`, and so does an option in the
+  place of a note, a type, or a view.
+- **A number that JSON would change is text.** `stored` and `effective` have the characters of
+  the file for a decimal that loses digits and for `1e400`, and the digits of an integer above
+  2^53. A value that holds itself ends with a text that says so.
+- **`--set` does not guess.** The type of the field decides how a text is read (#107). When the
+  type is not known, because the schema has a problem or does not declare the field, a text is
+  taken only when it is the same value as a text and as YAML: a plain word, a text in quotes,
+  `null`, or nothing. For each other one, the plan has the reason and the quoted form. With
+  `note_type` in the same edit, the new type gives the fields.
 - **What had a format keeps it.** `validate` on a folder without `typedmark.md` still prints a
   report with `CM-1`. `compose` still prints `unresolved` on stderr. `create`, `edit`,
   `rename`, and `retype` still print a plan with `unresolved` for an unknown note or type.
@@ -38,14 +54,18 @@ and prepares the server of [#92](https://github.com/DeveloPassion/TypedMark/issu
   ends with `1` and JSON.
 - `suggest-types` on a missing folder answered with empty lists, and `upgrade` accepted a wrong
   `--schemas`. Both are errors now.
+- `edit` and `retype` took a number or a list for a field that the type does not declare. They
+  refuse it now, because the same characters can be a text.
 - `validate --mode` and `run-vector --edition` with an unknown value end with `2`.
 
 ## Limits
 
 - Each command reads and checks the complete collection, so `describe` takes as long as
   `validate`, and `read` a little longer. Only a caller that keeps the model saves that time.
-- JSON has no integer above 2^53 for every reader, so such an integer is text in the answer. A
-  default of a schema above 2^53 is still rounded.
+- A default of a schema above 2^53, or with too many decimals, is still rounded.
+- `--set` cannot give a number, a list, or a boolean to a field without a known type. It has to be
+  written in the file.
+- `edit` still fails on a note with a value that holds itself.
 - A link that a default value gives is not in `links_out`. A field value that is not a link by
   its syntax is only in the findings.
 - A read during a write of another process sees the files as they are at that moment.

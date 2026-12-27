@@ -5,7 +5,7 @@ import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document
 import { InputError, messageOf } from "./errors";
 import { addedFindings, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
-import type { CollectionModel, ExpansionFill, ManagedNote } from "./collection-model";
+import { noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expansion-refresh";
@@ -33,7 +33,7 @@ import { exactData, exactJson, inexactDecimal, withDigits } from "./exact-intege
 import type { MaterializationRuntime } from "./materialization";
 import { SchemaRegistry } from "./schema-registry";
 import type { ValidationResult } from "./types";
-import { readCollectionModel } from "./validator";
+import { candidateTypes, readCollectionModel, selectNoteType } from "./validator";
 import {
   derivedChanges,
   derivedConflicts,
@@ -47,6 +47,7 @@ import {
   roundingIssues,
   withNested,
   writeTimes,
+  unclearIssues,
   type GivenValues,
   type WriteTimes,
 } from "./writer-values";
@@ -577,6 +578,17 @@ export function blockedTargets(
   });
 }
 
+/** The values of an edit, read with the fields of the type that the note has after it: a new `note_type` can be one of them. */
+function typedValues(model: CollectionModel, note: ManagedNote | undefined, set: EditRequest["set"]): { values: Data; issues: EditIssue[] } {
+  const first = givenValues(set, note?.fields);
+  if (!note || typeof set !== "function") return { values: first.values, issues: [] };
+  const stored = Object.fromEntries(Object.entries({ ...note.stored, ...first.values }).filter(([, value]) => value !== undefined));
+  const [type = note.noteType] = candidateTypes(selectNoteType(model.config, note.path, stored, true));
+  const schema = model.schemaIssues?.has(type) ? undefined : model.schemas.get(type);
+  const { values, unclear } = type === note.noteType ? first : givenValues(set, noteFieldDefinitions(schema ?? {}));
+  return { values, issues: unclearIssues(unclear, model, type) };
+}
+
 /**
  * Plan an edit, rename, or move with every re-filing and link rewrite it needs
  * (ER-7 to ER-14). Nothing is written; `files` is empty when anything is unresolved.
@@ -589,7 +601,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   // The model has normalized paths, and a caller can take a name from the disk.
   const path = logicalPath(asked.path);
   const note = model.notes.find((candidate) => candidate.path === path);
-  const request = { ...asked, path, renameTo: asked.renameTo && logicalPath(asked.renameTo), set: givenValues(asked.set, note?.fields) };
+  const given = typedValues(model, note, asked.set);
+  const request = { ...asked, path, renameTo: asked.renameTo && logicalPath(asked.renameTo), set: given.values };
   const earlier = created?.before ?? model;
   const disk = namesOnDisk(collectionRoot);
   const plan: EditPlan = {
@@ -612,7 +625,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   plan.before = earlier.report.results;
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   if (interrupted) unresolved("ER-14", interrupted);
-  plan.unresolved.push(...roundingIssues(request.set));
+  plan.unresolved.push(...roundingIssues(request.set), ...given.issues);
   if (plan.unresolved.length) return plan;
   const timezone = model.config.timezone ?? "UTC";
   // What a link reaches before the change. A new type can take a note from a field with `targets`, or bring it there.

@@ -1,5 +1,6 @@
 import { parse } from "yaml";
 import { sameData } from "./canonical";
+import type { CollectionModel } from "./collection-model";
 import { largeIntegers } from "./exact-integers";
 import { derivedValue } from "./expressions";
 import { equalFieldValues, isMapping, validateFieldValue, type FieldDefinition } from "./field-values";
@@ -10,9 +11,27 @@ type Data = Record<string, unknown>;
 type Fields = Record<string, FieldDefinition>;
 const has = (data: object | undefined, key: string) => data !== undefined && Object.hasOwn(data, key);
 const concrete = (value: unknown) => value !== undefined && value !== null;
+/** Values that a caller typed, and each text that means one thing as a text and another one as YAML, in a field without a known type. */
+export interface TypedValues {
+  values: Data;
+  unclear: Array<{ field: string; text: string }>;
+}
 /** The values that a caller gives, or how to read them when the fields of the note are known. A note without a type has none. */
-export type GivenValues = Data | ((fields: Fields | undefined) => Data);
-export const givenValues = (values: GivenValues = {}, fields: Fields | undefined): Data => (typeof values === "function" ? values(fields) : values);
+export type GivenValues = Data | ((fields: Fields | undefined) => TypedValues);
+export const givenValues = (values: GivenValues = {}, fields: Fields | undefined): TypedValues =>
+  typeof values === "function" ? values(fields) : { values, unclear: [] };
+
+/** Why a write refuses each unclear text: it would lose a part of a text, or store a text in place of a number. */
+export function unclearIssues(unclear: TypedValues["unclear"], model: CollectionModel, type: string): Array<{ rule: string; message: string }> {
+  const issue = model.schemaIssues?.get(type);
+  const known = model.schemas.has(type) ? `the type ${type} does not declare it` : `the collection has no type ${type}`;
+  const why = issue ? `the type ${type} cannot be used: ${issue.message}` : known;
+  return unclear.map(({ field, text }) => {
+    const quoted = JSON.stringify(text);
+    const message = `${field}: the type of this field is not known, because ${why}. So ${quoted} can be a text or another value. For the text, quote it in the value: ${field}=${quoted}. Write another value in the file`;
+    return { rule: "ER-14", message };
+  });
+}
 
 export const isDerived = (definition: FieldDefinition | undefined) => has(definition, "computed") || has(definition, "from_date");
 
