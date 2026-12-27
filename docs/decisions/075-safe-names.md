@@ -16,7 +16,7 @@ Status: 2026-12-27. Implements specification line `0.4`
   rewrites the links to it. Nothing writes the safe name into the title.
 - **A date part without a valid source has no result of its own.** The finding is on the
   source (`FDR-299`). The rule is a clarification, so it holds for every line.
-- **The writer rules are not all here.** Creation, hard deletion, and text under a heading
-  (`ER-28` to `ER-46`) come with the commands that do them, first with #94. The refresh of
-  `auto` expansions (`ER-47`) is open for the writers that exist: a preview names the
-  stale expansion and leaves it.
+- **The writer rules are not all here.** Hard deletion and text under a heading
+  (`ER-35` to `ER-46`) come with the commands that do them. Creation and the refresh of
+  `auto` expansions (`ER-28` to `ER-34`, `ER-47`) are in the
+  [next decision](076-create-and-refresh.md).

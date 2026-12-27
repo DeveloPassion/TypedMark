@@ -77,6 +77,9 @@ export interface RetypePlan {
   completed: string[];
   /** Canvases and bases that still name the old place of a file that moves. */
   notRewritten: string[];
+  /** Expansions that the re-typing refreshes, and those that it could not evaluate (ER-47). */
+  refreshed: EditPlan["refreshed"];
+  notEvaluated: EditPlan["notEvaluated"];
   /** The note as it would be written; absent when the plan cannot be applied. */
   content?: string;
   /** What gets worse on other notes. Each error needs a decision: change that note first, or accept it. */
@@ -113,6 +116,8 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     rewrites: [],
     completed: [],
     notRewritten: [],
+    refreshed: [],
+    notEvaluated: [],
     affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
@@ -371,7 +376,8 @@ function stageAndValidate(
     applyEdit(stage, edit);
     // The copy had the converted note already; the collection still has the note as it was.
     edit.read.set(plan.path, read!);
-    Object.assign(plan, { edit, moves: edit.moves, rewrites: edit.rewrites, notRewritten: edit.notRewritten });
+    const { moves, rewrites, notRewritten, refreshed, notEvaluated } = edit;
+    Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated });
     const validate = (collectionRoot: string) => validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results;
     const results = validate(stage);
     for (const { path, severity, rule_id, code, message } of results)

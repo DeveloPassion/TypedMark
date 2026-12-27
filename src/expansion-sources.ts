@@ -6,6 +6,7 @@ import { matchesNoteType } from "./reuse";
 import { compareUnicodeCodePoints } from "./order";
 import type { FieldDefinition } from "./field-values";
 import type { SchemaRegistry } from "./schema-registry";
+import { formatted } from "./storage";
 import type { TabularSource } from "./views";
 import type { RelationshipKind } from "./types";
 
@@ -96,7 +97,8 @@ export function validatePendingSource(
   return table.contract.evaluation === "complete";
 }
 
-export function expansionSources(model: CollectionModel, registry: SchemaRegistry, tables: Map<string, TabularSource>) {
+/** Reads the sources of expansions. Only a writer has an `instant`, for the source `now` (RHT-174). */
+export function expansionSources(model: CollectionModel, registry: SchemaRegistry, tables: Map<string, TabularSource>, instant?: string) {
   const notes = new Map(model.notes.map((note) => [note.path, note]));
   let graph: RelationshipGraph | undefined;
   const requireContract = (extension: string) => {
@@ -125,6 +127,7 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
       return fieldValues(target, source.field, "RHT-172");
     }
     if (source.kind === "file") return [source.value === "path" ? document.path : posix.basename(document.path, source.value === "stem" ? ".md" : undefined)];
+    if (source.kind === "now" && instant !== undefined) return [formatted(instant, { type: "datetime" }, source.format, model.config.timezone ?? "UTC")];
     if (source.kind === "relationship") {
       const note = notes.get(document.path);
       if (!note) throw new ExpansionError("RHT-125", "Relationship sources require a managed note");

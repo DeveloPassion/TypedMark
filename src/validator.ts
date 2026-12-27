@@ -87,7 +87,13 @@ function validationMode(value: unknown): ValidationReport["mode"] {
 
 export function readCollectionModel(
   input: ValidateCollectionInput,
-  options: { diagnosticPolicy?: "configured" | "strict"; blockedPaths?: ReadonlySet<string>; planned?: PlannedFiles } = {},
+  options: {
+    diagnosticPolicy?: "configured" | "strict";
+    blockedPaths?: ReadonlySet<string>;
+    planned?: PlannedFiles;
+    /** The instant at which a writer fills the pending expansions of a new note (RHT-174). */
+    instant?: string;
+  } = {},
 ): CollectionModel {
   if (input.referenceEdition !== undefined && !isImplementedVersion(input.referenceEdition))
     throw new RangeError(`This tool does not implement edition ${input.referenceEdition}`);
@@ -639,6 +645,7 @@ export function readCollectionModel(
     registry,
     views.sources,
     templates,
+    options.instant,
   );
   results.push(...expansions.results);
   if (expansions.incomplete) evaluation = "incomplete";
@@ -688,7 +695,7 @@ export function readCollectionModel(
     }
   }
   sortResults(results);
-  return model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results));
+  return { ...model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results)), expansions: expansions.states };
 }
 
 const STANDARD_EXTENSIONS: ExtensionMap = {

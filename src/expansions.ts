@@ -1,5 +1,5 @@
-import type { CollectionModel, CollectionNote } from "./collection-model";
-import { parseExpansions } from "./expansion-markers";
+import type { CollectionModel, CollectionNote, ExpansionState } from "./collection-model";
+import { parseExpansions, type ExpansionMarker } from "./expansion-markers";
 import { compileExpression, evaluateExpression, ExpressionError } from "./expressions";
 import { expansionSources, ExpansionError, validatePendingSource, validateSourceContract } from "./expansion-sources";
 import { NoteLinkError } from "./note-links";
@@ -16,11 +16,22 @@ export interface ExpansionTemplate extends CollectionNote {
   available?: boolean;
   canonical?: boolean;
 }
-export function validateExpansions(model: CollectionModel, registry: SchemaRegistry, tables: Map<string, TabularSource>, templates: ExpansionTemplate[]) {
+/**
+ * Check every expansion, and give the state of each one that has a current text. `instant` is
+ * the clock of a writer that fills pending expansions (RHT-151); a validation has none (MN-297).
+ */
+export function validateExpansions(
+  model: CollectionModel,
+  registry: SchemaRegistry,
+  tables: Map<string, TabularSource>,
+  templates: ExpansionTemplate[],
+  instant?: string,
+) {
   const results: ValidationResult[] = [];
+  const states: ExpansionState[] = [];
   const blocked = new Set<string>();
   let incomplete = false;
-  const readSource = expansionSources(model, registry, tables);
+  const readSource = expansionSources(model, registry, tables, instant);
   const notes = new Map(model.notes.map((note) => [note.path, note]));
   const finding = (path: string, code: string, rule_id: string, message: string, context: Partial<ValidationResult> = {}) => {
     const severity = model.config.validation_defaults?.[code] ?? "error";
@@ -38,6 +49,15 @@ export function validateExpansions(model: CollectionModel, registry: SchemaRegis
       if (!model.report.required_extensions[extension])
         finding(document.path, "invalid_extension_declaration", "EXT-16", `Expansion requires ${extension}`, { extension });
     };
+    const record = ({ descriptor }: ExpansionMarker, found: Pick<ExpansionState, "expected" | "stale" | "failure">) => {
+      const { id, mode, state, source } = descriptor as Data;
+      const read = ["auto", "manual"].includes(mode) || (state === "pending" && instant !== undefined);
+      if (!template && read && source !== null && typeof source === "object")
+        states.push({ path: document.path, expansion: typeof id === "string" ? id : "", mode, source, ...found });
+    };
+    const unread = (rule: string, message: string, unavailable: boolean) => {
+      for (const marker of parsed.expansions) record(marker, { failure: { rule, message, unavailable } });
+    };
     requireDeclaration("typedmark:expansion");
     for (const marker of parsed.expansions) {
       const kind = (marker.descriptor as Data).source?.kind;
@@ -47,21 +67,28 @@ export function validateExpansions(model: CollectionModel, registry: SchemaRegis
     }
     if (!model.report.evaluated_extensions["typedmark:expansion"]) {
       if (model.report.evaluated_extensions["typedmark:queries"]) blocked.add("typedmark:queries");
+      unread("EXT-19", "typedmark:expansion is not evaluated in this collection", true);
       continue;
     }
     if (!isImplementedLine(version)) {
       incomplete = true;
       blocked.add("typedmark:expansion");
+      unread("FND-92", `Unsupported specification version ${version}`, true);
       continue;
     }
     if (!isImplementedVersion(version)) incomplete = true;
     for (const failure of parsed.failures)
       finding(document.path, "invalid_expansion", failure.rule, failure.message, failure.expansion ? { expansion: failure.expansion } : {});
-    if (parsed.failures.length) continue;
+    if (parsed.failures.length) {
+      // One such failure leaves every expansion of the file without an evaluation (RHT-109).
+      unread(parsed.failures[0]!.rule, parsed.failures[0]!.message, false);
+      continue;
+    }
     for (const marker of parsed.expansions) {
       const descriptor = structuredClone(marker.descriptor) as Data;
       const context = typeof descriptor.id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(descriptor.id) ? { expansion: descriptor.id } : {};
       if (descriptor.source?.kind === "query" && newerQuery(descriptor.source.query)) incomplete = true;
+      const recorded = states.length;
       try {
         if (!isImplementedVersion(version)) {
           const known = (value: unknown, keys: string[], prefix: string) => {
@@ -119,15 +146,25 @@ export function validateExpansions(model: CollectionModel, registry: SchemaRegis
           if (!validatePendingSource(descriptor.source, version, model, registry, tables)) incomplete = true;
           continue;
         }
-        if (descriptor.state === "pending") throw new ExpansionError("RHT-162", "Persisted notes cannot contain pending expansions");
-        if (descriptor.mode === "once") continue;
+        const pending = descriptor.state === "pending";
+        const persisted = new ExpansionError("RHT-162", "Persisted notes cannot contain pending expansions");
+        if (pending && instant === undefined) throw persisted;
+        if (!pending && descriptor.mode === "once") continue;
         const values = readSource(descriptor.source, document, version);
-        const expected = values.length
-          ? values.map((value) => evaluateExpression(expression, { value })).join(descriptor.render.separator ?? "\n")
-          : (descriptor.render.empty ?? "");
-        if (expected.replace(/\r\n?/g, "\n") !== marker.region)
-          finding(document.path, "expansion_drift", "RHT-164", "Stored expansion differs from current rendered source", context);
+        const expected = (
+          values.length
+            ? values.map((value) => evaluateExpression(expression, { value })).join(descriptor.render.separator ?? "\n")
+            : (descriptor.render.empty ?? "")
+        ).replace(/\r\n?/g, "\n");
+        const stale = pending || expected !== marker.region;
+        record(marker, { expected, stale });
+        if (pending) throw persisted;
+        if (stale) finding(document.path, "expansion_drift", "RHT-164", "Stored expansion differs from current rendered source", context);
       } catch (error) {
+        const known = error instanceof QueryError || error instanceof NoteLinkError ? error.rule_id : (error as ExpansionError).rule;
+        // A pending one that has its text was recorded already.
+        if (states.length === recorded)
+          record(marker, { failure: { rule: known, message: (error as Error).message, unavailable: error instanceof QueryError && !!error.unavailable } });
         if (error instanceof QueryError && error.unavailable) {
           incomplete = true;
           blocked.add("typedmark:expansion");
@@ -145,5 +182,5 @@ export function validateExpansions(model: CollectionModel, registry: SchemaRegis
       }
     }
   }
-  return { results, blocked, incomplete };
+  return { results, states, blocked, incomplete };
 }

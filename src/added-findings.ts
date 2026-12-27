@@ -85,7 +85,8 @@ export function findingsOfEdit(
   const target = new Map(plan.moves.map(({ from, to }) => [from, to]));
   let after: ValidationResult[];
   try {
-    after = visible(readCollectionModel({ collectionRoot, schemaDirectory }, written ? {} : { planned: plannedFiles(plan) }).report.results);
+    const known = written ? undefined : plan.after;
+    after = visible(known ?? readCollectionModel({ collectionRoot, schemaDirectory }, written ? {} : { planned: plannedFiles(plan) }).report.results);
   } catch {
     return undefined;
   }

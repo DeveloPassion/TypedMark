@@ -7,6 +7,7 @@ import { sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
+import { refreshExpansions, type ExpansionReport } from "./expansion-refresh";
 import type { FieldDefinition } from "./field-values";
 import { digest, interruption, message, WORK, writeFiles } from "./journal";
 import { admittedBy, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
@@ -131,6 +132,12 @@ export function locate(text: string): { split: SplitNote; lines: Array<{ text: s
   if (!close) return undefined;
   return { split: { bom, eol, head: [], entries: [], tail: [], close: close.text, body: rest.slice(close.end) }, lines };
 }
+
+/** Where the body of a note starts in its text, also when its frontmatter cannot be read. */
+const bodyStart = (text: string): number => {
+  const split = locate(text)?.split;
+  return split ? text.length - split.body.length : text.startsWith("\uFEFF") ? 1 : 0;
+};
 
 // Split a note into its frontmatter entries and exact body, keeping every byte (ER-5).
 function splitNote(text: string): SplitNote | undefined {
@@ -333,7 +340,7 @@ export interface EditIssue {
   rule: string;
   message: string;
 }
-export interface EditPlan {
+export interface EditPlan extends ExpansionReport {
   /** Notes that move, old path to new path (ER-12, ER-13). */
   moves: Array<{ from: string; to: string }>;
   /** Links rewritten per written note (ER-7, ER-10). */
@@ -358,6 +365,8 @@ export interface EditPlan {
   recased?: Recased[];
   /** The findings of the collection before the change. */
   before?: ValidationResult[];
+  /** The findings after the change, when the plan had to know them. */
+  after?: ValidationResult[];
   unresolved: EditIssue[];
 }
 export interface EditRequest {
@@ -565,6 +574,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     completed: [],
     notCompleted: [],
     notRewritten: [],
+    refreshed: [],
+    notEvaluated: [],
     files: [],
     removed: [],
     read: new Map(),
@@ -891,8 +902,6 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     const bytes = readFileSync(join(collectionRoot, disk.of(candidate.path)));
     const text = bytes.toString("utf8");
     if (candidate.digest !== digest(bytes)) unresolved("ER-14", `${candidate.path} changed while the plan was made; make the plan again`);
-    // The body only: a note that this edit does not change can have frontmatter that cannot be read.
-    const split = locate(text)?.split;
     let rewrites = 0;
     const managedNote = model.notes.find((managed) => managed.path === candidate.path);
     const relink = (raw: string, targets?: string[], origin = linking(candidate.path)): string => {
@@ -980,8 +989,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       return false;
     });
     // Body links, replaced through their exact source spans from the end.
-    const bodyStart = split ? text.length - split.body.length : text.startsWith("﻿") ? 1 : 0;
-    const body = text.slice(bodyStart);
+    const body = text.slice(bodyStart(text));
     let rewrittenBody = body;
     for (const link of inspectBodyLinks(body).links.reverse()) {
       // A link in a body has no field, so the new type does not matter. The re-typed note can have another name now.
@@ -1036,12 +1044,15 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         plan.notRewritten.push(mapped(path));
     }
   plan.notRewritten.sort();
+  if (!plan.unresolved.length) refresh(plan, model, request, collectionRoot, schemaDirectory);
   // The change of the other side can also break a rule that only a whole validation knows, such as a condition (ER-26).
   if (inverse?.changes.size && !plan.unresolved.length) {
     const restored = note!.values.deleted === true;
-    const next = readCollectionModel({ collectionRoot, schemaDirectory }, { planned: plannedFiles(plan) }).report.results;
-    for (const { path, rule_id, code, severity, message: text } of addedFindings(plan.before, next, plan.moves))
-      if (path !== request.path && severity === "error" && !(restored && code === "inverse_mismatch")) unresolved(rule_id, `${path}: ${text}`);
+    plan.after ??= readCollectionModel({ collectionRoot, schemaDirectory }, { planned: plannedFiles(plan) }).report.results;
+    // An expansion that is still out of date never stops a write (ER-47).
+    for (const { path, rule_id, code, severity, message: text } of addedFindings(plan.before, plan.after, plan.moves))
+      if (path !== request.path && severity === "error" && code !== "expansion_drift" && !(restored && code === "inverse_mismatch"))
+        unresolved(rule_id, `${path}: ${text}`);
   }
   if (plan.unresolved.length) {
     plan.files = [];
@@ -1049,6 +1060,38 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     delete plan.recased;
   }
   return plan;
+}
+
+/** Bring the expansions that the plan makes stale up to date, as a part of the plan (ER-47). A collection without one is not read again. */
+function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, collectionRoot: string, schemaDirectory: string): void {
+  // A re-typed note is in the model already, so its change is no file of the plan.
+  const changed = request.before ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
+  if (!(plan.files.length || plan.carried.length || changed.length) || !model.expansions?.some(({ mode }) => mode === "auto")) return;
+  const disk = namesOnDisk(collectionRoot);
+  const origins = new Map(plan.moves.map(({ from, to }) => [to, from]));
+  const planned = new Map(plan.files.map((file) => [file.path, file]));
+  const { files, after, refreshed, notEvaluated } = refreshExpansions({
+    before: (request.before ?? model).expansions ?? [],
+    origin: (path) => origins.get(path) ?? path,
+    files: new Map(plan.files.map(({ path, content }) => [path, content])),
+    changed,
+    text: (path) => readFileSync(join(collectionRoot, disk.of(path)), "utf8"),
+    bodyStart,
+    read: (files) =>
+      readCollectionModel(
+        { collectionRoot, schemaDirectory },
+        { planned: plannedFiles({ ...plan, files: [...files].map(([path, content]) => ({ path, content })) }) },
+      ),
+  });
+  for (const [path, content] of files) {
+    const file = planned.get(path);
+    if (file) file.content = content;
+    else {
+      plan.files.push({ path, content });
+      plan.read.set(path, model.documents.find((document) => document.path === path)!.digest!);
+    }
+  }
+  Object.assign(plan, { refreshed, notEvaluated, after: after.report.results });
 }
 
 /** Write a plan with nothing unresolved, all or nothing (ER-14). */

@@ -267,6 +267,9 @@ to the collection, in the preview too. They do not stop the write.
 before a change of an `immutable` value, and the plan names the canvases and bases that still
 have the old place of a note. See the
 [completed-values decision](docs/decisions/074-values-that-a-write-completes.md).
+`edit`, `rename`, and `retype` also refresh each `auto` expansion that the change makes stale. The
+plan names it in `refreshed`, and in `notEvaluated` when it has no new text. See the
+[refresh decision](docs/decisions/076-create-and-refresh.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and

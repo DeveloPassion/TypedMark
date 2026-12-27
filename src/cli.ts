@@ -263,7 +263,7 @@ if (command === "capabilities") {
   if (write) applied(() => applyEdit(resolve(target), plan));
   // What the change makes worse. It does not stop the write: a repair can need several edits.
   const findings = findingsOfEdit(resolve(target), resolve(schemaDirectory), notePath, plan, Object.keys(set), write);
-  const { files, read, before, ...summary } = plan;
+  const { files, read, before, after, ...summary } = plan;
   console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {

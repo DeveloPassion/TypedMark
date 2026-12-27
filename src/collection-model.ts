@@ -21,6 +21,23 @@ export interface ManagedNote extends CollectionNote {
   fields: Record<string, FieldDefinition>;
   problems: ValidationResult[];
 }
+/**
+ * What the evaluation of one expansion found, whatever severity its findings have. A
+ * materialized `once` has none, because nothing reads its source again (RHT-158).
+ */
+export interface ExpansionState {
+  path: string;
+  /** The id; empty when the descriptor has none that can be used. */
+  expansion: string;
+  mode: string;
+  source: Data;
+  /** The text that the region must have, with line feeds. */
+  expected?: string;
+  /** The region has another text, or none yet. */
+  stale?: boolean;
+  /** Why there is no such text. `unavailable`: this tool lacks a contract that the source needs. */
+  failure?: ValueFailure & { unavailable: boolean };
+}
 /** A change that is not written yet, by normalized path. */
 export interface PlannedFiles {
   content: ReadonlyMap<string, Buffer>;
@@ -45,6 +62,7 @@ export interface CollectionModel {
   schemaIssues?: Map<string, SchemaIssue>;
   schemaSources?: Map<string, SchemaSource[]>;
   fieldOrigins?: Map<string, Record<string, FieldOrigin>>;
+  expansions?: ExpansionState[];
 }
 
 export const CORE_FIELDS: Record<string, Data> = {
