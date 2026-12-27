@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { stringify } from "yaml";
-import { InputError } from "./errors";
+import { InputError, reasonOf } from "./errors";
 import { getCapabilities } from "./adapter";
 import { parseMarkdown } from "./frontmatter";
 import type { ValidationReport } from "./types";
@@ -191,7 +191,8 @@ export function checkMigrationReadiness(input: { systemRoot: string; fromVersion
       },
       { artifactsOnly: true, rejectMetadataLinks: true },
     );
-  } catch {
+  } catch (error) {
+    if (!reasonOf(error)) throw error;
     return { status: "manual_resolution_required", reasons: ["The target system could not be read as a stable, interpretable snapshot."] };
   }
 }

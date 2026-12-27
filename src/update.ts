@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { InputError } from "./errors";
+import { InputError, messageOf } from "./errors";
 import { getCapabilities } from "./adapter";
 import { plainData, readArtifact, sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
@@ -160,7 +160,7 @@ export function planUpdate(input: {
       const prepared = prepareSystem(root, schemaDirectory);
       return { ...prepared, name: prepared.source.name, config: plainData(prepared.configuration) };
     } catch (error) {
-      unresolved("SCE-42", `The ${name} cannot be used: ${message(error)}`);
+      unresolved("SCE-42", `The ${name} cannot be used: ${messageOf(error)}`);
       return undefined;
     }
   };

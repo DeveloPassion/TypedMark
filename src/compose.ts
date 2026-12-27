@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { InputError } from "./errors";
+import { InputError, messageOf } from "./errors";
 import { canonicalArtifact, isData, plainData, readArtifact, sameData, type Data } from "./canonical";
 import { exclusionPatterns } from "./paths";
 import { checkTarget, NonconformingError, publishCollection, type InstantiationResult } from "./system";
@@ -109,7 +109,7 @@ export async function composeSystems(input: ComposeInput): Promise<CompositionRe
       const prepared = prepareSystem(root, input.schemaDirectory);
       sources.push({ ...prepared, name: prepared.source.name, config: plainData(prepared.configuration) });
     } catch (error) {
-      unresolved("SCE-42", `${root} cannot be used: ${error instanceof Error ? error.message : String(error)}`);
+      unresolved("SCE-42", `${root} cannot be used: ${messageOf(error)}`);
     }
   stop();
   const names = sources.map((source) => source.name);
@@ -334,7 +334,7 @@ export function contributedFiles(source: Source, metadataDirectory: string, unre
       const { data, body } = readArtifact(content);
       contributions.push({ path, content: serialize(folder, data, body), folder, data, body });
     } catch (error) {
-      unresolved("SCE-77", `${source.name}: ${path} has no canonical form: ${error instanceof Error ? error.message : String(error)}`);
+      unresolved("SCE-77", `${source.name}: ${path} has no canonical form: ${messageOf(error)}`);
     }
   }
   // Publishing fields are never inherited (SCE-67), so the attribution of each source, notices in the body included, stays with its license (SCE-152).

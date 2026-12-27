@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
-import { InputError } from "./errors";
+import { InputError, messageOf } from "./errors";
 import { addedFindings, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
 import type { CollectionModel, ExpansionFill, ManagedNote } from "./collection-model";
@@ -1186,6 +1186,6 @@ export function applyEdit(collectionRoot: string, plan: EditPlan): void {
       recased: (plan.recased ?? []).map(({ from, to }) => ({ from: disk.forms(from, "folder")[0]!, to: disk.forms(to, "folder")[0]! })),
     });
   } catch (error) {
-    throw new EditError("ER-14", message(error), { cause: error });
+    throw new EditError("ER-14", messageOf(error), { cause: error });
   }
 }

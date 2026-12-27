@@ -22,6 +22,7 @@ import {
   type Unresolved,
 } from "./compose";
 import { editFrontmatter, exactFrontmatter, type EditIssue } from "./edits";
+import { messageOf } from "./errors";
 import { parseExpansions } from "./expansion-markers";
 import { isMapping, type FieldDefinition } from "./field-values";
 import { interruption } from "./journal";
@@ -133,7 +134,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
     const prepared = prepareSystem(input.systemRoot, schemaDirectory);
     system = { ...prepared, name: prepared.source.name, config: plainData(prepared.configuration) };
   } catch (error) {
-    unresolved("SCE-42", `The system cannot be used: ${error instanceof Error ? error.message : String(error)}`);
+    unresolved("SCE-42", `The system cannot be used: ${messageOf(error)}`);
     return plan;
   }
   plan.system = system.source;

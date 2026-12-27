@@ -16,7 +16,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { InputError } from "./errors";
+import { InputError, messageOf, reasonOf } from "./errors";
 import { beforeRecasing, listedName, obstacles, occupied, type Recased } from "./names-on-disk";
 
 /** Holds the new files, the old files, and the journal while a change is written. */
@@ -90,7 +90,8 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     // The folder keeps every other writer out, so it comes before the first look at a file.
     mkdirSync(work);
   } catch (error) {
-    throw new InputError(interruption(collectionRoot) ?? message(error), {}, { cause: error });
+    const reason = messageOf(error);
+    throw new InputError(interruption(collectionRoot) ?? reason, {}, { cause: error });
   }
   try {
     claim(work);
@@ -142,7 +143,9 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     try {
       recoverFiles(collectionRoot);
     } catch (failure) {
-      throw new InputError(`${message(error)}; ${message(failure)}`, {}, { cause: error });
+      const both = `${message(error)}; ${message(failure)}`;
+      // The files that are not back matter also when a defect of this tool stopped the write or the recovery.
+      throw reasonOf(error) && reasonOf(failure) ? new InputError(both, {}, { cause: error }) : new Error(both, { cause: error });
     }
     throw error;
   }

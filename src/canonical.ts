@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { isAlias, isMap, isScalar, isSeq, type Document } from "yaml";
+import { InputError } from "./errors";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { compareUnicodeCodePoints } from "./order";
 
@@ -31,17 +32,17 @@ export function plainData(document: Document | null): Data {
   const convert = (node: unknown): unknown => {
     if (isAlias(node)) return convert(node.resolve(document!));
     if (isScalar(node)) {
-      if (node.tag) throw new Error(`explicit tag ${node.tag}`);
+      if (node.tag) throw new InputError(`explicit tag ${node.tag}`);
       const digits = typeof node.value === "number" && /^([-+]?)([0-9]+|0x[0-9a-fA-F]+|0o[0-7]+)$/u.exec(node.source ?? "");
       if (digits) return digits[1] === "-" ? -BigInt(digits[2]!) : BigInt(digits[2]!);
       if (typeof node.value === "number" && Number(node.value) === 0) return 0;
       if (typeof node.value === "number" && !/^[-+]?\.(?:inf|nan)$/iu.test(node.source ?? "") && digitsOf(String(node.value)) !== digitsOf(node.source ?? ""))
-        throw new Error(`the number ${node.source}, which would lose precision`);
+        throw new InputError(`the number ${node.source}, which would lose precision`);
       return node.value;
     }
     if (!isMap(node) && !isSeq(node)) return null;
-    if (node.tag) throw new Error(`explicit tag ${node.tag}`);
-    if (open.has(node)) throw new Error("an alias that contains itself");
+    if (node.tag) throw new InputError(`explicit tag ${node.tag}`);
+    if (open.has(node)) throw new InputError("an alias that contains itself");
     open.add(node);
     let result: unknown;
     if (isSeq(node)) result = node.items.map(convert);
@@ -49,7 +50,7 @@ export function plainData(document: Document | null): Data {
       const mapping: Data = Object.create(null);
       for (const pair of node.items) {
         const key = convert(pair.key);
-        if (typeof key !== "string") throw new Error("a non-string mapping key");
+        if (typeof key !== "string") throw new InputError("a non-string mapping key");
         mapping[key] = convert(pair.value);
       }
       result = mapping;
@@ -72,7 +73,7 @@ function scalar(value: unknown): string {
   if (typeof value === "number")
     return Number.isNaN(value) ? ".nan" : Number.isFinite(value) ? String(value === 0 ? 0 : value).replace("e+", "e") : value > 0 ? ".inf" : "-.inf";
   const text = String(value);
-  if (!text.isWellFormed()) throw new Error("an unpaired surrogate");
+  if (!text.isWellFormed()) throw new InputError("an unpaired surrogate");
   if (text && !/^[-?:,[\]{}#&*!|>'"%@`]/u.test(text) && !ESCAPED.test(text) && !AMBIGUOUS.test(text)) return text;
   return JSON.stringify(text).replace(
     /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/gu,
@@ -108,7 +109,8 @@ export function canonicalArtifact(data: Data | undefined, body: string, kind: "s
   const result = frontmatter + (text || !data ? `${text}\n` : "");
   // Trimmed text can become a delimiter, so prove that the file still says the same.
   const written = readArtifact(Buffer.from(result));
-  if (!data !== !written.data || !isDeepStrictEqual(comparable(written.data), comparable(data))) throw new Error("text that changes its meaning when written");
+  if (!data !== !written.data || !isDeepStrictEqual(comparable(written.data), comparable(data)))
+    throw new InputError("text that changes its meaning when written");
   return result;
 }
 export const sameData = (left: unknown, right: unknown): boolean => isDeepStrictEqual(comparable(left), comparable(right));

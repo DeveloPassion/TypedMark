@@ -2,6 +2,7 @@ import Ajv2020, { type ErrorObject, type SchemaObject, type ValidateFunction } f
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { InputError } from "./errors";
+import { isMapping } from "./field-values";
 import { readJson } from "./utf8";
 
 export class SchemaRegistry {
@@ -15,13 +16,18 @@ export class SchemaRegistry {
       .filter((name) => name.endsWith(".schema.json"))
       .map((name) => {
         const path = join(schemaDirectory, name);
-        return readJson(path) as SchemaObject;
+        const schema = readJson(path);
+        if (!isMapping(schema)) throw new InputError(`${path} is not a JSON Schema`);
+        return schema as SchemaObject;
       });
     const accepted = <T>(register: () => T): T => {
       try {
         return register();
       } catch (error) {
-        throw new InputError(`${schemaDirectory}: ${error instanceof Error ? error.message : String(error)}`, {}, { cause: error });
+        // AJV refuses a schema with a plain error, or with one about a reference. A wrong pattern is a SyntaxError.
+        const refused = error instanceof Error && [Error, SyntaxError, Ajv2020.MissingRefError].includes(error.constructor as ErrorConstructor);
+        if (!refused) throw error;
+        throw new InputError(`${schemaDirectory}: ${error.message}`, {}, { cause: error });
       }
     };
     for (const schema of schemas) accepted(() => this.#ajv.addSchema(schema));

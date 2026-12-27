@@ -5,8 +5,9 @@ import { isMap, isScalar, parseDocument, type Document } from "yaml";
 import { addedFindings } from "./added-findings";
 import { parseBodyRegions } from "./body-regions";
 import { EditError, type EditIssue, locate } from "./edits";
+import { messageOf } from "./errors";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
-import { digest, interruption, message, writeFiles } from "./journal";
+import { digest, interruption, writeFiles } from "./journal";
 import { formatPaths } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
 import { readStableCollection } from "./snapshot";
@@ -164,7 +165,7 @@ export function planUpgrade(collectionRoot: string, schemaDirectory: string): Up
       config = parseMarkdown(readFileSync(join(snapshot, "typedmark.md"))).data;
     } catch (error) {
       if (!(error instanceof FrontmatterError) && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      unresolved("CM-1", `typedmark.md cannot be read: ${message(error)}`);
+      unresolved("CM-1", `typedmark.md cannot be read: ${messageOf(error)}`);
       return plan;
     }
     // A system is evaluated as one, and also as a collection when it has notes (CR-15).
@@ -208,6 +209,6 @@ export function applyUpgrade(collectionRoot: string, plan: UpgradePlan): void {
   try {
     writeFiles(collectionRoot, { files: plan.files.map(({ path, content, before }) => ({ path, content, before })), removed: [] });
   } catch (error) {
-    throw new EditError("ER-14", message(error), { cause: error });
+    throw new EditError("ER-14", messageOf(error), { cause: error });
   }
 }

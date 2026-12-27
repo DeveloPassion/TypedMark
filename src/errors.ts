@@ -23,6 +23,13 @@ export interface ErrorReason {
   paths?: string[];
 }
 
+/** The message of a reason in the input, for a caller that gives it a form of its own. A defect of this tool goes on. */
+export function messageOf(error: unknown): string {
+  const reason = reasonOf(error);
+  if (!reason) throw error;
+  return reason.message;
+}
+
 /** The reason in an error, as data for a caller; undefined for a defect of this tool. */
 export function reasonOf(error: unknown): ErrorReason | undefined {
   if (!(error instanceof Error)) return undefined;
