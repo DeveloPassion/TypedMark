@@ -1,7 +1,8 @@
-import Ajv2020, { type ErrorObject, type ValidateFunction } from "ajv/dist/2020";
-import { readFileSync, readdirSync } from "node:fs";
+import Ajv2020, { type ErrorObject, type SchemaObject, type ValidateFunction } from "ajv/dist/2020";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { decodeUtf8 } from "./utf8";
+import { InputError } from "./errors";
+import { readJson } from "./utf8";
 
 export class SchemaRegistry {
   readonly #ajv: Ajv2020;
@@ -14,15 +15,22 @@ export class SchemaRegistry {
       .filter((name) => name.endsWith(".schema.json"))
       .map((name) => {
         const path = join(schemaDirectory, name);
-        return JSON.parse(decodeUtf8(readFileSync(path), path));
+        return readJson(path) as SchemaObject;
       });
-    for (const schema of schemas) this.#ajv.addSchema(schema);
+    const accepted = <T>(register: () => T): T => {
+      try {
+        return register();
+      } catch (error) {
+        throw new InputError(`${schemaDirectory}: ${error instanceof Error ? error.message : String(error)}`, {}, { cause: error });
+      }
+    };
+    for (const schema of schemas) accepted(() => this.#ajv.addSchema(schema));
     for (const schema of schemas) {
-      const name = schema.$id.split("/").at(-1);
-      const validate = this.#ajv.getSchema(schema.$id);
+      const name = String(schema.$id).split("/").at(-1);
+      const validate = accepted(() => this.#ajv.getSchema(String(schema.$id)));
       if (name && validate) {
         this.#validators.set(name, validate);
-        this.#schemaIds.set(name, schema.$id);
+        this.#schemaIds.set(name, String(schema.$id));
       }
     }
   }
@@ -37,7 +45,7 @@ export class SchemaRegistry {
       if (id) validate = this.#ajv.getSchema(id + schemaName.slice(separator));
       if (validate) this.#validators.set(schemaName, validate);
     }
-    if (!validate) throw new Error(`Unknown TypedMark schema: ${schemaName}`);
+    if (!validate) throw new InputError(`Unknown TypedMark schema: ${schemaName}`);
     return validate(shapeValue(value)) ? [] : [...(validate.errors ?? [])];
   }
 }

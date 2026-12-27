@@ -2,12 +2,13 @@ import { chmodSync, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseDocument, stringify } from "yaml";
+import { InputError } from "./errors";
 import { addedFindings } from "./added-findings";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { applyEdit, blockedTargets, frontmatterDocument, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
-import { asRead, exactData, inexactDecimal, roundingIssues, withDigits } from "./exact-integers";
+import { asRead, exactData, inexactDecimal, withDigits } from "./exact-integers";
 import { digest } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
@@ -24,6 +25,7 @@ import {
   immutableChange,
   isDerived,
   nestedValue,
+  roundingIssues,
   withNested,
   writeTimes,
   type GivenValues,
@@ -364,7 +366,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
 
 /** Apply a plan with no unresolved requirements, all or nothing (RT-12). */
 export function applyRetype(collectionRoot: string, plan: RetypePlan): void {
-  if (plan.unresolved.length || !plan.edit) throw new Error("The re-typing plan has unresolved requirements");
+  if (plan.unresolved.length || !plan.edit) throw new InputError("The re-typing plan has unresolved requirements");
   applyEdit(collectionRoot, plan.edit);
 }
 

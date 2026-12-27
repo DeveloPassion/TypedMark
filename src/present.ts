@@ -1,6 +1,7 @@
 import { Temporal } from "@js-temporal/polyfill";
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { InputError } from "./errors";
 import { arrangeCalendar, arrangeTimeline } from "./calendar-views";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { compareFieldValues, equalFieldValues, type FieldDefinition } from "./field-values";
@@ -12,7 +13,7 @@ import { matchesNoteType } from "./reuse";
 import { SchemaRegistry } from "./schema-registry";
 import { followsLine02 } from "./specification-lines";
 import { inNoteFolder, namePart } from "./storage";
-import { collectionTranslations } from "./translation-report";
+import { usableTranslations } from "./translation-report";
 import { translator } from "./translations";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
 import { readCollectionModel } from "./validator";
@@ -21,12 +22,12 @@ import { validateViews } from "./views";
 type Data = Record<string, any>;
 type Row = Record<string, unknown>;
 
-export class ViewPresentationError extends Error {
+export class ViewPresentationError extends InputError {
   constructor(
     readonly rule_id: string,
     message: string,
   ) {
-    super(`${rule_id}: ${message}`);
+    super(`${rule_id}: ${message}`, { rule_id });
   }
 }
 
@@ -100,7 +101,7 @@ export function presentView(
   if (!source.evaluation || !source.query) throw new ViewPresentationError("CM-421", `View ${viewId} could not be evaluated`);
   const data = parseMarkdown(readFileSync(join(collectionRoot, path))).data as Data;
   if (language === undefined) return arrange(model, data, source.query, source.evaluation);
-  const { artifacts, problems } = collectionTranslations(collectionRoot, schemaDirectory);
+  const { artifacts, problems } = usableTranslations(model);
   for (const problem of problems) notice(`${problem.path}: ${problem.rule_id} ${problem.message}`);
   const find = translator(artifacts, language);
   const found = new Set<string>();

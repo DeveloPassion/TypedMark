@@ -1,10 +1,11 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import type { CollectionModel } from "./collection-model";
+import { InputError } from "./errors";
 import { parseMarkdown } from "./frontmatter";
 import { namesOnDisk } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
-import { SchemaRegistry } from "./schema-registry";
-import { lookupTags, readTranslations, TRANSLATIONS, translator, trimmed } from "./translations";
+import { lookupTags, TRANSLATIONS, translator, trimmed, type Translation } from "./translations";
 import { readCollectionModel } from "./validator";
 
 type Data = Record<string, any>;
@@ -20,26 +21,24 @@ export interface TranslationReport {
 }
 
 /** The artifacts of a collection that a display can use, and the findings about the others. */
-export function collectionTranslations(collectionRoot: string, schemaDirectory: string) {
-  const model = readCollectionModel({ collectionRoot, schemaDirectory });
-  if (model.configurationIssue) throw new Error(model.configurationIssue);
-  const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
-  const metadata = namesOnDisk(collectionRoot).forms(declared, "folder")[0]!;
+export function usableTranslations(model: CollectionModel): { artifacts: Translation[]; problems: TranslationReport["problems"] } {
   // Without the declaration, no artifact is used (TRN-17).
-  const read = model.report.evaluated_extensions[TRANSLATIONS]
-    ? readTranslations(collectionRoot, metadata, new SchemaRegistry(schemaDirectory))
-    : { artifacts: [], failures: [] };
+  const read = model.translations ?? { artifacts: [], failures: [] };
   // The failures are those of the reading, so a category that is `off` hides none of them here.
   const problems = [
     ...read.failures.map(({ path, rule, message }) => ({ path: path.normalize("NFC"), rule_id: rule, message })),
     ...model.report.results.filter(({ extension }) => extension === TRANSLATIONS).map(({ path, rule_id, message }) => ({ path, rule_id, message })),
   ];
-  return { model, metadata, artifacts: read.artifacts, problems };
+  return { artifacts: read.artifacts, problems };
 }
 
 /** What a translation file of one language still needs, and what it no longer needs. */
 export function reportTranslations(collectionRoot: string, schemaDirectory: string, language: string): TranslationReport {
-  const { metadata, artifacts, problems } = collectionTranslations(collectionRoot, schemaDirectory);
+  const model = readCollectionModel({ collectionRoot, schemaDirectory });
+  if (model.configurationIssue) throw new InputError(model.configurationIssue);
+  const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
+  const metadata = namesOnDisk(collectionRoot).forms(declared, "folder")[0]!;
+  const { artifacts, problems } = usableTranslations(model);
   const texts = translatableTexts(collectionRoot, metadata, problems);
   const find = translator(artifacts, language);
   const tags = lookupTags(language);

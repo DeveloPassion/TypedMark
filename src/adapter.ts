@@ -2,11 +2,12 @@ import { cp, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { InputError } from "./errors";
 import { SchemaRegistry } from "./schema-registry";
 import { compareUnicodeCodePoints } from "./order";
 import { STANDARD_EXTENSIONS, validateCollection } from "./validator";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
-import { decodeUtf8 } from "./utf8";
+import { readJson } from "./utf8";
 import { readVectorContext, selectVectorCapabilities } from "./vector-context";
 import { IMPLEMENTED_LINES } from "./specification-lines";
 import { runQueryCases, type QueryCaseResult } from "./query-vectors";
@@ -54,10 +55,10 @@ export async function runConformanceVector(input: RunVectorInput): Promise<Vecto
     await cp(join(input.vectorDirectory, "collection"), collectionRoot, { recursive: true });
     const before = await snapshot(collectionRoot);
     const expectedPath = join(input.vectorDirectory, "expected-validation-report.json");
-    const expected = JSON.parse(decodeUtf8(await readFile(expectedPath), expectedPath)) as ValidationReport;
+    const expected = readJson(expectedPath) as ValidationReport;
     const registry = new SchemaRegistry(input.schemaDirectory);
     const expectedErrors = registry.validate("validation-report.schema.json", expected);
-    if (expectedErrors.length > 0) throw new Error("Expected report violates validation-report.schema.json");
+    if (expectedErrors.length > 0) throw new InputError("Expected report violates validation-report.schema.json");
     let config: Record<string, unknown> = {};
     try {
       config = parseMarkdown(await readFile(join(collectionRoot, "typedmark.md"))).data;
@@ -66,11 +67,11 @@ export async function runConformanceVector(input: RunVectorInput): Promise<Vecto
     }
     const required = (config.extensions ?? {}) as ExtensionMap;
     const selection = selectVectorCapabilities(required, getCapabilities().extensions, readVectorContext(input.vectorDirectory, registry));
-    if (selection.skip) throw new Error(`${selection.skip.status}: ${selection.skip.reason}: ${selection.skip.extensions.join(", ")}`);
+    if (selection.skip) throw new InputError(`${selection.skip.status}: ${selection.skip.reason}: ${selection.skip.extensions.join(", ")}`);
     if (input.supportedExtensions) {
       for (const [extension, version] of Object.entries(selection.supportedExtensions)) {
         if (input.supportedExtensions[extension] === version) continue;
-        if (required[extension] === version) throw new Error(`Declare the deliberate exclusion of ${extension} in vector.json`);
+        if (required[extension] === version) throw new InputError(`Declare the deliberate exclusion of ${extension} in vector.json`);
         delete selection.supportedExtensions[extension];
       }
     }

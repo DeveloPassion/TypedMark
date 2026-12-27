@@ -1,3 +1,4 @@
+import { InputError } from "./errors";
 import { noteFieldDefinitions, type CollectionModel, type ManagedNote } from "./collection-model";
 import type { SchemaRegistry } from "./schema-registry";
 import { compareUnicodeCodePoints } from "./order";
@@ -104,13 +105,13 @@ export interface QueryAnalysis {
   evaluation: "complete" | "incomplete";
 }
 export type QueryUnavailability = { extension: string } | { specificationVersion: string; path?: string };
-export class QueryError extends Error {
+export class QueryError extends InputError {
   constructor(
     readonly rule_id: string,
     message: string,
     readonly unavailable?: QueryUnavailability,
   ) {
-    super(`${rule_id}: ${message}`);
+    super(`${rule_id}: ${message}`, { rule_id });
   }
 }
 function fail(rule: string, message: string, unavailable?: QueryUnavailability): never {

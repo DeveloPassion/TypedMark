@@ -1,11 +1,15 @@
 import type { FieldDefinition, ValueFailure } from "./field-values";
 import type { ValidationReport, ValidationResult } from "./types";
 import type { FieldOrigin, SchemaIssue, SchemaSource } from "./reuse";
+import type { Translation, TranslationFailure } from "./translations";
+import type { TabularSource } from "./views";
 type Data = Record<string, any>;
 
 export interface CollectionNote {
   path: string;
   stored: Data;
+  /** The stored values with each digit of their integers, when `stored` has a rounded one (#101). */
+  exact?: Data;
   body: string;
   /** The digest of the file as the model read it, on each document. */
   digest?: string;
@@ -72,6 +76,10 @@ export interface CollectionModel {
   schemaSources?: Map<string, SchemaSource[]>;
   fieldOrigins?: Map<string, Record<string, FieldOrigin>>;
   expansions?: ExpansionState[];
+  /** The datasets and saved views, as `dataset:<id>` and `view:<id>`, also those that cannot be used. */
+  tables?: Map<string, TabularSource>;
+  /** The translation files that a display can use, and why it cannot use the others; absent when their contract is not evaluated (TRN-17). */
+  translations?: { artifacts: Translation[]; failures: TranslationFailure[] };
 }
 
 export const CORE_FIELDS: Record<string, Data> = {

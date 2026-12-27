@@ -1,3 +1,4 @@
+import { InputError } from "./errors";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { readStableCollection } from "./snapshot";
 import { DEFAULT_SEVERITIES, readCollectionModel } from "./validator";
@@ -5,7 +6,7 @@ import { DEFAULT_SEVERITIES, readCollectionModel } from "./validator";
 type Data = Record<string, any>;
 export const EFFECTIVE_SCHEMA_VERSION = "0.1.0";
 
-export class EffectiveSchemaError extends Error {}
+export class EffectiveSchemaError extends InputError {}
 
 /**
  * The read-only `typedmark:effective-schema` document of one concrete type (ES-1):

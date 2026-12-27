@@ -2,10 +2,11 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { InputError } from "./errors";
 import { parseMarkdown } from "./frontmatter";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 
-export class SnapshotChangedError extends Error {}
+export class SnapshotChangedError extends InputError {}
 export interface SnapshotInfo {
   blockedPaths: ReadonlySet<string>;
 }

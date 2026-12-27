@@ -41,7 +41,8 @@ export interface FieldNeed extends FieldHints {
   message?: string;
 }
 
-const present = <T extends object>(values: T) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as T;
+/** The object without the keys that have no value. */
+export const present = <T extends object>(values: T) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as T;
 
 /** What a person or an agent must know about a field to give it a value. */
 export function hintsOf(definition: FieldDefinition, vocabularies: Vocabularies = {}): FieldHints {

@@ -1,4 +1,5 @@
 import { Alias, Document, isAlias, isCollection, isMap, isNode, isPair, isScalar, isSeq, Pair, stringify, visit, YAMLMap, type Node, type Scalar } from "yaml";
+import { InputError } from "./errors";
 
 /** Rewrite publishing identity without converting opaque YAML values through JS. */
 export function instantiateConfiguration(source: Document, input: { name: string; description?: string; source: { name: string; version: string } }): string {
@@ -6,7 +7,7 @@ export function instantiateConfiguration(source: Document, input: { name: string
   // refers to a removed field, an overwritten scalar, or the source root itself.
   // https://eemeli.org/yaml/#documents
   const original = source.clone();
-  if (!isMap(original.contents)) throw new Error("System configuration must be a mapping");
+  if (!isMap(original.contents)) throw new InputError("System configuration must be a mapping");
   preserveScalarSources(original);
   const aliases = resolveAliases(original);
   const output = new Document(undefined, { schema: original.schema });
@@ -84,14 +85,14 @@ function rootEntries(root: YAMLMap, aliases: Map<Alias, Node>): Map<string, Pair
       const source = resolve(pair.value);
       for (const item of isSeq(source) ? source.items : [source]) {
         const mapping = resolve(item);
-        if (!isMap(mapping)) throw new Error("YAML merge source must be a mapping");
+        if (!isMap(mapping)) throw new InputError("YAML merge source must be a mapping");
         // Earlier merge sources win; an explicit field overrides inherited ones.
         // https://yaml.org/type/merge.html
         for (const [name, entry] of rootEntries(mapping, aliases)) if (!entries.has(name)) entries.set(name, entry);
       }
     } else {
       const key = resolve(pair.key);
-      if (!isScalar(key) || typeof key.value !== "string") throw new Error("System configuration keys must be strings");
+      if (!isScalar(key) || typeof key.value !== "string") throw new InputError("System configuration keys must be strings");
       entries.set(key.value, pair);
     }
   }
@@ -108,7 +109,7 @@ function resolveAliases(document: Document): Map<Alias, Node> {
     Node(_key, node) {
       if (isAlias(node)) {
         const target = anchors.get(node.source);
-        if (!target) throw new Error(`Unresolved YAML alias: ${node.source}`);
+        if (!target) throw new InputError(`Unresolved YAML alias: ${node.source}`);
         aliases.set(node, target);
       } else if (node.anchor) anchors.set(node.anchor, node);
     },

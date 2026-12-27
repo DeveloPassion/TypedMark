@@ -1,5 +1,6 @@
 import { parse } from "yaml";
 import { sameData } from "./canonical";
+import { largeIntegers } from "./exact-integers";
 import { derivedValue } from "./expressions";
 import { equalFieldValues, isMapping, validateFieldValue, type FieldDefinition } from "./field-values";
 import { generate, type MaterializationRuntime } from "./materialization";
@@ -14,6 +15,15 @@ export type GivenValues = Data | ((fields: Fields | undefined) => Data);
 export const givenValues = (values: GivenValues = {}, fields: Fields | undefined): Data => (typeof values === "function" ? values(fields) : values);
 
 export const isDerived = (definition: FieldDefinition | undefined) => has(definition, "computed") || has(definition, "from_date");
+
+/** Why a write of existing notes refuses the values: it would round these integers. */
+export const roundingIssues = (values: Record<string, unknown> = {}): Array<{ rule: string; message: string }> =>
+  Object.entries(values).flatMap(([field, value]) =>
+    largeIntegers(value).map((integer) => ({
+      rule: "ER-14",
+      message: `${field}: ${integer} is above 2^53, and this tool would round it. Write it in the file`,
+    })),
+  );
 
 /** The assignments that change what a note stores. Writing the same value again is no change (MN-304). */
 export const realChanges = (stored: Data, set: Data): Data =>

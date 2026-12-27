@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { stringify } from "yaml";
+import { InputError } from "./errors";
 import { getCapabilities } from "./adapter";
 import { parseMarkdown } from "./frontmatter";
 import type { ValidationReport } from "./types";
@@ -49,10 +50,10 @@ export async function instantiateSystem(input: InstantiateSystemInput): Promise<
 
 /** Refuse an existing target, and one that shares files with a source. */
 export function checkTarget(targetRoot: string, sourceRoots: readonly string[]): void {
-  if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new Error(`Target already exists: ${targetRoot}`);
+  if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new InputError(`Target already exists: ${targetRoot}`);
   let existingParent = dirname(targetRoot);
   while (!existsSync(existingParent)) {
-    if (dirname(existingParent) === existingParent) throw new Error(`There is no ${existingParent}`);
+    if (dirname(existingParent) === existingParent) throw new InputError(`There is no ${existingParent}`);
     existingParent = dirname(existingParent);
   }
   const physicalTarget = resolve(realpathSync(existingParent), relative(existingParent, targetRoot));
@@ -62,13 +63,13 @@ export function checkTarget(targetRoot: string, sourceRoots: readonly string[]):
       !targetFromSource ||
       (targetFromSource !== ".." && !targetFromSource.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) && !isAbsolute(targetFromSource))
     ) {
-      throw new Error("The import target must be outside the source system");
+      throw new InputError("The import target must be outside the source system");
     }
   }
 }
 
 /** The staged collection breaks a rule; other failures are about the disk. */
-export class NonconformingError extends Error {}
+export class NonconformingError extends InputError {}
 
 export interface CollectionContents {
   directories: Iterable<string>;
@@ -127,7 +128,7 @@ export async function publishCollection(
     for (const note of notes)
       if (!target.notes.some((actual) => actual.path === note.path.normalize("NFC") && actual.noteType === note.noteType))
         throw new NonconformingError(`MN-120: Scaffold note ${note.path} is not managed as ${note.noteType}`);
-    if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new Error(`Target already exists: ${targetRoot}`);
+    if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new InputError(`Target already exists: ${targetRoot}`);
     await rename(stagingRoot, targetRoot);
     return {
       createdPaths: createdPaths.sort(),
@@ -205,7 +206,7 @@ function safeTarget(root: string, requestedPath: string): string {
   const target = resolve(root, requestedPath);
   const relativePath = relative(resolve(root), target);
   if (relativePath === ".." || relativePath.startsWith(`..\\`) || relativePath.startsWith("../") || isAbsolute(relativePath))
-    throw new Error(`Path escapes target root: ${requestedPath}`);
+    throw new InputError(`Path escapes target root: ${requestedPath}`);
   return target;
 }
 

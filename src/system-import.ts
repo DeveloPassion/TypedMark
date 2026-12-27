@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
+import { InputError } from "./errors";
 import { linkedNotePath } from "./note-links";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { isMapping } from "./field-values";
@@ -23,11 +24,11 @@ export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
         { diagnosticPolicy: "strict", blockedPaths: info.blockedPaths },
       );
       if (!model.report.valid || model.configurationIssue || model.associationIssue)
-        throw new Error(`Source system is not conforming: ${JSON.stringify(model.report.results)}`);
+        throw new InputError(`Source system is not conforming: ${JSON.stringify(model.report.results)}`);
       const document = parseMarkdownWithNodes(readFileSync(join(root, "typedmark.md")), { preserveBodyLineEndings: true });
       const config = document.data;
       if (!document.frontmatter || typeof config.name !== "string" || typeof config.version !== "string" || !isMapping(config.scaffold))
-        throw new Error("Source is not a versioned system definition");
+        throw new InputError("Source is not a versioned system definition");
       const violation = plainDataViolation(document.frontmatter);
       if (violation) throw new MaterializationError("SCE-160", `System configuration uses ${violation}`);
       const declaredMetadata = typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark";
@@ -42,12 +43,12 @@ export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
       const capture = (path: string) => {
         const absolute = join(root, path),
           entry = lstatSync(absolute);
-        if (entry.isSymbolicLink()) throw new Error(`System import refuses symbolic link: ${path}`);
+        if (entry.isSymbolicLink()) throw new InputError(`System import refuses symbolic link: ${path}`);
         if (entry.isDirectory()) {
           directories.add(logical(path));
           for (const child of readdirSync(absolute)) capture(`${path}/${child}`);
         } else if (entry.isFile()) files.set(logical(path), readFileSync(absolute));
-        else throw new Error(`System import refuses non-file artifact: ${path}`);
+        else throw new InputError(`System import refuses non-file artifact: ${path}`);
       };
       if (metadataEntry) capture(metadataDirectory);
       for (const path of includePaths) capture(path);

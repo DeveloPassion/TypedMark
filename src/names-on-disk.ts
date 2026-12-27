@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, posix, sep } from "node:path";
+import { InputError } from "./errors";
 
 type Kind = "file" | "folder";
 
@@ -58,7 +59,7 @@ export function namesOnDisk(root: string): NamesOnDisk {
     forms,
     of(path) {
       const found = forms(path);
-      if (found.length > 1) throw new Error(severalFiles(path, found.length));
+      if (found.length > 1) throw new InputError(severalFiles(path, found.length));
       return found[0]!;
     },
   };

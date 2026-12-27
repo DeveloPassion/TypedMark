@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
+import { InputError } from "./errors";
 import { markerArchived } from "./archive-markers";
 import { noteFieldDefinitions, type ManagedNote } from "./collection-model";
 import { equalFieldValues, expandObjectDefaults, isMapping, isTemplatePlaceholder, validateFieldValue, type FieldDefinition } from "./field-values";
@@ -17,12 +18,12 @@ export interface MaterializationRuntime {
   uuid(): string;
 }
 export const SYSTEM_RUNTIME: MaterializationRuntime = { instant: () => Temporal.Now.instant().toString(), uuid: randomUUID };
-export class MaterializationError extends Error {
+export class MaterializationError extends InputError {
   constructor(
     readonly rule: string,
     message: string,
   ) {
-    super(`${rule}: ${message}`);
+    super(`${rule}: ${message}`, { rule_id: rule });
   }
 }
 

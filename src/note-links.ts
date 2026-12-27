@@ -309,6 +309,14 @@ function linkIndex(model: CollectionModel): LinkIndex {
   return index;
 }
 
+/** The notes with an id, or else a file name, or else an alias: the passes of a wikilink (NL-18), without a note that the link starts from. */
+export function notesNamed(model: CollectionModel, name: string): string[] {
+  const index = linkIndex(model);
+  const key = name.normalize("NFC");
+  const [ids, aliases] = [index.ids, index.aliases].map((notes) => (notes.get(key) ?? []).map((note) => note.path));
+  return [ids!, index.documentNames.get(key) ?? [], aliases!].find((paths) => paths.length) ?? [];
+}
+
 /** Whether a link holds a name, which is looked up, and not a path. */
 export const isNamed = (link: Pick<ParsedNoteLink, "form" | "target">) => link.form === "wikilink" && !link.target.includes("/");
 export function resolveNoteLink(
@@ -511,20 +519,20 @@ export interface FieldLink {
   targets?: string[];
 }
 
-/** Every link stored in the frontmatter of a note, with the `targets` of its field. */
-export function storedLinks(stored: Record<string, unknown>, fields: Record<string, FieldDefinition> = {}): FieldLink[] {
-  const visit = (value: unknown, definition?: FieldDefinition): FieldLink[] => {
+/** Every link stored in the frontmatter of a note, with the `targets` of its field, and the path of that field without positions in a list. */
+export function storedLinks(stored: Record<string, unknown>, fields: Record<string, FieldDefinition> = {}): Array<FieldLink & { field: string }> {
+  const visit = (value: unknown, field: string, definition?: FieldDefinition): Array<FieldLink & { field: string }> => {
     if (typeof value === "string") {
       const link = parseNoteLink(value);
-      return link ? [{ link, targets: definition?.targets }] : [];
+      return link ? [{ link, field, targets: definition?.targets }] : [];
     }
-    if (Array.isArray(value)) return value.flatMap((item) => visit(item, definition?.items));
+    if (Array.isArray(value)) return value.flatMap((item) => visit(item, field, definition?.items));
     if (value === null || typeof value !== "object") return [];
-    return Object.entries(value).flatMap(([key, child]) => visit(child, own(definition?.fields, key)));
+    return Object.entries(value).flatMap(([key, child]) => visit(child, `${field}.${key}`, own(definition?.fields, key)));
   };
   const own = (definitions: Record<string, FieldDefinition> | undefined, key: string) =>
     definitions && Object.hasOwn(definitions, key) ? definitions[key] : undefined;
-  return Object.entries(stored).flatMap(([key, value]) => visit(value, own(fields, key)));
+  return Object.entries(stored).flatMap(([key, value]) => visit(value, key, own(fields, key)));
 }
 
 /** Stored links that reach another note once the definitions of their note change. */

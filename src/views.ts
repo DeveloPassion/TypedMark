@@ -27,6 +27,8 @@ interface Artifact {
 export interface TabularSource {
   path: string;
   version: string;
+  /** The frontmatter of the artifact, when it can be read. */
+  data?: Data;
   evaluation?: QueryEvaluation;
   contract?: QueryAnalysis;
   contractError?: QueryError;
@@ -80,6 +82,7 @@ export function validateViews(root: string, metadata: string, model: CollectionM
         const data = parsed.data as Data;
         const version = data.specification_version;
         source.version = String(version);
+        source.data = data;
         if (isBestEffortVersion(version)) outcome.incomplete = true;
         if (newerQuery(data.query)) outcome.incomplete = true;
         if (Object.hasOwn(data, "query") && !required["typedmark:queries"])

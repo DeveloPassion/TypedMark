@@ -1,6 +1,6 @@
 import { isAlias, isNode, isScalar, parseDocument, visit, type Document, type Scalar } from "yaml";
 import { digitsOf } from "./canonical";
-import { isMapping, type FieldDefinition } from "./field-values";
+import { isMapping, maybeRounded, type FieldDefinition } from "./field-values";
 
 /**
  * The data of a YAML document, with a bigint for each integer that a number would write with
@@ -73,6 +73,14 @@ export function largeIntegers(value: unknown): bigint[] {
   return value !== null && typeof value === "object" ? Object.values(value).flatMap(largeIntegers) : [];
 }
 
+/** Whether a value that this tool read has a number that can have other digits in its file. A YAML value can hold itself. */
+export function holdsRounded(value: unknown, seen = new Set<unknown>()): boolean {
+  if (value === null || typeof value !== "object") return maybeRounded(value);
+  if (seen.has(value)) return false;
+  seen.add(value);
+  return Object.values(value).some((part) => holdsRounded(part, seen));
+}
+
 /** The value as this tool reads it from a note. */
 export function asRead(value: unknown): unknown {
   if (typeof value === "bigint") return Number(value);
@@ -115,12 +123,3 @@ export const roundedForms = (integer: bigint): string[] => {
   const form = String(Number(integer));
   return [form, form.replace("e+", "e")];
 };
-
-/** Why a write of existing notes refuses the values: it would round these integers. */
-export const roundingIssues = (values: Record<string, unknown> = {}): Array<{ rule: string; message: string }> =>
-  Object.entries(values).flatMap(([field, value]) =>
-    largeIntegers(value).map((integer) => ({
-      rule: "ER-14",
-      message: `${field}: ${integer} is above 2^53, and this tool would round it. Write it in the file`,
-    })),
-  );

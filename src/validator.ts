@@ -30,6 +30,7 @@ import { pathsOfSeveralFiles } from "./names-on-disk";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 import { readStableCollection } from "./snapshot";
 import { validateViews } from "./views";
+import { exactData, holdsRounded } from "./exact-integers";
 import { readTranslations, TRANSLATIONS } from "./translations";
 import { resolveSchemas, type FieldOrigin, type SchemaIssue } from "./reuse";
 import { conditionFailures, matchesFrontmatterPredicates, validateConditions } from "./conditions";
@@ -590,6 +591,7 @@ export function readCollectionModel(
       hasFrontmatter: document.hasFrontmatter,
       frontmatterValid: true,
       candidates,
+      ...(holdsRounded(document.data) ? { exact: exactData(parseMarkdownWithNodes(bytes).frontmatter!) as Data } : {}),
     });
     if (!association.matched) continue;
     if (!candidates.length || !schemas.has(candidates[0]!)) {
@@ -668,8 +670,8 @@ export function readCollectionModel(
     delete evaluatedExtensions[extension];
     evaluation = "incomplete";
   }
-  if (evaluatedExtensions[TRANSLATIONS]) {
-    const translations = readTranslations(root, metadataDirectory, registry);
+  const translations = evaluatedExtensions[TRANSLATIONS] ? readTranslations(root, metadataDirectory, registry) : undefined;
+  if (translations) {
     for (const failure of translations.failures) add(results, config, failure.code, failure.path, failure.rule, failure.message);
     if (translations.incomplete) evaluation = "incomplete";
   }
@@ -704,7 +706,12 @@ export function readCollectionModel(
     }
   }
   sortResults(results);
-  return { ...model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results)), expansions: expansions.states };
+  return {
+    ...model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results)),
+    expansions: expansions.states,
+    tables: views.sources,
+    translations,
+  };
 }
 
 const STANDARD_EXTENSIONS: ExtensionMap = {

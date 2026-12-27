@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { InputError } from "./errors";
 import { canonicalArtifact, isData, plainData, readArtifact, sameData, type Data } from "./canonical";
 import { exclusionPatterns } from "./paths";
 import { checkTarget, NonconformingError, publishCollection, type InstantiationResult } from "./system";
@@ -16,7 +17,7 @@ export interface CompositionIssue {
   message: string;
 }
 /** A composition that needs a decision by its author; nothing was written. */
-export class CompositionError extends Error {
+export class CompositionError extends InputError {
   constructor(readonly issues: CompositionIssue[]) {
     super(issues.map(({ rule, message }) => `${rule} ${message}`).join("\n"));
   }

@@ -20,6 +20,12 @@ bun run validate capabilities
 # Validate one collection
 bun run validate validate <collection-directory> --schemas <specification-schema-directory>
 
+# Say what a collection holds: its types, views, and findings in numbers
+bun run validate describe <collection-directory> --schemas <specification-schema-directory>
+
+# Read one note with its values, links in both directions, and findings
+bun run validate read <collection-directory> <note> --schemas <specification-schema-directory>
+
 # Execute a standalone portable query without altering collection declarations
 bun run validate query <collection-directory> --query <descriptor.json> --query-version 0.1.0 --schemas <specification-schema-directory>
 
@@ -289,6 +295,16 @@ Every writer keeps the name that a note has on the disk, in NFC or NFD: see the 
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
+`describe` and `read` answer without a change to any file. `describe` takes `--language <tag>` for its
+labels and descriptions. In `read` and in `validate --note <note>`, `<note>` is a path, with or without
+`.md`, or an id, a file name, or an alias of one note. `read` gives `stored`, the frontmatter of the file,
+and `effective`, the values that count and that the file does not show. An integer above 2^53 is text in
+the output, with each of its digits, because JSON readers round it. `validate --note` prints the findings of
+one note, and `validate --summary` prints the number of findings for each problem with a few paths. Both
+check the complete collection and give its result under `collection`. The functions are in `src/read.ts`.
+See the [read-commands decision](docs/decisions/077-read-commands.md).
+In every command, a missing folder, a wrong `--schemas`, an unreadable file, and an unknown name give one
+line of JSON with `message` on standard error, and exit code 1. Wrong arguments give exit code 2.
 The tooling implements four specification lines: `0.1` up to `0.1.2`, `0.2` up to
 `0.2.0`, `0.3` up to `0.3.0`, which has the rules of `0.2`, and `0.4` up to `0.4.0`. A collection can hold
 artifacts of several lines, and the version of each artifact decides which rules apply to

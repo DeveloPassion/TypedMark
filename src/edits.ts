@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
+import { InputError } from "./errors";
 import { addedFindings, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
 import type { CollectionModel, ExpansionFill, ManagedNote } from "./collection-model";
@@ -28,7 +29,7 @@ import { exclusionPatterns, isExcluded } from "./paths";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
 import { followsLine04 } from "./specification-lines";
-import { exactData, exactJson, inexactDecimal, roundingIssues, withDigits } from "./exact-integers";
+import { exactData, exactJson, inexactDecimal, withDigits } from "./exact-integers";
 import type { MaterializationRuntime } from "./materialization";
 import { SchemaRegistry } from "./schema-registry";
 import type { ValidationResult } from "./types";
@@ -43,6 +44,7 @@ import {
   namesOldPlace,
   nestedValue,
   realChanges,
+  roundingIssues,
   withNested,
   writeTimes,
   type GivenValues,
@@ -51,13 +53,13 @@ import {
 
 type Data = Record<string, unknown>;
 
-export class EditError extends Error {
+export class EditError extends InputError {
   constructor(
     readonly rule_id: string,
     message: string,
     options?: ErrorOptions,
   ) {
-    super(`${rule_id}: ${message}`, options);
+    super(`${rule_id}: ${message}`, { rule_id }, options);
   }
 }
 
@@ -1164,7 +1166,7 @@ export function applyEdit(collectionRoot: string, plan: EditPlan): void {
     // Every name is looked up before the first write: a path that stands for several files stops here.
     const disk = namesOnDisk(collectionRoot);
     const [blocked] = blockedTargets(collectionRoot, disk, moves, (path) => leaving.has(path), plan.recased);
-    if (blocked) throw new Error(`${blocked}; nothing was written`);
+    if (blocked) throw new InputError(`${blocked}; nothing was written`);
     // A note that moves stays read-only when it was.
     const origin = new Map(plan.moves.map(({ from, to }) => [to, from]));
     const modeOf = (path: string) => {

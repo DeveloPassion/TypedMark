@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { InputError } from "./errors";
 import { beforeRecasing, listedName, obstacles, occupied, type Recased } from "./names-on-disk";
 
 /** Holds the new files, the old files, and the journal while a change is written. */
@@ -89,7 +90,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     // The folder keeps every other writer out, so it comes before the first look at a file.
     mkdirSync(work);
   } catch (error) {
-    throw new Error(interruption(collectionRoot) ?? message(error), { cause: error });
+    throw new InputError(interruption(collectionRoot) ?? message(error), {}, { cause: error });
   }
   try {
     claim(work);
@@ -106,13 +107,13 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
         if (written.has(path.toLowerCase()) !== first) return;
         const gone = inWork(files.length + index, "gone");
         retry(() => renameSync(at(path), gone));
-        if (digest(readFileSync(gone)) !== before) throw new Error(`${path} changed during the write`);
+        if (digest(readFileSync(gone)) !== before) throw new InputError(`${path} changed during the write`);
       });
     // Every place was free. A file that is there now came later, or has this name in another case.
     const place = (source: string, path: string) => {
       mkdirSync(dirname(at(path)), { recursive: true });
       retry(() => {
-        if (occupied(at(path))) throw new Error(`${path} is taken`);
+        if (occupied(at(path))) throw new InputError(`${path} is taken`);
         renameSync(source, at(path));
       });
     };
@@ -126,7 +127,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
       if (before === undefined) place(inWork(index, "new"), path);
       else
         retry(() => {
-          if (content(path) !== before) throw new Error(`${path} changed during the write`);
+          if (content(path) !== before) throw new InputError(`${path} changed during the write`);
           // A rename replaces the old file in one step, so the path is never missing. Windows refuses a read-only target.
           chmodSync(at(path), old! | 0o200);
           renameSync(inWork(index, "new"), at(path));
@@ -141,7 +142,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     try {
       recoverFiles(collectionRoot);
     } catch (failure) {
-      throw new Error(`${message(error)}; ${message(failure)}`, { cause: error });
+      throw new InputError(`${message(error)}; ${message(failure)}`, {}, { cause: error });
     }
     throw error;
   }
@@ -151,16 +152,16 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
   /** Look at every file and every place once, and fill the work folder. */
   function prepare(): Journal {
     for (const { path, before } of [...files, ...removed])
-      if (before !== undefined && content(path) !== before) throw new Error(`${path} changed after the plan; nothing was written`);
-    for (const { from } of moved) if (!occupied(at(from))) throw new Error(`${from} is gone since the plan; nothing was written`);
+      if (before !== undefined && content(path) !== before) throw new InputError(`${path} changed after the plan; nothing was written`);
+    for (const { from } of moved) if (!occupied(at(from))) throw new InputError(`${from} is gone since the plan; nothing was written`);
     // On a case-insensitive disk, a file that only changes case finds itself at its target.
     const freed = new Set([...removed.map(({ path }) => path), ...moved.map(({ from }) => from)].map((path) => path.toLowerCase()));
     const created = [...files.filter(({ before }) => before === undefined).map(({ path }) => path), ...moved.map(({ to }) => to)];
     const obstacle = obstacles(collectionRoot, beforeRecasing(recased));
     for (const path of created) {
       const reason = obstacle(path);
-      if (reason) throw new Error(`${path} cannot be written: ${reason}; nothing was written`);
-      if (occupied(at(path)) && !freed.has(path.toLowerCase())) throw new Error(`${path} is taken; nothing was written`);
+      if (reason) throw new InputError(`${path} cannot be written: ${reason}; nothing was written`);
+      if (occupied(at(path)) && !freed.has(path.toLowerCase())) throw new InputError(`${path} is taken; nothing was written`);
     }
     const folders = new Set<string>();
     for (const path of created) for (let folder = dirname(path); folder !== "." && !existsSync(at(folder)); folder = dirname(folder)) folders.add(folder);
@@ -189,8 +190,8 @@ export function recoverFiles(collectionRoot: string): Recovery {
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
   const content = contentOf(at);
-  if (!existsSync(work)) throw new Error("There is no interrupted write to recover");
-  if (running(work) !== undefined) throw new Error(interruption(collectionRoot));
+  if (!existsSync(work)) throw new InputError("There is no interrupted write to recover");
+  if (running(work) !== undefined) throw new InputError(interruption(collectionRoot)!);
   claim(work);
   const result: Recovery = { kept: [], missing: [], lost: [] };
   const { kept, missing, lost } = result;
@@ -231,7 +232,7 @@ export function recoverFiles(collectionRoot: string): Recovery {
       else kept.push(path);
     }
     if (conflicts.length)
-      throw new Error(
+      throw new InputError(
         `These files changed after the interrupted write: ${conflicts.join(", ")}. Move each one out of the collection, recover again, and then bring your changes back; nothing was restored`,
       );
     // The inner folder first, because the outer one is in its path. A folder that has its old name already stays.
@@ -251,7 +252,7 @@ export function recoverFiles(collectionRoot: string): Recovery {
       attempt(path, () => {
         const now = content(path);
         if (now === before) return chmodSync(at(path), mode ?? statSync(at(path)).mode);
-        if (now !== undefined && now !== after) throw new Error("it changed during the recovery");
+        if (now !== undefined && now !== after) throw new InputError("it changed during the recovery");
         if (!source) return void (now === undefined ? missing : lost).push(path);
         // Only a power loss leaves such a copy. The other files can still go back.
         if (digest(readFileSync(source)) !== before && !source.endsWith(".gone")) return void lost.push(path);
@@ -270,12 +271,12 @@ export function recoverFiles(collectionRoot: string): Recovery {
           continue;
         }
         attempt(from, () => {
-          if (occupied(at(from))) throw new Error("another file has this place now");
+          if (occupied(at(from))) throw new InputError("another file has this place now");
           mkdirSync(dirname(at(from)), { recursive: true });
           renameSync(waiting, at(from));
         });
       }
-    if (problems.length) throw new Error(`Some files are not restored; ${WORK} keeps them, and update --recover tries again: ${problems.join("; ")}`);
+    if (problems.length) throw new InputError(`Some files are not restored; ${WORK} keeps them, and update --recover tries again: ${problems.join("; ")}`);
     for (const folder of journal.folders) removeFolder(at(folder));
     commit(work);
   }
@@ -293,9 +294,13 @@ function readJournal(work: string): Journal {
   try {
     return JSON.parse(readFileSync(join(work, "journal.json"), "utf8")) as Journal;
   } catch (error) {
-    throw new Error(`${WORK}/journal.json cannot be read, so nothing was restored. The old files are in that folder, as <number>.old and <number>.gone`, {
-      cause: error,
-    });
+    throw new InputError(
+      `${WORK}/journal.json cannot be read, so nothing was restored. The old files are in that folder, as <number>.old and <number>.gone`,
+      {},
+      {
+        cause: error,
+      },
+    );
   }
 }
 

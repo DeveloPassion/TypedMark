@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { InputError } from "./errors";
 import { getCapabilities } from "./adapter";
 import { plainData, readArtifact, sameData } from "./canonical";
 import type { CollectionModel, ManagedNote } from "./collection-model";
@@ -334,7 +335,7 @@ export function collectChanges(original: Files, result: Files, plan: Pick<Update
 
 /** Apply a plan with nothing unresolved, all or nothing. */
 export function applyUpdate(collectionRoot: string, plan: Pick<UpdatePlan, "unresolved" | "files" | "removed"> & Partial<Pick<UpdatePlan, "moves">>): void {
-  if (plan.unresolved.length) throw new Error("The update plan has unresolved requirements");
+  if (plan.unresolved.length) throw new InputError("The update plan has unresolved requirements");
   // The plan has the names on the disk, but its snapshot has no hidden files, so a new file looks for its place again.
   const disk = namesOnDisk(collectionRoot);
   // A note that moves stays read-only when it was.

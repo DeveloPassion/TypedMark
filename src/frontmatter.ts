@@ -1,4 +1,5 @@
 import { isMap, parseDocument, type Document } from "yaml";
+import { InputError } from "./errors";
 
 export interface MarkdownDocument {
   data: Record<string, unknown>;
@@ -6,13 +7,13 @@ export interface MarkdownDocument {
   hasFrontmatter: boolean;
 }
 
-export class FrontmatterError extends Error {
+export class FrontmatterError extends InputError {
   constructor(
     message: string,
     readonly body = "",
     readonly rule?: string,
   ) {
-    super(message);
+    super(message, { rule_id: rule });
   }
 }
 

@@ -1,10 +1,11 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { InputError } from "./errors";
 import { queryCollection, QueryError, type QueryResult } from "./query";
 import type { SchemaRegistry } from "./schema-registry";
 import { isImplementedLine } from "./specification-lines";
 import type { ExtensionMap } from "./types";
-import { decodeUtf8 } from "./utf8";
+import { readJson } from "./utf8";
 
 export interface QueryCaseResult {
   name: string;
@@ -31,12 +32,12 @@ export function runQueryCases(
 ): QueryCaseResult[] {
   const path = join(vectorDirectory, "query-cases.json");
   if (!existsSync(path)) return [];
-  if (enabled["typedmark:queries"] !== "0.1.0") throw new Error("Query cases require the enabled typedmark:queries contract");
-  const input: unknown = JSON.parse(decodeUtf8(readFileSync(path), path));
+  if (enabled["typedmark:queries"] !== "0.1.0") throw new InputError("Query cases require the enabled typedmark:queries contract");
+  const input: unknown = readJson(path);
   const errors = registry.validate("conformance-query.schema.json", input);
-  if (errors.length) throw new Error(`Invalid query cases: ${errors.map((error) => error.message).join("; ")}`);
+  if (errors.length) throw new InputError(`Invalid query cases: ${errors.map((error) => error.message).join("; ")}`);
   const cases = input as QueryCase[];
-  if (new Set(cases.map((entry) => entry.name)).size !== cases.length) throw new Error("Duplicate query case names");
+  if (new Set(cases.map((entry) => entry.name)).size !== cases.length) throw new InputError("Duplicate query case names");
   return cases.map((entry) => {
     const result: QueryCaseResult = { name: entry.name, status: "passed", differences: [] };
     // A case for a line that a tool does not have ends when this one implements the line. It is no pass.
