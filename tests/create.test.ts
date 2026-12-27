@@ -608,7 +608,7 @@ test("an integer above 2^53 is stored with each digit, or the note is refused (E
   for (const type of ["named", "limited", "shown"]) {
     const { unresolved } = refused(root, type, { title: type, a: BigInt(big) });
     expect(unresolved.map(({ rule }) => rule)).toEqual(["ER-28"]);
-    expect(unresolved[0]!.message).toContain(big);
+    expect(unresolved[0]!.message).toContain(type === "shown" ? "expansion own: it shows an integer above 2^53" : big);
   }
   expect(refused(root, "ready", { title: "R" }).needs.fields.map(({ field }) => field)).toEqual(["a"]);
   expect(create(root, "ready", { title: "R", a: BigInt(big) }).content).toContain(`a: ${big}\n`);
@@ -691,4 +691,79 @@ test("a creation names the note_field links that it takes, and refuses an ambigu
   const { unresolved } = refused(two, "task", { title: "Ann" });
   expect(unresolved).toEqual([{ rule: "NL-19", message: expect.stringContaining("Dash.md: expansion own: ") }]);
   expect(unresolved[0]!.message).toContain("Ann");
+});
+
+test("a rounded default of the schema, and a number that the template rounds, are asked for (ER-28)", () => {
+  const big = "9007199254740993";
+  // The schema is text, because a number of this file would be rounded already.
+  const root = collection({}, { templates: { "decimal.md": `---\na: ${big}.0\n---\n`, "partly.md": "---\no: {t: x}\n---\n" } });
+  const schema = (type: string, frontmatter: string) => {
+    const kinds = "{belongs_to: {allowed_note_types: {}}, related_to: {allowed_note_types: {}}}";
+    write(
+      root,
+      `.typedmark/schemas/${type}.md`,
+      `---\nspecification_version: 0.4.0\ndescription: T.\nstorage: {folder_pattern: N}\nrelationships: ${kinds}\nfrontmatter: ${frontmatter}\n---\n`,
+    );
+  };
+  const object = `{o: {type: object, fields: {t: {type: text}, i: {type: integer, default_value: ${big}}}}}`;
+  schema("long", "{a: {type: integer, default_value: 1000000000000000000001}}");
+  schema("inner", object);
+  schema("partly", object);
+  schema("items", `{l: {type: list, items: ${object.slice(4, -1)}}}`);
+  schema("decimal", "{a: {type: number}}");
+  schema("whole", `{a: {type: any, default_value: {deep: [${big}]}}}`);
+  const asked = (type: string, values: Data = {}) => {
+    const { needs, unresolved } = plan(root, type, values, { name: type });
+    expect(unresolved.map(({ rule }) => rule)).toEqual(["ER-28"]);
+    return needs.fields.filter(({ required }) => required).map(({ field, message }) => [field, message]);
+  };
+  const rounded = (field: string) => `The default of ${field} is above 2^53, and this tool would round it, so it needs a value`;
+  expect(asked("long")).toEqual([["a", rounded("a")]]);
+  expect(asked("inner", { o: { t: "x" } })).toEqual([["o", rounded("o.i")]]);
+  expect(asked("partly")).toEqual([["o", rounded("o.i")]]);
+  expect(asked("items", { l: [{ t: "x", i: 1 }, { t: "y" }] })).toEqual([["l", rounded("l.i")]]);
+  expect(asked("whole")).toEqual([["a", rounded("a.deep")]]);
+  expect(asked("decimal")).toEqual([["a", `The template gives a the number ${big}.0, and this tool would round it, so it needs a value`]]);
+  // A given value makes the default harmless.
+  expect(create(root, "inner", { o: { t: "x", i: BigInt(big) } }, { name: "given" }).content).toContain(`  i: ${big}\n`);
+  expect(create(root, "decimal", { a: 2 }, { name: "decimal" }).content).toContain("a: 2\n");
+});
+
+test("needs says that a field must be empty, and what a name must meet (ER-34)", () => {
+  const root = collection(
+    {},
+    {
+      types: {
+        ticket: {
+          storage: { folder_pattern: "N", note_name_regex: "^L-[0-9]+$" },
+          relationships: nothing,
+          frontmatter: { state: { type: "text", default_value: "open" }, day: { type: "date", nullable: true } },
+          conditions: [{ when: { state: { equals: "open" } }, then: { require_null: ["day"] } }],
+        },
+      },
+      config: { extensions: { "typedmark:reuse": "0.1.0" } },
+    },
+  );
+  const filled = plan(root, "ticket", { day: "2027-01-02" }, { name: "L-1" });
+  expect(filled.needs.fields).toEqual([
+    {
+      field: "day",
+      required: false,
+      input: false,
+      must_be_empty: true,
+      type: "date",
+      rule: "NTS-90",
+      message: "day must have no value here, because of a condition of the type",
+    },
+  ]);
+  expect(filled.unresolved.map(({ rule }) => rule)).toEqual(["NTS-90"]);
+  const pattern = { regex: "^L-[0-9]+$" };
+  expect(plan(root, "ticket", {}, { name: "x" }).needs).toEqual({
+    name: { message: "Free note name x does not match note_name_regex", ...pattern },
+    fields: [],
+  });
+  const unsafe = plan(root, "ticket", {}, { name: "a/b" });
+  expect(unsafe.needs).toEqual({ name: { message: 'The name "a/b" cannot be the name of a file', ...pattern }, fields: [] });
+  expect(unsafe.unresolved.map(({ rule }) => rule)).toEqual(["NTS-180"]);
+  expect(plan(root, "ticket", {}, { name: ".x" }).needs.name).toEqual({ message: expect.any(String), ...pattern });
 });

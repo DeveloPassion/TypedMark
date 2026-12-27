@@ -32,6 +32,8 @@ interface RefreshInput {
   changed: readonly string[];
   /** The text of another note, as it is on the disk. */
   text(path: string): string;
+  /** How many notes each reading of the collection has. */
+  notes: number;
   /** Where the body of a text starts. */
   bodyStart(text: string): number;
   /** The collection with these texts. */
@@ -50,10 +52,15 @@ export interface Refresh extends Omit<ExpansionReport, "retargeted"> {
 
 /**
  * An expansion can read what another one shows, or its own text, so a chain needs a round for each
- * of its links. A text that grows without an end must stop somewhere: each round reads the collection.
+ * of its links. Such a round gives some expansion its first new text. Only the other rounds can go
+ * on without an end, and each round reads the collection, so these limits are for all expansions together.
  */
-const ROUNDS = 100;
-const LONGEST = 1_000_000;
+const ROUNDS = { most: 100, least: 20, notes: 10_000 };
+/** How many characters the texts can grow from their third one on, and how many in all rounds after the second. */
+const GROWTH = { again: 50_000, all: 500_000 };
+
+/** Why an expansion that shows an integer above 2^53 gets no text (#101). */
+export const ROUNDED = "it shows an integer above 2^53, and this tool would round it";
 
 const idOf = (descriptor: unknown) => (descriptor as { id?: unknown }).id;
 
@@ -143,7 +150,11 @@ export function refreshExpansions(input: RefreshInput): Refresh {
     for (const [id, own] of texts.get(path) ?? []) body = body === undefined ? undefined : withRegion(body, id, own);
     return body === undefined ? undefined : text.slice(0, start) + body;
   };
-  const rounds = new Map<string, number>();
+  const counts = new Map<string, number>();
+  /** The rounds without a first new text: how many there can be, and how many there were since that changed. */
+  let allowed = Math.min(ROUNDS.most, Math.max(ROUNDS.least, Math.floor(ROUNDS.notes / input.notes)));
+  let idle = 0;
+  const grown = { again: 0, all: 0 };
   const given = new Map<string, { path: string; expansion: string; rule: string; message: string }>();
   const give = ({ path, expansion }: ExpansionState, rule: string, message: string) => {
     given.set(key(path, expansion), { path, expansion, rule, message });
@@ -163,27 +174,51 @@ export function refreshExpansions(input: RefreshInput): Refresh {
   };
   const result = new Map<string, string>();
   let after: CollectionModel;
-  for (;;) {
+  for (let round = 1; ; round++) {
     after = input.read(new Map([...files, ...result]));
     const stale = (after.expansions ?? []).filter((state) => {
       return state.stale && follows(state) && known(state)?.stale !== true && !given.has(key(state.path, state.expansion));
     });
     if (!stale.length) break;
-    const count = (state: ExpansionState) => rounds.get(key(state.path, state.expansion)) ?? 0;
-    for (const state of stale) {
-      const round = count(state) + 1;
-      rounds.set(key(state.path, state.expansion), round);
-      const { length } = state.expected!;
-      if (round > ROUNDS) give(state, "RHT-153", `${endless} still changes after ${ROUNDS} rounds`);
-      else if (round > 2 && length > LONGEST) give(state, "RHT-153", `${endless} grows to ${length} characters in ${round} rounds`);
-      else texts.set(state.path, (texts.get(state.path) ?? new Map<string, string>()).set(state.expansion, state.expected!));
-    }
+    for (const state of stale) if (state.rounded) give(state, "ER-28", ROUNDED);
+    const count = (state: ExpansionState) => counts.get(key(state.path, state.expansion)) ?? 0;
+    if (stale.every(count)) idle++;
+    for (const state of stale) counts.set(key(state.path, state.expansion), count(state) + 1);
+    // What only shows such an expansion has changed less often, and can settle when that one has its old text.
+    const giveMost = (reason: string) => {
+      const left = stale.filter((state) => !given.has(key(state.path, state.expansion)));
+      const most = Math.max(...left.map(count));
+      for (const state of left) if (count(state) === most) give(state, "RHT-153", `${endless} ${reason}`);
+    };
+    const larger = stale.filter((state) => {
+      const last = texts.get(state.path)?.get(state.expansion) ?? known(state)?.expected ?? "";
+      const more = state.expected!.length - last.length;
+      if (state.rounded || more <= 0 || round <= 2) return false;
+      grown.all += more;
+      if (count(state) > 2) grown.again += more;
+      return true;
+    });
+    const alone = grown.again > GROWTH.again;
+    if (alone || grown.all > GROWTH.all)
+      for (const state of larger)
+        give(
+          state,
+          "RHT-153",
+          alone
+            ? `${endless} grows to ${state.expected!.length} characters in ${round} rounds`
+            : `the texts that read each other grow by more than ${GROWTH.all} characters together`,
+        );
+    for (const state of stale)
+      if (!given.has(key(state.path, state.expansion)))
+        texts.set(state.path, (texts.get(state.path) ?? new Map<string, string>()).set(state.expansion, state.expected!));
     const all = digest(Buffer.from(JSON.stringify([...texts].map(([path, own]) => [path, [...own]]))));
-    if (seen.has(all)) {
-      // What only shows the loop has changed less often, and can settle when the loop is gone.
-      const most = Math.max(...stale.map(count));
-      for (const state of stale) if (count(state) === most) give(state, "RHT-153", `${endless} comes back to an earlier text`);
-    } else seen.add(all);
+    if (seen.has(all)) giveMost("comes back to an earlier text");
+    else seen.add(all);
+    if (idle > allowed) {
+      giveMost(`still changes after ${allowed} rounds`);
+      // Another one gets a shorter time, so that all of them together have an end.
+      [idle, allowed] = [0, Math.floor(allowed / 2)];
+    }
     for (const path of new Set(stale.map((state) => state.path))) {
       const text = written(path) ?? withoutBreaking(path, stale);
       if (text === source(path)) result.delete(path);

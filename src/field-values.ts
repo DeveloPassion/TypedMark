@@ -54,6 +54,8 @@ export function boundRule(type: FieldType, bound: "min" | "max"): string {
   return type === "text" || type === "link" ? length : isSized(type) ? count : stored;
 }
 
+/** Whether a number that this tool read can be an integer with other digits in the file (#101). */
+export const maybeRounded = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value);
 export function isMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) && [null, Object.prototype].includes(Object.getPrototypeOf(value));
 }

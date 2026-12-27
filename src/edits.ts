@@ -28,7 +28,7 @@ import { exclusionPatterns, isExcluded } from "./paths";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
 import { followsLine04 } from "./specification-lines";
-import { roundingIssues } from "./exact-integers";
+import { exactData, exactJson, inexactDecimal, roundingIssues, withDigits } from "./exact-integers";
 import type { MaterializationRuntime } from "./materialization";
 import { SchemaRegistry } from "./schema-registry";
 import type { ValidationResult } from "./types";
@@ -189,7 +189,8 @@ const keyComment = (line: string, width: number): string | undefined => /^\s*:\s
 
 /** A list, or a block mapping, changes in place: the items that stay keep their comments and quotes. Undefined for any other change, and for a list in flow style without a comment. */
 function grown(lines: readonly string[], key: string, value: unknown, width: number): string[] | undefined {
-  const document: Document = parseDocument(lines.join("\n"), YAML);
+  // An item that stays is written again, with each digit of its integers.
+  const document: Document = parseDocument(lines.join("\n"), { ...YAML, intAsBigInt: true });
   const node = document.get(key, true);
   if (
     document.errors.length ||
@@ -255,6 +256,9 @@ export const exactFrontmatter = (text: string): Data | undefined => {
   const located = locate(text);
   return located && valuesOfLines(located.lines.map((line) => line.text));
 };
+
+/** The frontmatter of a note that this tool read, with the source of each number. */
+export const frontmatterDocument = (text: string): Document => parseDocument((locate(text)?.lines ?? []).map((line) => `${line.text}\n`).join(""), YAML);
 
 /** Whether a note has a frontmatter block; a thematic break at its start is not one. */
 export const hasFrontmatter = (text: string): boolean => locate(text) !== undefined;
@@ -950,6 +954,20 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       const next = Object.entries(value).map(([key, child]) => [key, each(child, Object.hasOwn(fields, key) ? fields[key] : undefined)] as const);
       return next.some(([key, child]) => !Object.is(child, (value as Data)[key])) ? Object.fromEntries(next) : value;
     };
+    let source: { document: Document; data: Data } | undefined;
+    /** A changed value of this note, with the digits that its numbers have in the text (ER-1). */
+    const exactly = (key: string, value: unknown): unknown => {
+      if (!source) {
+        const document = frontmatterDocument(text);
+        source = { document, data: (exactData(document) ?? {}) as Data };
+      }
+      const decimal = inexactDecimal(source.document, key);
+      const exact = decimal === undefined ? withDigits(value, source.data[key]) : undefined;
+      if (exact) return exact.value;
+      const number = decimal === undefined ? "an integer above 2^53" : `the number ${decimal}`;
+      unresolved("ER-1", `${candidate.path}: ${key} must be written again, and ${number} would lose digits`);
+      return value;
+    };
     // Frontmatter link values, as whole strings or list items.
     const changes: Data = candidate.path === request.path ? { ...set } : {};
     const synced = [...(inverse?.changes.get(candidate.path)?.values() ?? [])];
@@ -975,6 +993,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         return link ?? item;
       };
       changes[key] = Array.isArray(value) ? value.map(follow) : follow(value);
+      if (change && !(candidate.path === request.path && Object.hasOwn(set, key))) changes[key] = exactly(key, changes[key]);
       if (change) plan.inverse.push({ path: mapped(candidate.path), field: key, added: written, removed: change.removed });
     }
     // Links in frontmatter that cannot be read cannot follow a change either (ER-7).
@@ -988,12 +1007,13 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     const stored: Data = candidate.stored;
     for (const [key, value] of Object.entries(stored)) {
       if (Object.hasOwn(changes, key)) continue;
-      const next = relinked(value, managedNote && Object.hasOwn(managedNote.fields, key) ? managedNote.fields[key] : undefined);
+      const linked = relinked(value, managedNote && Object.hasOwn(managedNote.fields, key) ? managedNote.fields[key] : undefined);
       // A `.nan` is equal to itself here, so it is not written again (ER-1).
-      if (Object.is(next, value)) continue;
+      if (Object.is(linked, value)) continue;
+      const next = exactly(key, linked);
       // A given value is stored as it is (ER-28), except when its note moves in this plan.
       if (isNew && !moves.size)
-        unresolved("ER-10", `${candidate.path}: a link in ${key} would not reach the same note any more. Give ${JSON.stringify(next)} instead`);
+        unresolved("ER-10", `${candidate.path}: a link in ${key} would not reach the same note any more. Give ${exactJson(next)} instead`);
       changes[key] = next;
     }
     // A note archived only by a marker stays archived when it leaves every marker (ARC-12).
@@ -1111,6 +1131,7 @@ function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, c
     changed,
     text: (path) => readFileSync(join(collectionRoot, disk.of(path)), "utf8"),
     bodyStart,
+    notes: model.documents.length,
     read: (files) =>
       readCollectionModel(
         { collectionRoot, schemaDirectory },

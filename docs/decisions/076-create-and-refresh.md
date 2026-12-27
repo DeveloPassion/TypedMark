@@ -17,12 +17,23 @@ of specification 0.4.0, for the notes of every line. Extends the
   so the collection is read again after each round. A chain settles in at most one round
   for each expansion, and there is no limit on its length. An expansion that reads its own
   text can settle too, for example a list that finds one more note in each round.
-- **When it does not settle.** Three signs stop an expansion. The texts of all expansions
-  come back to a state that they had before, which is a loop. The expansion got 100 new
-  texts. Its text is longer than a million characters after more than two rounds. It gets
-  back the text that it had, the plan says which sign it was, and the others go on. The
-  last two signs are limits of this tool: each round reads the whole collection, so a text
-  that only grows must stop somewhere.
+- **When it does not settle.** An expansion that does not settle gets back the text that it
+  had, the plan says why, and the others go on. The first sign is a loop: the texts of all
+  expansions come back to a state that they had before. A text that only grows has no such
+  sign, and each round reads the whole collection. So this tool has three limits, for all
+  expansions together:
+  - **Rounds.** A chain gives in each round some expansion its first new text. Only the
+    other rounds can go on without an end, and they are counted. There can be 100 of them,
+    or 10,000 divided by the number of notes when that is less, but never less than 20.
+    Then the expansion that changed most often stops. The next one gets half of the rounds.
+  - **Growth.** From their third text on, the expansions can grow by 50,000 characters in
+    total. A list of tasks that finds its own tasks can double in each round, or worse.
+  - **Growth of a chain.** After the second round, all texts can grow by 500,000
+    characters in total, also the ones that change for the first time.
+
+  A limit can also stop an expansion that would settle. An example is a list that finds one
+  more note in each round, for more rounds than the limit. It stays out of date, and the
+  plan names it.
 - **What stays.** An expansion that was stale before the change stays, and stays a finding.
   A `manual` or `once` expansion is never refreshed. A note that is written only for a
   refresh keeps its `updated_at` (`MN-303`).
@@ -74,14 +85,23 @@ not matter:
   their order (`NTS-196`). `required` is false for an input that can stay empty. The
   validator finds the needs, so the severities of the collection count. For a derived
   field, the plan asks for its sources. A field with a wrong value is a need too, with what
-  is wrong. Each need has what the schema says about a value: the allowed values, also from
+  is wrong. A field that a condition wants empty has `must_be_empty`, and is not required.
+  A name that the type does not accept is in `needs.name`, with its pattern. Each need has what the schema says about a value: the allowed values, also from
   a vocabulary, the format, the pattern, the bounds, and the fields of an object.
 - **An integer keeps its digits.** `create` stores an integer above 2^53 exactly, from
   `--set` and from the template. The rest of the tool still reads it as a rounded number
-  (#101). So the plan stops when the path, a limit of the field, or a refreshed text would
+  (#101). So the plan stops when the path, a limit of the field, or an expansion would
   show or use the rounded one, and when the value comes from a default of the schema or
-  from a sequence.
-  `edit` and `retype` refuse such an integer.
+  from a sequence. It also stops when the template gives a decimal with more digits than a
+  number keeps, such as `9007199254740993.0`. `edit` and `retype` refuse such an integer in
+  a given value.
+- **A value that is written again keeps its digits** (`ER-1`, `RT-3`). A new link, a link
+  back, or a new time in an object or a list writes the whole value again, and a re-typing
+  writes the whole frontmatter. The planner takes the integers from the text of the note. A
+  decimal with too many digits cannot be written again, so the plan stops there.
+- **No expansion gets a rounded integer.** The refresh leaves an expansion as it is when it
+  shows an integer above 2^53, and names it in `notEvaluated`. The tool does not know if
+  the integer was rounded, so an exact one such as 2^60 counts too.
 - **The body has its headings.** A required H2 that the template lacks goes to the place
   of `ER-41`, and the title becomes the H1 when the type asks for one (`ER-29`). The
   template keeps its text and its line endings, and tracked regions get their receipts
@@ -116,9 +136,12 @@ The text leaves some points open. There, the plan writes nothing and says why:
   the error.
 - A refresh can give a note an error, for example a duplicate heading. An edit reports it
   in `findings` and does not stop, because `ER-26` is about inverse links.
-- A query that filters or sorts by an integer above 2^53 uses the rounded number (#101).
-- Two creations that run at the same time do not see each other. Both can be written with
-  the same sequence number or `unique` value. `validate` then reports it (`FDR-83`).
+- A query that filters or sorts by an integer above 2^53 uses the rounded number, and so
+  does the path of a note that `edit`, `rename`, or `retype` files again (#101).
+- Two writes that run at the same time do not see each other, because a write checks only
+  the files that it changes. Two creations can get the same sequence number or `unique`
+  value, and `validate` then reports it (`FDR-83`). A link can also reach another note than
+  the plan says, for example when the other write adds a note with the same name.
 - The generators `ulid` and `random` are not implemented. `create` asks for the value.
 - An optional affix and an optional note folder are left out (`NTS-190`). The command has
   no option to ask for them.

@@ -59,7 +59,7 @@ test.each(calls)("%s: an option without its value, bad YAML, and a field given t
     ["--set", "n=1", "--set", "n=2"],
     ...(call[0] === "create" ? [["--name"], ["--name", "--write"]] : []),
     ...(call[0] === "edit" ? [["--unset"], ["--unset", "--write"]] : []),
-    ...(call[0] === "retype" ? [["--map"], ["--accept", "--write"]] : []),
+    ...(call[0] === "retype" ? [["--map"], ["--map", "s"], ["--map", "n=t", "--map", "n=x"], ["--accept", "--write"]] : []),
   ]) {
     const { code, error, out } = run(...call, ...wrong);
     expect([wrong, code, out]).toEqual([wrong, 2, ""]);
@@ -70,6 +70,23 @@ test.each(calls)("%s: an option without its value, bad YAML, and a field given t
 
 test("rename needs the value of each option too", () => {
   expect(run("rename", "N/A.md", "N/C.md", "--schemas", "--write").code).toBe(2);
+});
+
+test("each option that takes a value needs one, in every command", () => {
+  const systems = ["--from", "a", "--to", "b"];
+  for (const call of [
+    ["update", ...systems, "--value", "x=7", "--value"],
+    ["update", ...systems, "--keep", "--write"],
+    ["update", "--from", "--to", "b"],
+    ["add", "--system", "a", "--take"],
+    ["query", "--query", "--query-version", "0.4.0"],
+    ["validate", "--mode"],
+    ["view", "board", "--format"],
+  ]) {
+    const { code, error, out } = run(...call);
+    expect([call, code, out]).toEqual([call, 2, ""]);
+    expect(error).toEndWith(" needs a value\n");
+  }
 });
 
 test.each(calls)("%s: a value can start with a dash", (...call) => {

@@ -24,6 +24,17 @@ import { LANGUAGE_TAG } from "./translations";
 import { parseValue } from "./exact-integers";
 
 const [command, target, ...rest] = Bun.argv.slice(2);
+/** The options that take a value, in every command. */
+const VALUED = new Set(
+  "accept apply-set description drop edition exclude-set format from keep language map mode name query query-version replace schemas scope set source system take to unset value"
+    .split(" ")
+    .map((name) => `--${name}`),
+);
+rest.forEach((argument, index) => {
+  // Another option is no value. The value of a field can start with a dash, after its `=`.
+  const value = rest[index + 1];
+  if (VALUED.has(argument) && (!value || value.startsWith("--"))) fail(`${argument} needs a value`);
+});
 
 if (command === "capabilities") {
   console.log(json(getCapabilities()));
@@ -224,7 +235,6 @@ if (command === "capabilities") {
   if (!schemaDirectory || !language || !LANGUAGE_TAG.test(language)) fail("translations requires <collection> --language <tag> --schemas <directory>");
   console.log(json(applied(() => reportTranslations(resolve(target), resolve(schemaDirectory), language))));
 } else if (command === "retype" && target) {
-  requireValues("--to", "--map", "--set", "--accept", "--schemas");
   // Dry run unless --write; prints the plan and exits non-zero with unresolved requirements (RT-10).
   const notePath = rest[0];
   const schemaDirectory = option(rest, "--schemas");
@@ -233,7 +243,12 @@ if (command === "capabilities") {
     fail(
       "retype requires <collection> <note-path> --to <note-type> --schemas <directory> [--map source=target]... [--set field=yaml]... [--accept other-note]... [--write]",
     );
-  const map = Object.fromEntries(pairs("--map").map(([source, field]) => [source, field ?? ""]));
+  const map: Record<string, string> = {};
+  for (const [source, field] of pairs("--map")) {
+    if (!field) fail(`--map ${source} needs a target: --map source=target`);
+    if (Object.hasOwn(map, source)) fail(`--map gives ${source} twice`);
+    map[source] = field;
+  }
   const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values: fieldValues("--set"), accept: paths("--accept") });
   const { content, edit, ...summary } = plan;
   const write = rest.includes("--write") && !plan.unresolved.length;
@@ -242,7 +257,6 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if (command === "create" && target) {
   // Dry run unless --write. `needs` says what to give in the next call (ER-34).
-  requireValues("--set", "--name", "--schemas");
   const noteType = rest[0];
   const schemaDirectory = option(rest, "--schemas");
   if (!noteType || noteType.startsWith("--") || !schemaDirectory)
@@ -257,7 +271,6 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if ((command === "edit" || command === "rename") && target) {
   // Dry run unless --write: the plan lists moves and link rewrites first (ER-15), and nothing is written when unresolved (ER-14).
-  requireValues("--set", "--unset", "--schemas");
   const notePath = rest[0];
   const schemaDirectory = option(rest, "--schemas");
   const renameTo = command === "rename" ? rest[1] : undefined;
@@ -313,13 +326,6 @@ function fieldValues(name: string): Record<string, unknown> {
     }
   }
   return { ...values };
-}
-/** Stop at an option without a value. Another option is no value; a value of a field can start with a dash, after its `=`. */
-function requireValues(...names: string[]): void {
-  rest.forEach((argument, index) => {
-    const value = rest[index + 1];
-    if (names.includes(argument) && (!value || value.startsWith("--"))) fail(`${argument} needs a value`);
-  });
 }
 /** Paths in a plan use forward slashes on every system. */
 function paths(name: string): string[] {

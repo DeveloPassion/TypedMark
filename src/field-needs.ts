@@ -32,6 +32,8 @@ export interface FieldNeed extends FieldHints {
   field: string;
   /** False for an input that can stay without a value (NTS-197). */
   required: boolean;
+  /** A condition of the type wants the field without a value. */
+  must_be_empty?: boolean;
   /** Whether the type names the field among the values to ask for (NTS-194). */
   input: boolean;
   /** Why the note cannot be without it, or what is wrong with the value that it got. */
@@ -73,8 +75,12 @@ export function hintsOf(definition: FieldDefinition, vocabularies: Vocabularies 
   });
 }
 
+export const mustBeEmpty = ({ rule_id, code }: ValidationResult): boolean => rule_id === "NTS-90" && code === "invalid_field_value";
+
 /** The message of an error on a field, for the caller who gave the values, or did not. */
-export function explained({ field, rule_id, message }: ValidationResult, given: Record<string, unknown>, fields: Record<string, FieldDefinition>): string {
+export function explained(error: ValidationResult, given: Record<string, unknown>, fields: Record<string, FieldDefinition>): string {
+  const { field, rule_id, message } = error;
+  if (mustBeEmpty(error)) return `${field} must have no value here, because of a condition of the type`;
   const path = field?.split(".") ?? [];
   if (!path.length) return message;
   const value = nestedValue(given, path);

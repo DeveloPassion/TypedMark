@@ -278,9 +278,9 @@ lists the values to give or to correct, with what each one must meet, and `exist
 that has the path already. See the
 [creation decision](docs/decisions/076-create-and-refresh.md#one-new-note-from-its-type).
 `--set` takes YAML, so put quotes around a link: `--set 'project="[[Launch]]"'`. `create` stores
-an integer above 2^53 with each of its digits, and `edit` and `retype` refuse it. For these
-commands, an option without its value, text that is not YAML, and a field that is given twice
-end with exit code 2.
+an integer above 2^53 with each of its digits, and `edit` and `retype` refuse it as a given value.
+In these commands, text that is not YAML and a field that is given twice end with exit code 2.
+In every command, so does an option without its value.
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `create`, `edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and

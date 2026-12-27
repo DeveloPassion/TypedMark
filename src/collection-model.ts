@@ -37,6 +37,8 @@ export interface ExpansionState {
   expected?: string;
   /** The region has another text, or none yet. */
   stale?: boolean;
+  /** The text shows an integer above 2^53, which can have other digits in its note (#101). */
+  rounded?: boolean;
   /** Why there is no such text. `unavailable`: this tool lacks a contract that the source needs. */
   failure?: ValueFailure & { unavailable: boolean };
 }

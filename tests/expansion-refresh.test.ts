@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
 import { applyEdit, planEdit, type EditRequest } from "../src/edits";
-import { withRegion } from "../src/expansion-refresh";
+import type { CollectionModel, ExpansionState } from "../src/collection-model";
+import { refreshExpansions, withRegion } from "../src/expansion-refresh";
 import { applyRetype, planRetype } from "../src/retype";
 import { validateCollection } from "../src/validator";
 
@@ -313,6 +314,49 @@ test("a chain of expansions settles, also after more than eight rounds (ER-47)",
   expect(planned.notEvaluated).toEqual([]);
   expect(planned.refreshed).toHaveLength(16);
   expect(results(chain)).toEqual([]);
+});
+
+test("the limits do not stop a chain of 130 notes, or an expansion that shows all of it", () => {
+  const names = Array.from({ length: 130 }, (_, index) => `N${index}.md`);
+  const shown = (text: string) => /-->\n([^]*?)\n?<!-- \//u.exec(text)![1]!;
+  const old = region(summary, "");
+  let rounds = 0;
+  // Each note shows the text of the one before, and the last one counts them. The evaluation is not a part of this test.
+  const read = (files: ReadonlyMap<string, string>) => {
+    rounds++;
+    const texts = names.map((path) => shown(files.get(path) ?? old));
+    const state = (path: string, expected: string): ExpansionState => {
+      const stale = expected !== shown(files.get(path) ?? old);
+      return { path, expansion: "own", mode: "auto", pending: false, source: summary, expected, stale };
+    };
+    const count = texts.filter(Boolean).length;
+    const expansions = [...names.map((path, index) => state(path, index ? texts[index - 1]! : "go")), state("All.md", count ? String(count) : "")];
+    return { expansions } as unknown as CollectionModel;
+  };
+  const settled = refreshExpansions({
+    before: [],
+    origin: (path) => path,
+    files: new Map(),
+    changed: [],
+    text: () => old,
+    bodyStart: () => 0,
+    notes: 5000,
+    read,
+  });
+  expect([settled.notEvaluated, settled.files.size, rounds]).toEqual([[], 131, 132]);
+  expect(shown(settled.files.get("All.md")!)).toBe("130");
+});
+
+test("texts that grow together in many notes stop together, before they are large", () => {
+  const tasks = { kind: "query", column: "text", query: { ...version, rows: "items", select: [{ kind: "item", property: "text", as: "text" }] } };
+  const grows = region(tasks, "", { render: { item: "- [ ] ${value}" } });
+  const root = collection({
+    "S.md": [note("S"), region(summary, "", { id: "seed", render: { item: "- [ ] ${value}" } })],
+    ...Object.fromEntries(Array.from({ length: 30 }, (_, index): [string, [Data, string]] => [`A${index}.md`, [note(`A${index}`), grows]])),
+  });
+  const planned = edit(root, { path: "S.md", set: { summary: "seed" } });
+  expect(planned.refreshed).toEqual([{ path: "S.md", expansions: ["seed"] }]);
+  expect(planned.notEvaluated).toHaveLength(30);
 });
 
 test("an expansion in a loop stays as it was, and one that only shows the loop gets its text", () => {

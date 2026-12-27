@@ -4,7 +4,7 @@ import { mayMatch, parseNoteLink, resolveNoteLink, buildRelationshipGraph, type 
 import { analyzeQuery, evaluateQueryWithColumns, parseQuery, QueryError, requireSchemaModel, usesContextNote } from "./query-engine";
 import { matchesNoteType } from "./reuse";
 import { compareUnicodeCodePoints } from "./order";
-import type { FieldDefinition } from "./field-values";
+import { maybeRounded, type FieldDefinition } from "./field-values";
 import type { SchemaRegistry } from "./schema-registry";
 import { formatted } from "./storage";
 import type { TabularSource } from "./views";
@@ -30,11 +30,13 @@ function requireSource(model: CollectionModel, type: string): void {
   }
 }
 
-export function expansionValues(value: unknown, definition?: FieldDefinition): string[] {
+/** `rounded` is called for an integer that can have other digits in its note (#101). */
+export function expansionValues(value: unknown, definition?: FieldDefinition, rounded?: () => void): string[] {
   if (value === null || value === undefined) return [];
   const scalar = (value: unknown, definition?: FieldDefinition): string => {
     if (typeof value === "string") return value;
     if (typeof value === "boolean") return String(value);
+    if (maybeRounded(value)) rounded?.();
     if (typeof value === "number" && Number.isFinite(value))
       return definition?.type === "integer" || (!definition && Number.isInteger(value)) ? BigInt(value).toString() : String(value).replace("e+", "e");
     throw new ExpansionError("RHT-120", "Expansion values must be scalars or flat non-null scalar lists");
@@ -104,19 +106,19 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
   const requireContract = (extension: string) => {
     if (!model.report.evaluated_extensions[extension]) throw new QueryError("RHT-163", `Required source contract ${extension} is unavailable`, { extension });
   };
-  const fieldValues = (document: CollectionNote, field: string, rule: string): string[] => {
+  const fieldValues = (document: CollectionNote, field: string, rule: string, rounded?: () => void): string[] => {
     const note = notes.get(document.path);
     if (note) {
       requireSource(model, note.noteType);
       if (!Object.hasOwn(note.fields, field)) throw new ExpansionError(rule, `Undeclared source field ${field}`);
     }
-    return expansionValues(Object.hasOwn(document.stored, field) ? document.stored[field] : undefined, note?.fields[field]);
+    return expansionValues(Object.hasOwn(document.stored, field) ? document.stored[field] : undefined, note?.fields[field], rounded);
   };
-  return (source: Data, document: CollectionNote, version: string): string[] => {
+  return (source: Data, document: CollectionNote, version: string, rounded?: () => void): string[] => {
     if (source.kind === "self_field") {
       if (document.hasFrontmatter === false || document.frontmatterValid === false)
         throw new ExpansionError("RHT-169", "self_field requires valid frontmatter");
-      return fieldValues(document, source.field, "RHT-171");
+      return fieldValues(document, source.field, "RHT-171", rounded);
     }
     if (source.kind === "note_field") {
       const link = parseNoteLink(source.note);
@@ -124,7 +126,7 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
       const resolved = resolveNoteLink(link, document.path, model);
       const target = resolved.kind === "note" ? notes.get(resolved.path) : undefined;
       if (!target) throw new ExpansionError("RHT-123", "note_field must resolve to one managed note");
-      return fieldValues(target, source.field, "RHT-172");
+      return fieldValues(target, source.field, "RHT-172", rounded);
     }
     if (source.kind === "file") return [source.value === "path" ? document.path : posix.basename(document.path, source.value === "stem" ? ".md" : undefined)];
     if (source.kind === "now" && instant !== undefined) return [formatted(instant, { type: "datetime" }, source.format, model.config.timezone ?? "UTC")];
@@ -165,7 +167,7 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
       selected.sort((a, b) => compareUnicodeCodePoints(a.path, b.path));
       return selected.flatMap((target) => {
         requireSource(model, target.noteType);
-        return source.field === undefined ? [relationshipLink(target.path)] : fieldValues(target, source.field, "RHT-173");
+        return source.field === undefined ? [relationshipLink(target.path)] : fieldValues(target, source.field, "RHT-173", rounded);
       });
     }
     if (["query", "dataset", "view"].includes(source.kind)) {
@@ -190,7 +192,7 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
       if (!evaluation.columns.has(source.column))
         throw new ExpansionError(source.kind === "query" ? "RHT-249" : source.kind === "dataset" ? "RHT-277" : "RHT-262", "Unknown projected expansion column");
       if (source.kind === "view" && !presented?.has(source.column)) throw new ExpansionError("RHT-263", "Column is not presented by the view");
-      return evaluation.result.rows.flatMap((row, index) => expansionValues(row[source.column], evaluation.rowDefinitions[index]?.[source.column]));
+      return evaluation.result.rows.flatMap((row, index) => expansionValues(row[source.column], evaluation.rowDefinitions[index]?.[source.column], rounded));
     }
     throw new ExpansionError("RHT-163", "Source cannot be evaluated during read-only validation");
   };

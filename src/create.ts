@@ -1,10 +1,11 @@
 import { addedFindings, findingsOfEdit, type AddedFinding } from "./added-findings";
 import type { CollectionModel, PlannedFiles } from "./collection-model";
 import { applyEdit, blockedTargets, EditError, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
-import { asRead, exactData, largeIntegers, maybeRounded, roundedForms } from "./exact-integers";
+import { asRead, exactData, inexactDecimal, largeIntegers, roundedForms } from "./exact-integers";
+import { ROUNDED } from "./expansion-refresh";
 import { compileExpression } from "./expressions";
-import { explained, hintsOf, type FieldNeed } from "./field-needs";
-import { isTemplatePlaceholder, type FieldDefinition } from "./field-values";
+import { explained, hintsOf, mustBeEmpty, type FieldNeed } from "./field-needs";
+import { isMapping, isTemplatePlaceholder, maybeRounded, type FieldDefinition } from "./field-values";
 import { planInverse } from "./inverse-links";
 import { interruption } from "./journal";
 import { materializeStarters, MaterializationError, sequenceOf, starterValues, SYSTEM_RUNTIME, type MaterializationRuntime } from "./materialization";
@@ -16,7 +17,6 @@ import { SchemaRegistry } from "./schema-registry";
 import { eolOf, regionReceipts, withHeadings } from "./starter-body";
 import { resolveStoragePath, storageFields, titleFallback, validateStorageDefinition, type StorageDefinition, type StoragePatterns } from "./storage";
 import { serializeMarkdown } from "./system";
-import { parseMarkdown } from "./frontmatter";
 import { deriveStarter, resolveTemplate } from "./templates";
 import type { ValidationResult } from "./types";
 import { noteFieldDefinitions, readCollectionModel } from "./validator";
@@ -58,6 +58,11 @@ interface Draft {
   failure?: EditIssue;
 }
 
+/** Why a field needs a value or another one, or must have none. */
+interface Missing extends EditIssue {
+  empty?: boolean;
+}
+
 /** A path and the values that it reads can depend on each other. They settle in a few rounds, or never. */
 const ROUNDS = 8;
 /** A place for a note without a path yet, to see what else it needs. */
@@ -82,6 +87,11 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const before = readCollectionModel({ collectionRoot, schemaDirectory }, { registry });
   const refused = refusals(before, noteType, given, name);
   if (refused.length) return refuse(...refused);
+  if (name !== undefined && /[/\\\p{Cc}]/u.test(name)) {
+    const message = `The name ${JSON.stringify(name)} cannot be the name of a file`;
+    plan.needs.name = nameNeed(message, before.schemas.get(noteType)!.storage);
+    return refuse({ rule: "NTS-180", message });
+  }
   const shared = sharedNotes(before.documents);
   if (shared.length) return refuse(...shared.map((message) => ({ rule: "ER-14", message })));
 
@@ -107,8 +117,8 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
     return refuse({ rule: "EXT-19", message: `${template.path} has tracked regions, and this tool cannot track them in this collection` });
 
   /** The fields that need a value, or another one, with the first reason. */
-  const missing = new Map<string, EditIssue>();
-  const need = (field: string, issue: EditIssue, values: Data) => {
+  const missing = new Map<string, Missing>();
+  const need = (field: string, issue: Missing, values: Data) => {
     // A derived field follows its sources, so those are what the caller can give.
     const derived = isDerived(fields[field]) && !Object.hasOwn(given, field);
     const sources = derived ? sourcesOf(fields[field]!).filter((source) => !concrete(values[source])) : [field];
@@ -118,9 +128,14 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const first = materialize();
   if ("rule" in first) return refuse(first);
   const { base, taken } = first;
-  for (const [field, value] of Object.entries(base))
-    if (!Object.hasOwn(given, field) && isTemplatePlaceholder(starter.data[field] ?? null, fields[field]!) && maybeRounded(value))
-      missing.set(field, { rule: "ER-28", message: `The default of ${field} is above 2^53, and this tool would round it, so it needs a value` });
+  const wanting = "and this tool would round it, so it needs a value";
+  for (const [field, definition] of Object.entries(fields)) {
+    const own = Object.hasOwn(given, field);
+    const path = roundedDefault(field, base[field], definition, own ? given[field] : starter.data[field]);
+    const decimal = own || !document?.frontmatter ? undefined : inexactDecimal(document.frontmatter, field);
+    if (path) missing.set(field, { rule: "ER-28", message: `The default of ${path} is above 2^53, ${wanting}` });
+    else if (decimal) missing.set(field, { rule: "ER-28", message: `The template gives ${field} the number ${decimal}, ${wanting}` });
+  }
   const titled = Object.hasOwn(base, "title") && namesTitle(fields.title!, starter.data.title, given);
 
   /** Where the note can be for the relative links that it holds. */
@@ -187,7 +202,8 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
       (result) => result.path === path && result.severity === "error" && !["expansion_drift", "invalid_expansion", "inverse_mismatch"].includes(result.code),
     );
   const learn = (errors: readonly ValidationResult[], values: Data) => {
-    for (const error of errors) if (error.field) need(error.field.split(".")[0]!, { rule: error.rule_id, message: explained(error, given, fields) }, values);
+    for (const error of errors)
+      if (error.field) need(error.field.split(".")[0]!, { rule: error.rule_id, message: explained(error, given, fields), empty: mustBeEmpty(error) }, values);
     // A relationship with too few notes can get one from each empty field of its kind (RHT-31).
     for (const { relationship, rule_id: rule, message } of errors) {
       if (rule !== "RHT-31" || !relationship) continue;
@@ -200,13 +216,12 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
     const { inputs = [] } = schema as { inputs?: string[] };
     const asked = inputs.filter((field) => missing.has(field) || (!Object.hasOwn(given, field) && !concrete(values[field])));
     const rest = Object.keys(fields).filter((field) => missing.has(field) && !inputs.includes(field));
-    return [...asked, ...rest].map((field) => ({
-      field,
-      required: missing.has(field),
-      input: inputs.includes(field),
-      ...hintsOf(fields[field]!, config.vocabularies),
-      ...missing.get(field),
-    }));
+    return [...asked, ...rest].map((field) => {
+      const { empty, ...issue } = missing.get(field) ?? {};
+      const required = missing.has(field) && !empty;
+      const hints = hintsOf(fields[field]!, config.vocabularies);
+      return { field, required, input: inputs.includes(field), ...(empty ? { must_be_empty: true } : {}), ...hints, ...issue };
+    });
   };
   /** The answer when the note cannot be written: what is wrong, and what the caller can give. */
   const incomplete = (draft: Draft) => {
@@ -260,22 +275,26 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   }
   /**
    * Why an integer above 2^53 stops the note. The file gets each digit of it, but this tool reads
-   * it as another number (#101), so nothing that depends on it may read it.
+   * it as another number (#101), so nothing that depends on it may read it. An expansion that
+   * shows it would be out of date from the start.
    */
-  function rounded(data: Data, { files, refreshed }: EditPlan): EditIssue[] {
-    const path = plan.path!;
-    const shown = files.filter((file) => file.path === path || refreshed.some((entry) => entry.path === file.path));
-    const bodies = shown.map((file) => [file.path, parseMarkdown(file.content).body] as const);
-    return Object.entries(data).flatMap(([field, value]) =>
+  function rounded(data: Data, { notEvaluated }: EditPlan): EditIssue[] {
+    const shown = largeIntegers(data).length ? notEvaluated.filter(({ reason }) => reason === ROUNDED) : [];
+    const unshown = shown.map(({ path, expansion, reason }) => ({ rule: "ER-28", message: `${path}: expansion ${expansion}: ${reason}` }));
+    const misread = Object.entries(data).flatMap(([field, value]) =>
       largeIntegers(value).flatMap((integer) => {
-        const limits = JSON.stringify({ ...fields[field], default_value: undefined });
-        const places = [["the path", path], ["the limits of the field", limits], ...bodies] as const;
+        // A given value takes the place of a default, also inside an object.
+        const limits = JSON.stringify(fields[field], (key, own) => (key === "default_value" && !isMapping(own) ? undefined : own));
+        const places = [
+          ["the path", plan.path!],
+          ["the limits of the field", limits],
+        ] as const;
         const place = places.find(([, text]) => roundedForms(integer).some((form) => text.includes(form)))?.[0];
-        const written = files.find((file) => file.path === path)!.content.includes(String(integer));
-        if (written && place === undefined) return [];
-        return [{ rule: "ER-28", message: `${field}: ${integer} is above 2^53. This tool reads it as ${Number(integer)}, which matters for ${place ?? path}` }];
+        if (place === undefined) return [];
+        return [{ rule: "ER-28", message: `${field}: ${integer} is above 2^53. This tool reads it as ${Number(integer)}, which matters for ${place}` }];
       }),
     );
+    return [...misread, ...unshown];
   }
   function withoutMissing([field, definition]: [string, FieldDefinition]): [string, FieldDefinition] {
     return [field, missing.has(field) ? { ...definition, generated: false } : definition];
@@ -363,15 +382,18 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   /** Say why there is no path, and look at the rest of the note from a place of its own. */
   function fail(draft: Draft): void {
     const { storage, values, failure } = draft;
-    const { note_name_pattern: pattern, note_name_regex: regex } = storage;
+    const { note_name_pattern: pattern } = storage;
     if (pattern === undefined && !name) {
       const message = `A new ${noteType} needs a name`;
-      plan.needs.name = { message, ...(regex === undefined ? {} : { regex }) };
+      plan.needs.name = nameNeed(message, storage);
       refuse({ rule: "NTS-150", message });
     }
     const empty = storageFields(storage).filter((field) => !concrete(values[field]));
     for (const field of empty) need(field, { rule: "NTS-130", message: `The path of the note reads ${field}` }, values);
-    if (!empty.length && !plan.needs.name) refuse(failure!);
+    if (!empty.length && !plan.needs.name) {
+      if (["NTS-134", "NTS-182"].includes(failure!.rule) && pattern === undefined) plan.needs.name = nameNeed(failure!.message, storage);
+      refuse(failure!);
+    }
     const place = startsFor({})[0] ?? NO_PATH;
     // Nobody knows yet which folder a relative link leaves (NL-16).
     const errors = errorsOf(read(draft, place), place).filter(
@@ -415,9 +437,23 @@ function refusals(model: CollectionModel, noteType: string, given: Data, name: s
   if (name !== undefined) {
     const free = [storage, ...(storage.archive ? [storage.archive] : [])].some((branch) => branch.note_name_pattern === undefined);
     if (!free) issues.push({ rule: "NTS-148", message: `A ${noteType} gets its name from its fields: ${storage.note_name_pattern}. Give those, and no name` });
-    else if (/[/\\\p{Cc}]/u.test(name)) issues.push({ rule: "NTS-180", message: `The name ${JSON.stringify(name)} cannot be the name of a file` });
   }
   return issues;
+}
+
+const nameNeed = (message: string, { note_name_regex: regex }: StoragePatterns) => ({ message, ...(regex === undefined ? {} : { regex }) });
+
+/** The path of a default that the note got, and that this tool can have rounded. `source` is what the caller or the template gives. */
+function roundedDefault(path: string, value: unknown, definition: FieldDefinition, source: unknown): string | undefined {
+  if (maybeRounded(value)) return isTemplatePlaceholder(source ?? null, definition) ? path : undefined;
+  const { items = { type: "any" }, fields = {} } = definition;
+  if (Array.isArray(value))
+    return value.map((item, index) => roundedDefault(path, item, items, Array.isArray(source) ? source[index] : undefined)).find(Boolean);
+  if (!isMapping(value)) return undefined;
+  const from = isMapping(source) ? source : {};
+  return Object.entries(value)
+    .map(([name, child]) => roundedDefault(`${path}.${name}`, child, fields[name] ?? { type: "any" }, from[name]))
+    .find(Boolean);
 }
 
 /** The fields whose generator this tool does not have, and that nothing else fills (FDR-74). */

@@ -1,4 +1,4 @@
-import { parseDocument, visit, type Document } from "yaml";
+import { isAlias, isNode, parseDocument, visit, type Document, type Scalar } from "yaml";
 import { digitsOf } from "./canonical";
 import { isMapping } from "./field-values";
 
@@ -15,7 +15,28 @@ export function exactData(document: Document): unknown {
       if (String(integer) !== String(node.value)) node.value = integer;
     },
   });
-  return exact.toJS();
+  return exact.toJS({ maxAliasCount: -1 });
+}
+
+/** Whether a decimal has digits that a number does not keep. */
+const losesDigits = ({ value, source = "" }: Scalar) =>
+  typeof value === "number" && /^[-+.0-9e]+$/iu.test(source) && /[.e]/iu.test(source) && digitsOf(String(value)) !== digitsOf(source);
+
+/** The first decimal of a document, or of one key of it, that this tool cannot write with each of its digits. */
+export function inexactDecimal(document: Document, key?: string): string | undefined {
+  const node = key === undefined ? document.contents : document.get(key, true);
+  const seen = new Set<unknown>();
+  let found: string | undefined;
+  const look = (part: unknown): void => {
+    if (!isNode(part) || seen.has(part)) return;
+    seen.add(part);
+    visit(part, {
+      Alias: (_, alias) => look(alias.resolve(document)),
+      Scalar: (_, scalar) => void (losesDigits(scalar) && (found ??= scalar.source)),
+    });
+  };
+  look(isAlias(node) ? node.resolve(document) : node);
+  return found;
 }
 
 /** The value of a field as a caller types it: YAML 1.2 of the Core schema. A number keeps all of its digits, or the text is refused. */
@@ -23,12 +44,8 @@ export function parseValue(text: string): unknown {
   const document = parseDocument(text, { version: "1.2", schema: "core" });
   const [error] = document.errors;
   if (error) throw new Error(error.message.split("\n")[0]!.replace(/ at line \d+, column \d+:$/u, ""));
-  visit(document, {
-    Scalar(_, { value, source = "" }) {
-      const decimal = typeof value === "number" && /^[-+.0-9e]+$/iu.test(source) && /[.e]/iu.test(source);
-      if (decimal && digitsOf(String(value)) !== digitsOf(source)) throw new Error(`the number ${source} would lose precision`);
-    },
-  });
+  const decimal = inexactDecimal(document);
+  if (decimal !== undefined) throw new Error(`the number ${decimal} would lose precision`);
   return exactData(document);
 }
 
@@ -38,12 +55,6 @@ export function largeIntegers(value: unknown): bigint[] {
   return value !== null && typeof value === "object" ? Object.values(value).flatMap(largeIntegers) : [];
 }
 
-/** Whether a value that this tool read has an integer that can have other digits in the file. */
-export const maybeRounded = (value: unknown): boolean =>
-  typeof value === "number"
-    ? Number.isInteger(value) && !Number.isSafeInteger(value) && !String(value).includes("e")
-    : value !== null && typeof value === "object" && Object.values(value).some(maybeRounded);
-
 /** The value as this tool reads it from a note. */
 export function asRead(value: unknown): unknown {
   if (typeof value === "bigint") return Number(value);
@@ -51,9 +62,41 @@ export function asRead(value: unknown): unknown {
   return isMapping(value) ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, asRead(child)])) : value;
 }
 
-/** How a text shows an integer that was read as another number: as YAML or a path, and as an expansion. */
-export const roundedForms = (integer: bigint): string[] =>
-  [String(Number(integer)), String(BigInt(Number(integer)))].filter((form) => form !== String(integer));
+/**
+ * A value that this tool read from a note and changed, with the digits that its integers have in
+ * the note. `source` is the exact value there. Undefined when one of them has no place any more.
+ */
+export function withDigits(value: unknown, source: unknown): { value: unknown } | undefined {
+  const given = largeIntegers(source);
+  if (!given.length) return { value };
+  const restore = (part: unknown, from: unknown): unknown => {
+    if (typeof from === "bigint") return Object.is(part, Number(from)) ? from : part;
+    if (Array.isArray(part) && Array.isArray(from)) {
+      // A list that got or lost an item: the others are found by what they are.
+      const same = part.length === from.length;
+      const left = from.map((item) => [JSON.stringify(asRead(item)), item] as const);
+      const take = (item: unknown) => {
+        const index = left.findIndex(([text]) => text === JSON.stringify(item));
+        return index < 0 ? undefined : left.splice(index, 1)[0]![1];
+      };
+      return part.map((item, index) => restore(item, same ? from[index] : take(item)));
+    }
+    if (!isMapping(part) || !isMapping(from)) return part;
+    return Object.fromEntries(Object.entries(part).map(([key, child]) => [key, restore(child, Object.hasOwn(from, key) ? from[key] : undefined)]));
+  };
+  const restored = restore(value, source);
+  return largeIntegers(restored).length === given.length ? { value: restored } : undefined;
+}
+
+/** A value as JSON, with each digit of its integers. */
+export const exactJson = (value: unknown): string =>
+  JSON.stringify(value, (_, item) => (typeof item === "bigint" ? `\u0000${item}` : item)).replace(/"\\u0000(-?[0-9]+)"/gu, "$1");
+
+/** How a path, a definition, or an expression shows an integer that was read as another number. */
+export const roundedForms = (integer: bigint): string[] => {
+  const form = String(Number(integer));
+  return [form, form.replace("e+", "e")];
+};
 
 /** Why a write of existing notes refuses the values: it would round these integers. */
 export const roundingIssues = (values: Record<string, unknown> = {}): Array<{ rule: string; message: string }> =>

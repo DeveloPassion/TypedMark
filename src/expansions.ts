@@ -50,7 +50,7 @@ export function validateExpansions(
         finding(document.path, "invalid_extension_declaration", "EXT-16", `Expansion requires ${extension}`, { extension });
     };
     const filled = !template && document.path === fill?.path;
-    const record = ({ descriptor }: ExpansionMarker, found: Pick<ExpansionState, "expected" | "stale" | "failure">) => {
+    const record = ({ descriptor }: ExpansionMarker, found: Pick<ExpansionState, "expected" | "stale" | "rounded" | "failure">) => {
       const { id, mode, state, source } = descriptor as Data;
       const pending = state === "pending";
       const read = ["auto", "manual"].includes(mode) || (pending && filled);
@@ -152,14 +152,15 @@ export function validateExpansions(
         const persisted = new ExpansionError("RHT-162", "Persisted notes cannot contain pending expansions");
         if (pending && !filled) throw persisted;
         if (!pending && descriptor.mode === "once") continue;
-        const values = readSource(descriptor.source, document, version);
+        let rounded = false;
+        const values = readSource(descriptor.source, document, version, () => void (rounded = true));
         const expected = (
           values.length
             ? values.map((value) => evaluateExpression(expression, { value })).join(descriptor.render.separator ?? "\n")
             : (descriptor.render.empty ?? "")
         ).replace(/\r\n?/g, "\n");
         const stale = pending || expected !== marker.region;
-        record(marker, { expected, stale });
+        record(marker, { expected, stale, rounded });
         if (pending) throw persisted;
         if (stale) finding(document.path, "expansion_drift", "RHT-164", "Stored expansion differs from current rendered source", context);
       } catch (error) {

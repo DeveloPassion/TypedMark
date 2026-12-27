@@ -1,13 +1,13 @@
 import { chmodSync, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse, stringify } from "yaml";
+import { parseDocument, stringify } from "yaml";
 import { addedFindings } from "./added-findings";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { markerArchived } from "./archive-markers";
-import { applyEdit, blockedTargets, planEdit, type EditPlan } from "./edits";
+import { applyEdit, blockedTargets, frontmatterDocument, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
-import { roundingIssues } from "./exact-integers";
+import { asRead, exactData, inexactDecimal, roundingIssues, withDigits } from "./exact-integers";
 import { digest } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
@@ -143,6 +143,17 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     classifyConversion(source ?? { type: "any" }, definition) !== "incompatible" &&
     !validateFieldValue(value, definition, timezone, vocabularies);
 
+  // The model rounds an integer above 2^53, and the whole frontmatter is written again. So the text gives the digits back (RT-3).
+  const forms = namesOnDisk(collectionRoot).forms(path);
+  if (forms.length > 1) {
+    unresolved("ER-14", severalFiles(path, forms.length));
+    return plan;
+  }
+  const document = frontmatterDocument(readFileSync(join(collectionRoot, forms[0]!), "utf8"));
+  const exact = (exactData(document) ?? {}) as Data;
+  const decimal = inexactDecimal(document);
+  if (decimal !== undefined) unresolved("RT-3", `The frontmatter must be written again, and the number ${decimal} would lose digits`);
+
   // Existing preservation block (RT-13, RT-18): parse it before moving content.
   const blocks = locateBodyBlocks(note.body);
   const preservation = blocks.filter((block) => block.kind === "code" && block.info === BLOCK_INFO);
@@ -150,7 +161,11 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   let entries: PreservedEntry[] = [];
   if (preservation[0]) {
     try {
-      const parsed = parse(preservation[0].literal ?? "", { version: "1.2", schema: "core" });
+      const block = parseDocument(preservation[0].literal ?? "", { version: "1.2", schema: "core" });
+      if (block.errors[0]) throw block.errors[0];
+      const lost = inexactDecimal(block);
+      if (lost !== undefined) throw new Error(`the number ${lost} would lose digits`);
+      const parsed = exactData(block);
       if (!Array.isArray(parsed)) throw new Error("not a list");
       entries = parsed as PreservedEntry[];
     } catch (error) {
@@ -162,15 +177,18 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   // Fields (RT-2..RT-5).
   const stored: Data = Object.create(null);
   const preservedFields: Data = Object.create(null);
+  /** The exact values that the stored ones come from. */
+  const origins: Data = Object.create(null);
   for (const [name, value] of Object.entries(note.stored)) {
     if (name === "note_type") continue;
     const targetName = options.map?.[name] ?? name;
     const definition = Object.hasOwn(targetFields, targetName) ? targetFields[targetName] : undefined;
     if (definition && compatible(value, note.fields[name], definition)) {
       stored[targetName] = value;
+      origins[targetName] = exact[name];
       plan.carried.push(name === targetName ? name : `${name} -> ${targetName}`);
     } else {
-      preservedFields[name] = value;
+      preservedFields[name] = exact[name];
       plan.preservedFields.push(name);
     }
   }
@@ -183,8 +201,9 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     const entry = entries[back]!;
     for (const [name, value] of Object.entries(entry.fields ?? {})) {
       const definition = Object.hasOwn(targetFields, name) ? targetFields[name] : undefined;
-      if (Object.hasOwn(stored, name) || !definition || !compatible(value, undefined, definition)) continue;
-      stored[name] = value;
+      if (Object.hasOwn(stored, name) || !definition || !compatible(asRead(value), undefined, definition)) continue;
+      stored[name] = asRead(value);
+      origins[name] = value;
       delete entry.fields![name];
       plan.restoredFields.push(name);
     }
@@ -193,7 +212,10 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   }
   // A value that the note brings, also under another name, stays what it is when the caller gives one.
   const brought = { ...stored };
-  for (const [name, value] of Object.entries(options.values ?? {})) stored[name] = value;
+  for (const [name, value] of Object.entries(options.values ?? {})) {
+    stored[name] = value;
+    delete origins[name];
+  }
   const immutable = immutableChange(targetFields, brought, stored, timezone);
   if (immutable) unresolved(immutable.rule, `${path}: ${immutable.field} has a value that must not change. If it is wrong, correct it in the file`);
 
@@ -302,7 +324,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   for (const { rule, message } of derivedConflicts(targetFields, given, readable, timezone)) unresolved(rule, message);
   // The same derived value is no loss. Another value stays in the preservation block (RT-4).
   const derivedAgain = (name: string, value: unknown) =>
-    Object.hasOwn(targetFields, name) && isDerived(targetFields[name]) && Object.hasOwn(stored, name) && sameData(stored[name], value);
+    Object.hasOwn(targetFields, name) && isDerived(targetFields[name]) && Object.hasOwn(stored, name) && sameData(stored[name], asRead(value));
   for (const [name, value] of Object.entries(preservedFields))
     if (derivedAgain(name, value)) {
       delete preservedFields[name];
@@ -319,7 +341,12 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   if (entry.fields || entry.sections) remaining.push(entry);
   if (remaining.length) body = `${body.replace(/\n+$/u, "")}\n\n${preservationBlock(remaining)}`;
 
-  plan.content = `---\n${stringify(frontmatter, { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
+  const written = Object.entries(frontmatter).map(([name, value]) => {
+    const digits = withDigits(value, origins[name]);
+    if (!digits) unresolved("RT-3", `${name} has an integer above 2^53 that would lose digits`);
+    return [name, digits?.value];
+  });
+  plan.content = `---\n${stringify(Object.fromEntries(written), { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
   if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, read, options, unresolved);
   if (plan.unresolved.length) delete plan.content;
   return plan;
@@ -359,11 +386,10 @@ function stageAndValidate(
     // The model reads no links (CM-547), and Windows asks for a privilege to create one.
     const filter = (source: string) => !source.split(/[\\/]/u).includes(".git") && !lstatSync(source).isSymbolicLink();
     cpSync(realpathSync(root), stage, { recursive: true, filter });
-    const forms = namesOnDisk(stage).forms(plan.path);
-    if (forms.length > 1) return unresolved("ER-14", severalFiles(plan.path, forms.length));
+    const name = join(stage, namesOnDisk(stage).of(plan.path));
     // The copy of a read-only note is read-only too.
-    chmodSync(join(stage, forms[0]!), 0o600);
-    writeFileSync(join(stage, forms[0]!), plan.content!);
+    chmodSync(name, 0o600);
+    writeFileSync(name, plan.content!);
     // A path change is an edit-planner rename of the re-typed note: dependents move and links are rewritten (RT-9, ER-7 to ER-14).
     // Without one, a link of another note can still need its full path, because the note has another type now (ER-10).
     const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before, runtime });
