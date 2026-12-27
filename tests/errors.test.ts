@@ -7,7 +7,7 @@ import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
 import { applyEdit, planEdit } from "../src/edits";
 import { InputError, JsonError, messageOf, reasonOf } from "../src/errors";
-import { WORK, writeFiles } from "../src/journal";
+import { recoverFiles, WORK, writeFiles } from "../src/journal";
 import { SchemaRegistry } from "../src/schema-registry";
 import { checkMigrationReadiness } from "../src/system";
 import { planUpdate } from "../src/update";
@@ -112,4 +112,44 @@ test("a defect in the middle of a write puts the old files back and stays a defe
   // The same plan can be written afterwards.
   applyEdit(root, plan);
   expect(fs.readdirSync(join(root, "N"))).toEqual(["B.md"]);
+});
+
+test("a defect during a recovery lets the rest of it run, and stays a defect", () => {
+  const root = collection();
+  fs.writeFileSync(join(root, "N/B.md"), "---\nnote_type: t\n---\n[[A]]\n");
+  const paths = ["N/A.md", "N/B.md"];
+  const old = paths.map((path) => fs.readFileSync(join(root, path), "utf8"));
+  const plan = planEdit(root, schemaDirectory, { path: "N/A.md", set: { s: "new" }, renameTo: "N/Z.md" });
+  const rename = fs.renameSync;
+  // The write stops at its last step, and then the first file that goes back fails too.
+  let back = false;
+  const spies = [
+    spyOn(fs, "rmSync").mockImplementationOnce(() => {
+      throw Object.assign(new Error("EIO: i/o error"), { code: "EIO", syscall: "rm" });
+    }),
+    spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (/\.(?:old|gone)$/u.test(String(from)) && !back) {
+        back = true;
+        defect();
+      }
+      rename(from, to);
+    }),
+  ];
+  let thrown: unknown;
+  try {
+    applyEdit(root, plan);
+  } catch (error) {
+    thrown = error;
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+  expect(back).toBe(true);
+  expect(thrown).toBeInstanceOf(Error);
+  expect(reasonOf(thrown)).toBeUndefined();
+  expect(String(thrown)).toContain("update --recover");
+  // One file is back already, and the next recovery brings the other one.
+  expect(paths.filter((path, index) => fs.existsSync(join(root, path)) && fs.readFileSync(join(root, path), "utf8") === old[index])).toHaveLength(1);
+  recoverFiles(root);
+  expect(paths.map((path) => fs.readFileSync(join(root, path), "utf8"))).toEqual(old);
+  expect(fs.readdirSync(join(root, "N")).sort()).toEqual(["A.md", "B.md"]);
 });

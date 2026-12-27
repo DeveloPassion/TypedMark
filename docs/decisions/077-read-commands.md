@@ -34,16 +34,20 @@ and prepares the server of [#92](https://github.com/DeveloPassion/TypedMark/issu
   errors by their class, or by the system call that failed. Each other error is a defect of
   this tool, and keeps its stack. A place that gives an error another form, such as `ER-14` for
   a write, uses `messageOf`, which throws a defect again. A defect in the middle of a write still
-  puts the old files back first. Wrong arguments still end with `2`, and so does an option in the
+  puts the old files back first, and one in the middle of a recovery lets the other files go back. Wrong arguments still end with `2`, and so does an option in the
   place of a note, a type, or a view.
 - **A number that JSON would change is text.** `stored` and `effective` have the characters of
-  the file for a decimal that loses digits and for `1e400`, and the digits of an integer above
-  2^53. A value that holds itself ends with a text that says so.
+  the file for a decimal that loses digits and for `1e400`, the digits of an integer that loses
+  some, and a word for `.inf` and `.nan`. `numbers_as_text` lists those fields, because such a
+  text looks the same as a text of the file. A value that holds itself ends with a text that says so.
 - **`--set` does not guess.** The type of the field decides how a text is read (#107). When the
   type is not known, because the schema has a problem or does not declare the field, a text is
   taken only when it is the same value as a text and as YAML: a plain word, a text in quotes,
-  `null`, or nothing. For each other one, the plan has the reason and the quoted form. With
-  `note_type` in the same edit, the new type gives the fields.
+  `null`, or nothing. For each other one, the plan has the reason and the quoted form. A text
+  that is no YAML ends with `2`, as for each other field. `create` first refuses a field that
+  the type does not declare (`MN-111`), because quotes do not help there. `edit` first reads the
+  values that decide the type, and then each value once, with the fields of the type that the
+  note gets.
 - **What had a format keeps it.** `validate` on a folder without `typedmark.md` still prints a
   report with `CM-1`. `compose` still prints `unresolved` on stderr. `create`, `edit`,
   `rename`, and `retype` still print a plan with `unresolved` for an unknown note or type.

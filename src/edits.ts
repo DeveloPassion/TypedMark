@@ -578,14 +578,21 @@ export function blockedTargets(
   });
 }
 
-/** The values of an edit, read with the fields of the type that the note has after it: a new `note_type` can be one of them. */
+/** The fields that can decide the type of a note (CM-76). */
+const decidingFields = ({ note_type_mappings: mappings }: Data): string[] => [
+  "note_type",
+  "tags",
+  ...((mappings as Array<{ when?: { frontmatter?: Data } }> | undefined) ?? []).flatMap(({ when }) => Object.keys(when?.frontmatter ?? {})),
+];
+
+/** The values of an edit, read with the fields of the type that the note has after it: the edit can change that type. */
 function typedValues(model: CollectionModel, note: ManagedNote | undefined, set: EditRequest["set"]): { values: Data; issues: EditIssue[] } {
-  const first = givenValues(set, note?.fields);
-  if (!note || typeof set !== "function") return { values: first.values, issues: [] };
-  const stored = Object.fromEntries(Object.entries({ ...note.stored, ...first.values }).filter(([, value]) => value !== undefined));
+  if (!note || typeof set !== "function") return { values: givenValues(set, undefined).values, issues: [] };
+  const deciding = givenValues(set, note.fields, decidingFields(model.config)).values;
+  const stored = Object.fromEntries(Object.entries({ ...note.stored, ...deciding }).filter(([, value]) => value !== undefined));
   const [type = note.noteType] = candidateTypes(selectNoteType(model.config, note.path, stored, true));
   const schema = model.schemaIssues?.has(type) ? undefined : model.schemas.get(type);
-  const { values, unclear } = type === note.noteType ? first : givenValues(set, noteFieldDefinitions(schema ?? {}));
+  const { values, unclear } = givenValues(set, type === note.noteType ? note.fields : noteFieldDefinitions(schema ?? {}));
   return { values, issues: unclearIssues(unclear, model, type) };
 }
 

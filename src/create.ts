@@ -85,10 +85,13 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const registry = new SchemaRegistry(schemaDirectory);
   const before = readCollectionModel({ collectionRoot, schemaDirectory }, { registry });
   const type = before.schemas.get(noteType);
-  const { values, unclear } = givenValues(request.values, type && (noteFieldDefinitions(type) as Fields));
-  const given: Data = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
-  const refused = refusals(before, noteType, given, name);
+  const declared = type && (noteFieldDefinitions(type) as Fields);
+  // Which fields have a value is known before a value is read. No form of a value helps a field that is not declared.
+  const named = { ...givenValues(request.values, undefined).values, ...givenValues(request.values, declared, ["note_type"]).values };
+  const refused = refusals(before, noteType, withValues(named), name);
   if (refused.length) return refuse(...refused);
+  const { values, unclear } = givenValues(request.values, declared);
+  const given = withValues(values);
   if (unclear.length) return refuse(...unclearIssues(unclear, before, noteType));
   if (name !== undefined && /[/\\\p{Cc}]/u.test(name)) {
     const message = `The name ${JSON.stringify(name)} cannot be the name of a file`;
@@ -412,6 +415,8 @@ export function applyCreate(collectionRoot: string, plan: CreatePlan): void {
   if (plan.unresolved.length || !plan.edit) throw new EditError("ER-34", "The plan of the note has unresolved issues");
   applyEdit(collectionRoot, plan.edit);
 }
+
+const withValues = (data: Data): Data => Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
 
 /** Why the request cannot be planned at all. */
 function refusals(model: CollectionModel, noteType: string, given: Data, name: string | undefined): EditIssue[] {

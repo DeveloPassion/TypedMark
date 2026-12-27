@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stringify } from "yaml";
 import { planEdit } from "../src/edits";
+import { InputError } from "../src/errors";
 import { parseUntyped, parseValue } from "../src/exact-integers";
 import { planRetype } from "../src/retype";
 
@@ -152,8 +153,8 @@ test("retype reads the values by the target type (#107)", () => {
 test("a field without a known type takes only a text that YAML reads as the same one", () => {
   for (const text of ["Plan", " Plan ", "it's", '"Plan # 2"', '"5"', "", "null", "~", "\u00a0x"])
     expect(parseUntyped(text)).toBe(parseValue(text, { type: "text" }) as string);
-  for (const text of ["Plan # 2", "# 1", "Call: Ana", "007", "5", "true", "[a]", "[[Link]]", '"a" # b', '"open', "a\nb"])
-    expect(parseUntyped(text)).toBeUndefined();
+  for (const text of ["Plan # 2", "# 1", "Call: Ana", "007", "5", "true", "[a]", "[[Link]]", '"a" # b', "a\nb"]) expect(parseUntyped(text)).toBeUndefined();
+  for (const text of ['"open', "*star*", "[draft] Plan"]) expect(() => parseUntyped(text)).toThrow(InputError);
 });
 
 test("a no-break space is a character of the text, and the spaces and tabs around it are not", () => {
@@ -202,4 +203,46 @@ test("a new type in the same edit gives the types of the fields", () => {
   expect(JSON.parse(old.out).unresolved[0].message).toContain("the type two does not declare it");
   expect(JSON.parse(run("retype", "N/A.md", "--to", "two", "--set", "t=Plan # 2").out).unresolved[0].message).toContain("the type two does not declare it");
   expect(JSON.parse(run("edit", "N/A.md", "--set", "x=Plan # 2", "--set", "note_type=nope").out).unresolved[0].message).toContain("no type nope");
+});
+
+test("a value with an alias that has no anchor is a wrong call, for each field that takes YAML", () => {
+  for (const type of ["integer", "list", "any"] as const) for (const text of ["*a", "[a, *b*]"]) expect(() => parseValue(text, { type })).toThrow(InputError);
+  expect(parseValue("[&a x, *a]", { type: "list" })).toEqual(["x", "x"]);
+  for (const value of ["n=*a", "zz=*star*"]) {
+    const { code, out, error } = run("edit", "N/A.md", "--set", value);
+    expect([value, code, out, error.trim().split("\n").length]).toEqual([value, 2, "", 1]);
+    expect(error).toContain("Unresolved alias");
+  }
+});
+
+test("create says first that a field is not declared, because quotes do not help there", () => {
+  for (const text of ["# 1", '"# 1"', "*star*", "[draft] Plan"]) {
+    const { code, out } = run("create", "one", "--name", "B", "--set", `zz=${text}`);
+    const [first] = JSON.parse(out).unresolved;
+    expect([text, code, first]).toEqual([text, 1, { rule: "MN-111", message: "one does not declare a field zz" }]);
+  }
+});
+
+test("a value is read once, by the type that the note gets", () => {
+  const change = (type: string, from: string, to: string) => {
+    const schema = join(root, `.typedmark/schemas/${type}.md`);
+    writeFileSync(schema, readFileSync(schema, "utf8").replace(from, to));
+  };
+  // `n` is an integer in the old type, and a text in the new one.
+  change("two", "  n:\n    type: integer", "  n:\n    type: text");
+  for (const text of ["[draft] Plan", "*star*"]) {
+    const { code } = run("edit", "N/A.md", "--set", `n=${text}`, "--set", "note_type=two", "--write");
+    expect([text, code]).toEqual([text, 0]);
+    expect(readFileSync(join(root, "N/A.md"), "utf8")).toContain(`n: "${text}"\n`);
+    writeFileSync(join(root, "N/A.md"), "---\nnote_type: one\n---\n");
+  }
+  // Another field can give the type too.
+  change("two", "frontmatter:\n", "frontmatter:\n  kind:\n    type: text\n");
+  change("one", "frontmatter:\n", "frontmatter:\n  kind:\n    type: text\n");
+  writeFileSync(
+    join(root, "typedmark.md"),
+    "---\nspecification_version: 0.4.0\nname: options\ndescription: O.\nnote_type_mappings: [{ kind: fixed, note_type: two, when: { frontmatter: { kind: { equals: two } } } }, { kind: folder, folder: N/, note_type: one }]\n---\n",
+  );
+  writeFileSync(join(root, "N/A.md"), "---\nkind: one\n---\n");
+  expect(run("edit", "N/A.md", "--set", "n=[draft] Plan", "--set", "kind=two").code).toBe(0);
 });

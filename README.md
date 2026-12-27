@@ -288,10 +288,12 @@ needs no YAML quotes: `--set "title=Call Ana: part two"`, `--set "title=# 1"`, `
 Nothing after the `=`, `null`, and `~` mean no value, and `--set 'title="null"'` gives the word. Every
 other field takes YAML, so a link in a list keeps its quotes: `--set 'attendees=["[[Ana]]"]'`. When the type
 of a field is not known, because its schema has a problem or does not declare it, only a plain word, a text in
-quotes, `null`, or nothing is taken, and the plan refuses each other text. `create` stores
+quotes, `null`, or nothing is taken, and the plan refuses each other text. When `edit` changes the type of the
+note, the fields of the new type decide how each value is read. `create` stores
 an integer above 2^53 with each of its digits, and `edit` and `retype` refuse it as a given value.
 In these commands, a value that is not YAML and a field that is given twice end with exit code 2.
-In every command, so does an option without its value.
+In every command, so does an option without its value. A path can start with `--` when it is not the
+name of an option.
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `create`, `edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
@@ -300,8 +302,18 @@ a note would leave the collection. See the [safe-writes decision](docs/decisions
 `describe` and `read` answer without a change to any file. `describe` takes `--language <tag>` for its
 labels and descriptions. In `read` and in `validate --note <note>`, `<note>` is a path, with or without
 `.md`, or an id, a file name, or an alias of one note. `read` gives `stored`, the frontmatter of the file,
-and `effective`, the values that count and that the file does not show. A number that JSON readers would
-change is text there, with each of its digits: an integer above 2^53, a long decimal, and `1e400`.
+and `effective`, the values that count and that the file does not show. A number of the file is a JSON
+number there, and is text only in these cases:
+
+- An integer that a JSON number writes with other digits, as most integers above 2^53. The text has the
+  decimal digits, also for `0x` and `0o`: `9007199254740993` is text, and `9007199254740992` is a number.
+- A number with a point or an exponent whose digits a JSON number does not keep, such as
+  `0.12345678901234567890`, `1e400`, and `1e-400`. The text has the characters of the file. Only zeros at
+  the end or another notation do not count: `1.50` is the number `1.5`, and `1e3` is `1000`.
+- `.inf`, `-.inf`, and `.nan`, which are `"Infinity"`, `"-Infinity"`, and `"NaN"`.
+
+A text can thus be a number of the file. `numbers_as_text` lists the fields with such a number, and is
+absent when there is none: `size`, `sizes` for a number in a list, `box.size` for one in an object.
 `validate --note` prints the findings of one note. It fails with a `problem` when the note, or a part of the
 collection, could not be checked. `validate --summary` prints the number of findings for each problem with a few paths. Both
 check the complete collection and give its result under `collection`. The functions are in `src/read.ts`.

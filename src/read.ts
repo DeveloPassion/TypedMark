@@ -13,7 +13,7 @@ import type { StorageDefinition } from "./storage";
 import { usableTranslations, type TranslationReport } from "./translation-report";
 import { translator } from "./translations";
 import type { Severity, ValidationReport, ValidationResult } from "./types";
-import { duplicateOf, validatedModel } from "./validator";
+import { duplicateOf, selectNoteType, validatedModel } from "./validator";
 
 /*
  * Answers about a collection as plain data, for a command, a server, or an editor. Nothing here
@@ -199,8 +199,8 @@ function problemOf(model: CollectionModel, document: CollectionNote, managed: Ma
   }
   const issue = managed && model.schemaIssues?.get(managed.noteType);
   if (issue) return `The type ${managed.noteType} cannot be used, so the note is not checked against it: ${issue.message}`;
-  const [unknown] = managed ? [] : (document.candidates ?? []);
-  if (unknown !== undefined) return `The collection has no type ${JSON.stringify(unknown)} that a note can have`;
+  const association = selectNoteType(model.config, document.path, document.stored, document.hasFrontmatter === true);
+  if (!managed && association.matched) return `The collection has no type ${JSON.stringify(plain(association.candidate))} that a note can have`;
   return model.report.evaluation === "incomplete" ? `${unchecked(model)}, so a finding on this note can be missing, and this tool cannot tell` : undefined;
 }
 
@@ -282,6 +282,8 @@ export interface NoteReading {
   stored: Data;
   /** The values that count and that the file does not have like this: defaults, and a title that comes from the name. */
   effective: Data;
+  /** The fields that hold a number of the file as text, because JSON would change it. With dots inside an object, and once for a list. */
+  numbers_as_text?: string[];
   body: string;
   links_out: OutgoingLink[];
   links_in: IncomingLink[];
@@ -294,6 +296,9 @@ export function readNote(source: CollectionSource, note: string): NoteReading {
   const document = noteOf(model, note);
   const managed = managedOf(model, document);
   const values = managed?.values ?? document.stored;
+  const stored = plain(document.exact ?? document.stored) as Data;
+  const effective = managed ? (plain(effectiveOnly(document, managed)) as Data) : {};
+  const numbers = new Set([...numbersAsText(document.stored, stored), ...numbersAsText(values, effective)]);
   const title = text(values.title) ?? (managed ? null : posix.basename(document.path, ".md"));
   return present({
     path: document.path,
@@ -302,8 +307,9 @@ export function readNote(source: CollectionSource, note: string): NoteReading {
     archived: values.archived === true || undefined,
     deleted: values.deleted === true || undefined,
     problem: problemOf(model, document, managed),
-    stored: plain(document.exact ?? document.stored) as Data,
-    effective: managed ? (plain(effectiveOnly(document, managed)) as Data) : {},
+    stored,
+    effective,
+    numbers_as_text: numbers.size ? [...numbers] : undefined,
     body: document.body,
     links_out: linksOf(model, document, managed),
     links_in: incoming(model).get(document.path) ?? [],
@@ -333,6 +339,18 @@ function plain(value: unknown, open: readonly unknown[] = []): unknown {
   if (Array.isArray(value) || value instanceof Set) return [...value].map(inner);
   const entries = value instanceof Map ? [...value] : Object.entries(value);
   return Object.fromEntries(entries.map(([key, part]) => [String(key), inner(part)]));
+}
+
+/** The fields where `shown` has a text for a number of `read`. A key that is a long number has other digits there, but the same place. */
+function numbersAsText(read: unknown, shown: unknown, field = ""): string[] {
+  if (typeof read === "number") return typeof shown === "string" ? [field] : [];
+  if (read === null || typeof read !== "object" || shown === null || typeof shown !== "object") return [];
+  // The order of `plain`, which gives an object for a map and a list for a set.
+  const parts = read instanceof Map ? Object.fromEntries(read) : read instanceof Set ? [...read] : (read as Data);
+  return Object.entries(shown).flatMap(([key, part], index) => {
+    const own = Object.hasOwn(parts, key) ? (parts as Data)[key] : Object.values(parts)[index];
+    return numbersAsText(own, part, Array.isArray(shown) ? field : field ? `${field}.${key}` : key);
+  });
 }
 
 /** Every link of a note, the frontmatter first, with what it reaches (NL-8). */

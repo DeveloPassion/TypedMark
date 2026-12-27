@@ -16,10 +16,13 @@ export interface TypedValues {
   values: Data;
   unclear: Array<{ field: string; text: string }>;
 }
-/** The values that a caller gives, or how to read them when the fields of the note are known. A note without a type has none. */
-export type GivenValues = Data | ((fields: Fields | undefined) => TypedValues);
-export const givenValues = (values: GivenValues = {}, fields: Fields | undefined): TypedValues =>
-  typeof values === "function" ? values(fields) : { values, unclear: [] };
+/**
+ * The values that a caller gives, or how to read them when the fields of the note are known. A
+ * note without a type has none, and then each value is the text itself. `only` leaves out the others.
+ */
+export type GivenValues = Data | ((fields: Fields | undefined, only?: readonly string[]) => TypedValues);
+export const givenValues = (values: GivenValues = {}, fields: Fields | undefined, only?: readonly string[]): TypedValues =>
+  typeof values === "function" ? values(fields, only) : { values, unclear: [] };
 
 /** Why a write refuses each unclear text: it would lose a part of a text, or store a text in place of a number. */
 export function unclearIssues(unclear: TypedValues["unclear"], model: CollectionModel, type: string): Array<{ rule: string; message: string }> {

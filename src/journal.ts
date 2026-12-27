@@ -201,11 +201,14 @@ export function recoverFiles(collectionRoot: string): Recovery {
   if (existsSync(join(work, "journal.json"))) {
     const journal = readJournal(work);
     const problems: string[] = [];
+    let defect: { cause: unknown } | undefined;
     const attempt = (path: string, action: () => void) => {
       try {
         retry(action);
       } catch (error) {
         problems.push(`${path}: ${message(error)}`);
+        // The other files still go back. Then a defect of this tool goes on as one.
+        if (!reasonOf(error)) defect ??= { cause: error };
       }
     };
     const entries = journal.entries.map((entry, index) => {
@@ -279,7 +282,10 @@ export function recoverFiles(collectionRoot: string): Recovery {
           renameSync(waiting, at(from));
         });
       }
-    if (problems.length) throw new InputError(`Some files are not restored; ${WORK} keeps them, and update --recover tries again: ${problems.join("; ")}`);
+    if (problems.length) {
+      const text = `Some files are not restored; ${WORK} keeps them, and update --recover tries again: ${problems.join("; ")}`;
+      throw defect ? new Error(text, defect) : new InputError(text);
+    }
     for (const folder of journal.folders) removeFolder(at(folder));
     commit(work);
   }

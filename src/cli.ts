@@ -35,6 +35,8 @@ const VALUED = new Set(
     .split(" ")
     .map((name) => `--${name}`),
 );
+const FLAGS = new Set(["--only-note", "--recover", "--starters", "--summary", "--write"]);
+const isOption = (argument = "") => VALUED.has(argument) || FLAGS.has(argument);
 rest.forEach((argument, index) => {
   // Another option is no value. The value of a field can start with a dash, after its `=`.
   const value = rest[index + 1];
@@ -54,7 +56,7 @@ try {
 async function main(): Promise<void> {
   if (command === "capabilities") {
     console.log(json(getCapabilities()));
-  } else if (!target || target.startsWith("--")) {
+  } else if (!target || isOption(target)) {
     usage();
   } else if (command === "query") {
     const schemaDirectory = option(rest, "--schemas");
@@ -294,8 +296,8 @@ async function main(): Promise<void> {
         `${command} requires <collection> <note-path>${command === "rename" ? " <new-path>" : " [--set field=yaml]... [--unset field]..."} --schemas <directory> [--only-note] [--write]`,
       );
     const [given, unset] = [valuesByType("--set"), Object.fromEntries(all("--unset").map((field) => [field, undefined]))];
-    const set: GivenValues = (fields) => {
-      const { values, unclear } = given(fields);
+    const set: GivenValues = (fields, only) => {
+      const { values, unclear } = given(fields, only);
       return { values: { ...values, ...unset }, unclear };
     };
     const plan = planEdit(collectionAt(target), schemasAt(schemaDirectory), { path: notePath, set, renameTo, onlyNote: rest.includes("--only-note") });
@@ -354,18 +356,19 @@ function pairs(name: string): Array<[string, string | undefined]> {
 }
 /** The YAML values that `field=yaml` options give, each field once. */
 function fieldValues(name: string): Record<string, unknown> {
-  return Object.fromEntries([...fieldTexts(name)].map(([field, text]) => [field, readValue(name, field, text)]));
+  return Object.fromEntries([...fieldTexts(name)].map(([field, text]) => [field, readValue(name, field, () => parseValue(text))]));
 }
 /** The same, read by the type of each field. Without the fields the plan stops, and its reason is the answer, so the texts stay as they are. */
-function valuesByType(name: string): (fields: Record<string, FieldDefinition> | undefined) => TypedValues {
-  const texts = fieldTexts(name);
-  return (fields) => {
+function valuesByType(name: string): (fields: Record<string, FieldDefinition> | undefined, only?: readonly string[]) => TypedValues {
+  const given = fieldTexts(name);
+  return (fields, only) => {
+    const texts = [...given].filter(([field]) => !only || only.includes(field));
     if (!fields) return { values: Object.fromEntries(texts), unclear: [] };
     const values: Array<[string, unknown]> = [];
     const unclear: TypedValues["unclear"] = [];
     for (const [field, text] of texts) {
       const definition = Object.hasOwn(fields, field) ? fields[field] : undefined;
-      const value = definition ? readValue(name, field, text, definition) : parseUntyped(text);
+      const value = readValue(name, field, () => (definition ? parseValue(text, definition) : parseUntyped(text)));
       if (value === undefined) unclear.push({ field, text });
       else values.push([field, value]);
     }
@@ -380,9 +383,9 @@ function fieldTexts(name: string): Map<string, string> {
   }
   return texts;
 }
-function readValue(name: string, field: string, text: string, definition?: FieldDefinition): unknown {
+function readValue(name: string, field: string, read: () => unknown): unknown {
   try {
-    return parseValue(text, definition);
+    return read();
   } catch (error) {
     fail(`${name} ${field}: ${messageOf(error)}`);
   }
@@ -397,9 +400,9 @@ function reviewedFiles(): Record<string, Buffer> {
   return Object.fromEntries(reviewed.map(([path, file]) => [path.replaceAll("\\", "/"), readFileSync(resolve(file!))]));
 }
 
-/** An argument by its place after the collection. An option there means that it is missing. */
+/** An argument by its place after the collection. An option there means that it is missing. A path can start with two dashes too. */
 function positional(index: number): string | undefined {
-  return rest[index]?.startsWith("--") ? undefined : rest[index];
+  return isOption(rest[index]) ? undefined : rest[index];
 }
 function option(args: string[], name: string): string | undefined {
   const index = args.indexOf(name);

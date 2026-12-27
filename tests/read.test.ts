@@ -368,6 +368,41 @@ test("a check of one note does not pass when the check of the collection is inco
   expect(read(unknown, "A").problem).toContain("a:b");
 });
 
+test("a note whose note_type is no name of a type has a problem, also when the finding is off", () => {
+  const root = collection(
+    { "A.md": markdown({ note_type: 5 }), "B.md": markdown({ note_type: "zz" }), "C.md": markdown({ x: 1 }) },
+    { validation_defaults: { invalid_note_type_mapping: "off" } },
+  );
+  const model = validatedModel(at(root));
+  expect(model.report.valid).toBe(true);
+  expect(noteFindings(model, "A").problem).toBe("The collection has no type 5 that a note can have");
+  expect(noteFindings(model, "B").problem).toBe('The collection has no type "zz" that a note can have');
+  expect(noteFindings(model, "C").problem).toBeUndefined();
+  expect(cli("validate", root, "--note", "A", "--schemas", schemaDirectory).exitCode).toBe(1);
+});
+
+test("the answer names the fields that give a number as text", () => {
+  const frontmatter =
+    'title: A\nsize: 9007199254740993\nnote: "9007199254740993"\nhalf: 1.5\nends: [.inf, 2, -.inf]\nnot: .nan\nin: { deep: [{ x: 1e400 }], y: "1e400" }\n';
+  const root = collection({ "Tasks/A.md": `---\nnote_type: task\n${frontmatter}---\n`, "Tasks/B.md": task({ title: "B" }) });
+  const { stored, numbers_as_text } = read(root, "A");
+  expect(stored).toMatchObject({ size: "9007199254740993", note: "9007199254740993", ends: ["Infinity", 2, "-Infinity"], not: "NaN" });
+  expect(numbers_as_text).toEqual(["size", "ends", "not", "in.deep.x"]);
+  expect(read(root, "B")).not.toHaveProperty("numbers_as_text");
+});
+
+test("a path that starts with two dashes is a path, unless it is an option", () => {
+  const root = collection({ "--x.md": "x", "Tasks/A.md": task() });
+  const call = (...args: string[]) => cli(...args, "--schemas", schemaDirectory);
+  expect(call("rename", root, "--x.md", "x.md").exitCode).toBe(0);
+  expect(call("rename", root, "--x.md", "--y.md").exitCode).toBe(0);
+  expect(call("rename", root, "x.md", "--write").exitCode).toBe(2);
+  expect(JSON.parse(call("read", root, "--x").stdout).path).toBe("--x.md");
+  expect(JSON.parse(call("edit", root, "--x.md", "--set", "a=b").stdout).unresolved[0].message).toContain("--x.md");
+  expect(JSON.parse(call("retype", root, "--x.md", "--to", "task").stdout).unresolved[0].message).toContain("--x.md");
+  for (const option of ["--write", "--only-note", "--set"]) expect(call("edit", root, option).exitCode).toBe(2);
+});
+
 test("the first of two notes with one id has the finding too, and the report stays the same", () => {
   const root = collection({ "Tasks/A.md": task({ id: "x" }), "Tasks/B.md": task({ title: "B", id: "x" }), "Tasks/C.md": task({ title: "C", id: "x" }) });
   const model = validatedModel(at(root));

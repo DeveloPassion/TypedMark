@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { isAlias, isNode, isScalar, parseDocument, visit, type Document, type Scalar } from "yaml";
 import { digitsOf } from "./canonical";
-import { InputError, reasonOf } from "./errors";
+import { InputError } from "./errors";
 import { isMapping, type FieldDefinition } from "./field-values";
 
 /**
@@ -83,6 +83,11 @@ export function parseValue(text: string, definition?: FieldDefinition): unknown 
   const document = parseDocument(text, YAML);
   const [error] = document.errors;
   if (error) throw new InputError(error.message.split("\n")[0]!.replace(/ at line \d+, column \d+:$/u, ""));
+  visit(document, {
+    Alias(_, alias) {
+      if (!alias.resolve(document)) throw new InputError(`Unresolved alias (the anchor must be set before the alias): ${alias.source}`);
+    },
+  });
   const decimal = inexactDecimal(document);
   if (decimal !== undefined) throw new InputError(`the number ${decimal} would lose precision`);
   return exactData(document);
@@ -91,15 +96,11 @@ export function parseValue(text: string, definition?: FieldDefinition): unknown 
 /**
  * The value of a field whose type is not known: the one that the characters give both as a text
  * and as YAML. Undefined when the two differ, because then only the type tells which one is meant.
+ * A text that is no YAML is refused, as for each other field.
  */
 export function parseUntyped(text: string): string | null | undefined {
   const value = parseText(text);
-  try {
-    return parseValue(text) === value ? value : undefined;
-  } catch (error) {
-    if (!reasonOf(error)) throw error;
-    return undefined;
-  }
+  return parseValue(text) === value ? value : undefined;
 }
 
 /** The text without the white space around it that YAML removes. A no-break space is a character of the text. */
