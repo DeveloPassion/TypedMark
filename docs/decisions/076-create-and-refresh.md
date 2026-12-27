@@ -117,6 +117,8 @@ The text leaves some points open. There, the plan writes nothing and says why:
 - A refresh can give a note an error, for example a duplicate heading. An edit reports it
   in `findings` and does not stop, because `ER-26` is about inverse links.
 - A query that filters or sorts by an integer above 2^53 uses the rounded number (#101).
+- Two creations that run at the same time do not see each other. Both can be written with
+  the same sequence number or `unique` value. `validate` then reports it (`FDR-83`).
 - The generators `ulid` and `random` are not implemented. `create` asks for the value.
 - An optional affix and an optional note folder are left out (`NTS-190`). The command has
   no option to ask for them.
