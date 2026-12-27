@@ -19,7 +19,7 @@ const childShape = (shape: Shape, key: string): Shape => {
 };
 
 /** The significant digits of a decimal, without its exponent. */
-const digitsOf = (number: string) =>
+export const digitsOf = (number: string) =>
   number
     .replace(/[eE].*$/u, "")
     .replace(/[^0-9]/gu, "")

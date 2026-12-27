@@ -100,6 +100,8 @@ export function readCollectionModel(
     blockedPaths?: ReadonlySet<string>;
     planned?: PlannedFiles;
     fill?: ExpansionFill;
+    /** The compiled schemas of `schemaDirectory`, for a caller that reads the collection more than once. */
+    registry?: SchemaRegistry;
   } = {},
 ): CollectionModel {
   if (input.referenceEdition !== undefined && !isImplementedVersion(input.referenceEdition))
@@ -107,7 +109,7 @@ export function readCollectionModel(
   let version = evaluatedVersion(undefined, input.referenceEdition);
   const root = input.collectionRoot;
   const mode = validationMode(input.mode);
-  const registry = new SchemaRegistry(input.schemaDirectory);
+  const registry = options.registry ?? new SchemaRegistry(input.schemaDirectory);
   const results: ValidationResult[] = [];
   const configPath = join(root, "typedmark.md");
   let config: Data = {};

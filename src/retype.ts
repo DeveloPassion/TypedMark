@@ -7,6 +7,7 @@ import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { applyEdit, blockedTargets, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
+import { roundingIssues } from "./exact-integers";
 import { digest } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
@@ -80,6 +81,8 @@ export interface RetypePlan {
   /** Expansions that the re-typing refreshes, and those that it could not evaluate (ER-47). */
   refreshed: EditPlan["refreshed"];
   notEvaluated: EditPlan["notEvaluated"];
+  /** Links of `note_field` expansions that do not keep their note. */
+  retargeted: EditPlan["retargeted"];
   /** The note as it would be written; absent when the plan cannot be applied. */
   content?: string;
   /** What gets worse on other notes. Each error needs a decision: change that note first, or accept it. */
@@ -118,9 +121,11 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     notRewritten: [],
     refreshed: [],
     notEvaluated: [],
+    retargeted: [],
     affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
+  plan.unresolved.push(...roundingIssues(options.values));
   const target = model.schemas.get(to);
   if (!note) unresolved("RT-1", `${notePath} is not a managed note`);
   if (!target || target.abstract || model.schemaIssues?.has(to)) unresolved("RT-1", `${to} is not a valid concrete note type`);
@@ -376,8 +381,8 @@ function stageAndValidate(
     applyEdit(stage, edit);
     // The copy had the converted note already; the collection still has the note as it was.
     edit.read.set(plan.path, read!);
-    const { moves, rewrites, notRewritten, refreshed, notEvaluated } = edit;
-    Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated });
+    const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted } = edit;
+    Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted });
     const validate = (collectionRoot: string) => validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results;
     const results = validate(stage);
     for (const { path, severity, rule_id, code, message } of results)

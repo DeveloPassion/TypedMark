@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { parseBodyRegions } from "./body-regions";
 import type { CollectionModel, ExpansionState } from "./collection-model";
+import { digest } from "./journal";
 import { parseNoteLink, resolveNoteLink } from "./note-links";
 
 export interface ExpansionReport {
@@ -8,6 +9,17 @@ export interface ExpansionReport {
   refreshed: Array<{ path: string; expansions: string[] }>;
   /** Expansions that this change can make stale and that have no text to compare, or none that can be written. */
   notEvaluated: Array<{ path: string; expansion: string; reason: string }>;
+  /** Links in `note_field` descriptors that reach another note after the change, or nothing. The descriptor stays as it is (RHT-106, RHT-107). */
+  retargeted: Retargeted[];
+}
+export interface Retargeted {
+  /** The note with the expansion, by its path after the change. */
+  path: string;
+  expansion: string;
+  /** The note that the link reached, by its path before the change. */
+  from: string;
+  /** The note that it reaches after the change. */
+  to: string | null;
 }
 interface RefreshInput {
   /** The expansions before the change, by the paths that the notes have there. */
@@ -27,7 +39,7 @@ interface RefreshInput {
   /** A note that the change creates: each expansion of it gets its text, also a pending one (RHT-151). */
   created?: string;
 }
-export interface Refresh extends ExpansionReport {
+export interface Refresh extends Omit<ExpansionReport, "retargeted"> {
   /** The new text of each note with a refreshed expansion. */
   files: Map<string, string>;
   /** The collection after the change. */
@@ -36,8 +48,12 @@ export interface Refresh extends ExpansionReport {
   unfilled: Array<{ expansion: string; rule: string; message: string }>;
 }
 
-/** An expansion can read what another one shows. One that changes in more rounds than this reads its own text. */
-const ROUNDS = 8;
+/**
+ * An expansion can read what another one shows, or its own text, so a chain needs a round for each
+ * of its links. A text that grows without an end must stop somewhere: each round reads the collection.
+ */
+const ROUNDS = 100;
+const LONGEST = 1_000_000;
 
 const idOf = (descriptor: unknown) => (descriptor as { id?: unknown }).id;
 
@@ -75,6 +91,31 @@ function materialized(line: string, descriptor: object): string {
   return line.slice(0, start) + (isDeepStrictEqual(JSON.parse(json), wanted) ? json : JSON.stringify(wanted)) + line.slice(end);
 }
 
+/** The note that the link in a `note_field` descriptor reaches. */
+function reachedNote(note: unknown, path: string, model: CollectionModel): string | undefined {
+  const link = typeof note === "string" ? parseNoteLink(note) : undefined;
+  try {
+    const reached = link && resolveNoteLink(link, path, model);
+    return reached?.kind === "note" ? reached.path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The `note_field` links that do not keep their note. No rule lets a writer change the descriptor
+ * (TypedMarkSpecification#228), so the plan names them. `target` gives the new path of a note.
+ */
+export function retargetedLinks(before: CollectionModel, after: CollectionModel, target: (path: string) => string): Retargeted[] {
+  const found = (before.expansions ?? []).flatMap(({ path, expansion, source: { kind, note } }) => {
+    const from = kind === "note_field" ? reachedNote(note, path, before) : undefined;
+    if (from === undefined) return [];
+    const to = reachedNote(note, target(path), after) ?? null;
+    return to === target(from) ? [] : [{ path: target(path), expansion, from, to }];
+  });
+  return found.sort((one, other) => (one.path < other.path ? -1 : 1));
+}
+
 /**
  * Give each `auto` expansion that a change makes stale its current text (ER-47). One text can
  * change what another expansion shows, so the collection is read again until all are current.
@@ -93,6 +134,8 @@ export function refreshExpansions(input: RefreshInput): Refresh {
   };
   /** The texts to write, per note and expansion. They always go into the text that the change alone gives. */
   const texts = new Map<string, Map<string, string>>();
+  /** All texts after each round. When they come back, the expansions that still change are in a loop. */
+  const seen = new Set<string>();
   const written = (path: string): string | undefined => {
     const text = source(path);
     const start = input.bodyStart(text);
@@ -105,6 +148,18 @@ export function refreshExpansions(input: RefreshInput): Refresh {
   const give = ({ path, expansion }: ExpansionState, rule: string, message: string) => {
     given.set(key(path, expansion), { path, expansion, rule, message });
     texts.get(path)?.delete(expansion);
+    seen.clear();
+  };
+  const endless = "its text changes what its own source reads, and";
+  /** The text of a note whose markers the new texts break. They go in one by one, to find the one that does. */
+  const withoutBreaking = (path: string, stale: readonly ExpansionState[]): string => {
+    const fresh = stale.filter((state) => state.path === path && !given.has(key(path, state.expansion)));
+    for (const { expansion } of fresh) texts.get(path)!.delete(expansion);
+    for (const state of fresh) {
+      texts.get(path)!.set(state.expansion, state.expected!);
+      if (written(path) === undefined) give(state, "RHT-109", "its text would change how the markers of the note are read");
+    }
+    return written(path)!;
   };
   const result = new Map<string, string>();
   let after: CollectionModel;
@@ -114,19 +169,26 @@ export function refreshExpansions(input: RefreshInput): Refresh {
       return state.stale && follows(state) && known(state)?.stale !== true && !given.has(key(state.path, state.expansion));
     });
     if (!stale.length) break;
+    const count = (state: ExpansionState) => rounds.get(key(state.path, state.expansion)) ?? 0;
     for (const state of stale) {
-      const name = key(state.path, state.expansion);
-      rounds.set(name, (rounds.get(name) ?? 0) + 1);
-      if (rounds.get(name)! > ROUNDS) {
-        give(state, "RHT-153", "its text changes what its own source reads, and does not settle");
-        continue;
-      }
-      const own = texts.get(state.path) ?? new Map<string, string>();
-      texts.set(state.path, own.set(state.expansion, state.expected!));
-      if (written(state.path) === undefined) give(state, "RHT-109", "its text would change how the markers of the note are read");
+      const round = count(state) + 1;
+      rounds.set(key(state.path, state.expansion), round);
+      const { length } = state.expected!;
+      if (round > ROUNDS) give(state, "RHT-153", `${endless} still changes after ${ROUNDS} rounds`);
+      else if (round > 2 && length > LONGEST) give(state, "RHT-153", `${endless} grows to ${length} characters in ${round} rounds`);
+      else texts.set(state.path, (texts.get(state.path) ?? new Map<string, string>()).set(state.expansion, state.expected!));
     }
-    result.clear();
-    for (const path of texts.keys()) if (written(path) !== source(path)) result.set(path, written(path)!);
+    const all = digest(Buffer.from(JSON.stringify([...texts].map(([path, own]) => [path, [...own]]))));
+    if (seen.has(all)) {
+      // What only shows the loop has changed less often, and can settle when the loop is gone.
+      const most = Math.max(...stale.map(count));
+      for (const state of stale) if (count(state) === most) give(state, "RHT-153", `${endless} comes back to an earlier text`);
+    } else seen.add(all);
+    for (const path of new Set(stale.map((state) => state.path))) {
+      const text = written(path) ?? withoutBreaking(path, stale);
+      if (text === source(path)) result.delete(path);
+      else result.set(path, text);
+    }
   }
   const refreshed = [...result.keys()].filter((path) => path !== created).map((path) => ({ path, expansions: [...texts.get(path)!.keys()].sort() }));
 
@@ -134,13 +196,8 @@ export function refreshExpansions(input: RefreshInput): Refresh {
   /** Whether the source of an expansion can read what the change writes. */
   const reads = ({ path, source: { kind, note } }: ExpansionState): boolean => {
     if (!["self_field", "file", "note_field"].includes(kind) || touched.has(path)) return true;
-    const link = kind === "note_field" && typeof note === "string" ? parseNoteLink(note) : undefined;
-    try {
-      const reached = link && resolveNoteLink(link, path, after);
-      return reached?.kind === "note" && touched.has(reached.path);
-    } catch {
-      return false;
-    }
+    const reached = kind === "note_field" ? reachedNote(note, path, after) : undefined;
+    return reached !== undefined && touched.has(reached);
   };
   const unread = (after.expansions ?? []).flatMap((state) => {
     if (!state.failure || !follows(state)) return [];

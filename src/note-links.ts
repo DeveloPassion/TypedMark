@@ -322,7 +322,8 @@ export function resolveNoteLink(
   if (!named) {
     const rootRelative = target.startsWith("/") || (link.form === "wikilink" && !target.startsWith("./") && !target.startsWith("../"));
     const path = posix.normalize(rootRelative ? target.replace(/^\//, "") : posix.join(posix.dirname(source), target));
-    if (path === ".." || path.startsWith("../") || path.startsWith("/")) throw new NoteLinkError("NL-16", "Link escapes the selected collection root");
+    if (path === ".." || path.startsWith("../") || path.startsWith("/"))
+      throw new NoteLinkError("NL-16", `Link escapes the selected collection root: ${oneLine(link.target)}`);
     if (!path.endsWith(".md") && model.assets.has(path)) return { kind: "asset", path };
     const notePath = path.endsWith(".md") ? path : `${path}.md`;
     return linkIndex(model).paths.has(notePath) ? { kind: "note", path: notePath } : { kind: "unresolved" };
@@ -330,7 +331,7 @@ export function resolveNoteLink(
   const index = linkIndex(model);
   const managed = (notes: ManagedNote[] = []) => (targets ? notes.filter(targets) : notes);
   const ids = managed(index.ids.get(target));
-  if (ids.length > 1) throw new NoteLinkError("NL-19", "Ambiguous note id");
+  if (ids.length > 1) throw new NoteLinkError("NL-19", `Ambiguous note id: ${oneLine(link.target)}`);
   if (ids.length === 1) return { kind: "note", path: ids[0]!.path };
   const choose = (paths: string[], kind: "note" | "asset"): Resolution | undefined => {
     if (!paths.length) return undefined;
@@ -338,7 +339,7 @@ export function resolveNoteLink(
     const candidates = local.length ? local : paths;
     const depth = Math.min(...candidates.map((path) => path.split("/").length));
     const closest = candidates.filter((path) => path.split("/").length === depth);
-    if (closest.length !== 1) throw new NoteLinkError("NL-19", "Ambiguous note or asset name");
+    if (closest.length !== 1) throw new NoteLinkError("NL-19", `Ambiguous note or asset name: ${oneLine(link.target)}`);
     return { kind, path: closest[0]! };
   };
   const names = targets ? managed(index.noteNames.get(target)).map((note) => note.path) : (index.documentNames.get(target) ?? []);

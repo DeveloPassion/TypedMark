@@ -197,7 +197,9 @@ test("an expansion that reads its own text does not settle, stays as it was, and
   const before = read(root, "A.md");
   const planned = edit(root, { path: "A.md", set: { summary: "go" } });
   expect(planned.refreshed).toEqual([{ path: "A.md", expansions: ["plain"] }]);
-  expect(planned.notEvaluated).toEqual([{ path: "A.md", expansion: "own", reason: "its text changes what its own source reads, and does not settle" }]);
+  expect(planned.notEvaluated).toEqual([
+    { path: "A.md", expansion: "own", reason: "its text changes what its own source reads, and still changes after 100 rounds" },
+  ]);
   expect(read(root, "A.md")).toBe(before.replace("summary: stop", "updated_at: 2027-01-01T00:00:00+00:00\nsummary: go").replace("-->\nstop", "-->\ngo"));
 });
 
@@ -283,4 +285,86 @@ test("the moves of an update refresh what they make stale", () => {
   const planned = edit(root, { path: "A.md", renameTo: "New/A.md", alsoRename: [{ from: "B.md", to: "New/B.md" }] });
   expect(planned.refreshed).toEqual([{ path: "New/A.md", expansions: ["own"] }]);
   expect(read(root, "New/A.md")).toEndWith(own.replace("-->\nA.md", "-->\nNew/A.md"));
+});
+
+const related = (direction: string, extra: Data = {}) => ({ kind: "relationship", relationship: "related_to", direction, ...extra });
+/** A region that shows the summary of its note, so that a change of the summary changes the links of the body. */
+const starting = (text = "") => region(summary, text, { id: "start" });
+test("a chain of expansions settles, also after more than eight rounds (ER-47)", () => {
+  const names = Array.from({ length: 15 }, (_, index) => `N${index}`);
+  const after = (index: number) => (index < 14 ? `[[N${index + 1}]]` : "end");
+  // One expansion that finds one more note in each round.
+  const closure = collection({
+    "A.md": [note("A", { summary: null }), starting() + region(related("outbound", { field: "summary" }), "")],
+    ...Object.fromEntries(names.map((name, index): [string, [Data]] => [`${name}.md`, [note(name, { summary: after(index) })]])),
+  });
+  expect(results(closure)).toEqual([]);
+  expect(edit(closure, { path: "A.md", set: { summary: "[[N0]]" } }).notEvaluated).toEqual([]);
+  expect(read(closure, "A.md")).toContain("[[N14]]\nend\n");
+  expect(results(closure)).toEqual([]);
+  // Expansions that each wait for the one before.
+  const chain = collection({
+    "A.md": [note("A", { summary: null }), starting()],
+    ...Object.fromEntries(
+      names.map((name, index): [string, [Data, string]] => [`${name}.md`, [note(name), region(related("inbound"), "", { render: { item: after(index) } })]]),
+    ),
+  });
+  const planned = edit(chain, { path: "A.md", set: { summary: "[[N0]]" } });
+  expect(planned.notEvaluated).toEqual([]);
+  expect(planned.refreshed).toHaveLength(16);
+  expect(results(chain)).toEqual([]);
+});
+
+test("an expansion in a loop stays as it was, and one that only shows the loop gets its text", () => {
+  const root = collection({
+    "A.md": [note("A"), region(related("inbound"), "seen", { render: { item: "seen", empty: "[[A]] [[E]]" } })],
+    "C.md": [note("C", { summary: "[[A]]" }), starting("[[A]]")],
+    "E.md": [note("E"), region(related("inbound"), "nobody", { render: { item: "somebody", empty: "nobody" } })],
+  });
+  expect(results(root)).toEqual([]);
+  const planned = edit(root, { path: "C.md", set: { summary: null } });
+  expect(planned.notEvaluated).toEqual([
+    { path: "A.md", expansion: "own", reason: "its text changes what its own source reads, and comes back to an earlier text" },
+  ]);
+  expect(planned.refreshed.map(({ path }) => path)).toEqual(["C.md"]);
+  expect(results(root)).toEqual(["expansion_drift:A.md"]);
+});
+
+test("a text that doubles in each round is given up before it is large", () => {
+  const items = {
+    kind: "query",
+    column: "text",
+    query: {
+      ...version,
+      rows: "items",
+      where: { kind: "field", field: "summary", operator: "equals", value: "go" },
+      select: [{ kind: "item", property: "text", as: "text" }],
+    },
+  };
+  const root = collection({ "A.md": [note("A"), `- [ ] one\n\n${region(items, "", { render: { item: "- [ ] a ${value}\n- [ ] b ${value}" } })}`] });
+  const planned = edit(root, { path: "A.md", set: { summary: "go" } });
+  expect(planned.notEvaluated[0]!.reason).toStartWith("its text changes what its own source reads, and grows to ");
+});
+
+test("a note_field link that reaches another note after the change is named, and stays as it is (RHT-107)", () => {
+  const named = (link: string) => ({ kind: "note_field", note: link, field: "summary" });
+  const root = collection({
+    "Q.md": [note("Q", { summary: "q", aliases: ["Nick"] })],
+    "R.md": [note("R", { summary: "r" })],
+    "S.md": [note("S", { summary: "s" })],
+  });
+  writeFileSync(join(root, "Alias.md"), region(named("[[Nick]]"), "q"));
+  writeFileSync(join(root, "Names.md"), region(named("[[S]]"), "s"));
+  expect(results(root)).toEqual([]);
+  // The rename gives Nick to R, and leaves [[S]] with nothing.
+  const planned = edit(root, { path: "R.md", set: { title: "Nick" } });
+  expect(planned.retargeted).toEqual([{ path: "Alias.md", expansion: "own", from: "Q.md", to: "Nick.md" }]);
+  const gone = edit(root, { path: "S.md", renameTo: "T.md" });
+  expect(gone.retargeted).toEqual([{ path: "Names.md", expansion: "own", from: "S.md", to: null }]);
+  expect(read(root, "Names.md")).toContain('"note":"[[S]]"');
+  // The note itself can move, and its link goes with it.
+  expect(plan(root, { path: "Q.md", set: { summary: "z" } }).retargeted).toEqual([]);
+  const typed = planRetype(root, schemaDirectory, "Q.md", "task");
+  expect(typed.unresolved).toEqual([]);
+  expect(typed.retargeted).toEqual([]);
 });
