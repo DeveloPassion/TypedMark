@@ -270,8 +270,13 @@ have the old place of a note. See the
 `edit`, `rename`, and `retype` also refresh each `auto` expansion that the change makes stale. The
 plan names it in `refreshed`, and in `notEvaluated` when it has no new text. See the
 [refresh decision](docs/decisions/076-create-and-refresh.md).
+`bun src/cli.ts create <collection> <note-type> [--set field=yaml]... [--name <name>]
+--schemas <dir> [--write]` creates one note from its type: its path, values, template, and
+headings, and the other side of its links. Without `--write` it prints the plan. `needs`
+lists the values to give, and `exists` names the note that has the path already. See the
+[creation decision](docs/decisions/076-create-and-refresh.md#one-new-note-from-its-type).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
+`create`, `edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
@@ -524,7 +529,8 @@ template placeholders from defaults and declared Core generators, and keeps
 explicit caller nulls distinct. Mandatory tags are appended without removing
 authored tags. Unique generated values reserve concrete values across the whole
 scaffold before generation. Optional Authoring generators are not implemented by
-this importer and cause an explicit failure when generation is needed.
+this importer and cause an explicit failure when generation is needed. `create` has
+the `sequence` generator, and asks for the value of the others.
 
 A system's `typedmark.md` and its scaffold templates must be plain YAML data
 (`SCE-159`): anchors, aliases, explicit tags such as `!!set`, and non-string keys

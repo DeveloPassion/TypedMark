@@ -9,6 +9,7 @@ import { validatedModel } from "./validator";
 import { queryCollection, QueryError } from "./query";
 import { decodeUtf8 } from "./utf8";
 import { applyRetype, planRetype } from "./retype";
+import { applyCreate, planCreate } from "./create";
 import { applyEdit, EditError, planEdit } from "./edits";
 import { recoverFiles } from "./journal";
 import { applyUpdate, planUpdate } from "./update";
@@ -240,6 +241,21 @@ if (command === "capabilities") {
   if (write) applied(() => applyRetype(resolve(target), plan));
   console.log(json({ ...summary, written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
+} else if (command === "create" && target) {
+  // Dry run unless --write. `needs` says what to give in the next call (ER-34).
+  const noteType = rest[0];
+  const schemaDirectory = option(rest, "--schemas");
+  if (!noteType || noteType.startsWith("--") || !schemaDirectory)
+    fail("create requires <collection> <note-type> [--set field=yaml]... [--name <name>] --schemas <directory> [--write]");
+  const values = Object.fromEntries(pairs("--set").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })]));
+  const plan = planCreate(resolve(target), resolve(schemaDirectory), { noteType, values, name: option(rest, "--name") });
+  const write = rest.includes("--write") && !plan.unresolved.length;
+  if (write) applied(() => applyCreate(resolve(target), plan));
+  const { edit, findings, unresolved, ...summary } = plan;
+  const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, carried, leftBehind } = edit ?? {};
+  const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, carried, leftBehind };
+  console.log(json({ ...summary, ...changes, findings, unresolved, written: write }));
+  process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if ((command === "edit" || command === "rename") && target) {
   // Dry run unless --write: the plan lists moves and link rewrites first (ER-15), and nothing is written when unresolved (ER-14).
   const notePath = rest[0];
@@ -268,7 +284,7 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else {
   fail(
-    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> [--edition <version>] | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | upgrade <collection-or-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] [--language <tag>] | translations <collection> --language <tag> --schemas <directory> | suggest-types <collection> --schemas <directory> [--write]",
+    "Usage: bun src/cli.ts capabilities | query <collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory> | validate <collection> --schemas <directory> [--mode <mode>] [--scope core|full] | run-vector <vector> --schemas <directory> [--edition <version>] | instantiate <system> <target> --name <name> --schemas <directory> | compose <target> --name <name> --description <text> --source <system> --source <system>... --schemas <directory> | migration-readiness <system> --from <version> --schemas <directory> | update <collection> --from <old-system> --to <new-system> [--source <other-system>]... --schemas <directory> [--write] | add <collection> --system <system> --schemas <directory> [--starters] [--write] | upgrade <collection-or-system> --schemas <directory> [--write] | retype <collection> <note-path> --to <note-type> --schemas <directory> [--accept <other-note>]... [--write] | create <collection> <note-type> [--set field=yaml]... [--name <name>] --schemas <directory> [--write] | edit <collection> <note-path> [--set field=yaml]... [--unset field]... --schemas <directory> [--only-note] [--write] | rename <collection> <note-path> <new-path> --schemas <directory> [--only-note] [--write] | view <collection> <view-id> --schemas <directory> [--format text|json] [--language <tag>] | translations <collection> --language <tag> --schemas <directory> | suggest-types <collection> --schemas <directory> [--write]",
   );
 }
 

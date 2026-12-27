@@ -32,7 +32,7 @@ export interface Refresh extends ExpansionReport {
   files: Map<string, string>;
   /** The collection after the change. */
   after: CollectionModel;
-  /** The rule behind each reason for the created note, which cannot keep an expansion without its text. */
+  /** The pending expansions of the created note that have no text. A note cannot be written with them (RHT-162). */
   unfilled: Array<{ expansion: string; rule: string; message: string }>;
 }
 
@@ -146,14 +146,15 @@ export function refreshExpansions(input: RefreshInput): Refresh {
     if (!state.failure || !follows(state)) return [];
     // An expansion that breaks a rule has its own finding, and only a new one comes from this change.
     const matters = state.path === created || (state.failure.unavailable ? reads(state) : known(state)?.expected !== undefined);
-    return matters ? [{ path: state.path, expansion: state.expansion, rule: state.failure.rule, message: state.failure.message }] : [];
+    const { path, expansion, pending } = state;
+    return matters ? [{ path, expansion, pending, rule: state.failure.rule, message: state.failure.message }] : [];
   });
-  const left = [...given.values(), ...unread];
+  const left = [...[...given.values()].map((entry) => ({ ...entry, pending: true })), ...unread];
   return {
     refreshed: refreshed.sort((one, other) => (one.path < other.path ? -1 : 1)),
     notEvaluated: left.map(({ path, expansion, message }) => ({ path, expansion, reason: message })),
     files: result,
     after,
-    unfilled: left.filter(({ path }) => path === created).map(({ expansion, rule, message }) => ({ expansion, rule, message })),
+    unfilled: left.filter(({ path, pending }) => path === created && pending).map(({ expansion, rule, message }) => ({ expansion, rule, message })),
   };
 }

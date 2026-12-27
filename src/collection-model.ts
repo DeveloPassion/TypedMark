@@ -30,6 +30,8 @@ export interface ExpansionState {
   /** The id; empty when the descriptor has none that can be used. */
   expansion: string;
   mode: string;
+  /** Not filled yet, in the note that a writer creates. */
+  pending: boolean;
   source: Data;
   /** The text that the region must have, with line feeds. */
   expected?: string;
@@ -37,6 +39,11 @@ export interface ExpansionState {
   stale?: boolean;
   /** Why there is no such text. `unavailable`: this tool lacks a contract that the source needs. */
   failure?: ValueFailure & { unavailable: boolean };
+}
+/** The note whose pending expansions a writer fills, and the instant that `now` gives there (RHT-151, RHT-174). */
+export interface ExpansionFill {
+  path: string;
+  instant: string;
 }
 /** A change that is not written yet, by normalized path. */
 export interface PlannedFiles {

@@ -2,10 +2,9 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { linkedNotePath } from "./note-links";
 import { parseMarkdownWithNodes } from "./frontmatter";
-import { expandObjectDefaults, isMapping } from "./field-values";
-import { markerArchived } from "./archive-markers";
+import { isMapping } from "./field-values";
 import { noteFieldDefinitions, type CollectionModel, type ManagedNote } from "./collection-model";
-import { materializeStarters, MaterializationError, type StarterInput } from "./materialization";
+import { materializeStarters, MaterializationError, starterValues, type StarterInput } from "./materialization";
 import { readStableCollection } from "./snapshot";
 import { formatPaths } from "./names-on-disk";
 import { checkStoragePath, titleFallback } from "./storage";
@@ -110,21 +109,7 @@ export function prepareStarters(
   const prepared = notes.map((note) => {
     const schema = model.schemas.get(note.noteType)!,
       fields = noteFieldDefinitions(schema);
-    const effective: Record<string, unknown> = Object.create(null);
-    for (const [field, definition] of Object.entries(fields)) {
-      const value = Object.hasOwn(note.data, field)
-        ? note.data[field]
-        : field === "archived" && markerArchived(model.config, note.path, note.data) !== undefined
-          ? markerArchived(model.config, note.path, note.data)
-          : Object.hasOwn(definition, "default_value")
-            ? definition.default_value
-            : field === "note_type"
-              ? note.noteType
-              : definition.nullable
-                ? null
-                : undefined;
-      if (value !== undefined) effective[field] = expandObjectDefaults(value, definition);
-    }
+    const effective = starterValues(model.config, note, fields);
     const managed: ManagedNote = {
       path: note.path.normalize("NFC"),
       noteType: note.noteType,

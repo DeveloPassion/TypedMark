@@ -1,4 +1,4 @@
-import type { CollectionModel, CollectionNote, ExpansionState } from "./collection-model";
+import type { CollectionModel, CollectionNote, ExpansionFill, ExpansionState } from "./collection-model";
 import { parseExpansions, type ExpansionMarker } from "./expansion-markers";
 import { compileExpression, evaluateExpression, ExpressionError } from "./expressions";
 import { expansionSources, ExpansionError, validatePendingSource, validateSourceContract } from "./expansion-sources";
@@ -17,21 +17,21 @@ export interface ExpansionTemplate extends CollectionNote {
   canonical?: boolean;
 }
 /**
- * Check every expansion, and give the state of each one that has a current text. `instant` is
- * the clock of a writer that fills pending expansions (RHT-151); a validation has none (MN-297).
+ * Check every expansion, and give the state of each one that has a current text. Only a writer
+ * has a note to fill: a validation reads no clock (MN-297).
  */
 export function validateExpansions(
   model: CollectionModel,
   registry: SchemaRegistry,
   tables: Map<string, TabularSource>,
   templates: ExpansionTemplate[],
-  instant?: string,
+  fill?: ExpansionFill,
 ) {
   const results: ValidationResult[] = [];
   const states: ExpansionState[] = [];
   const blocked = new Set<string>();
   let incomplete = false;
-  const readSource = expansionSources(model, registry, tables, instant);
+  const readSource = expansionSources(model, registry, tables, fill?.instant);
   const notes = new Map(model.notes.map((note) => [note.path, note]));
   const finding = (path: string, code: string, rule_id: string, message: string, context: Partial<ValidationResult> = {}) => {
     const severity = model.config.validation_defaults?.[code] ?? "error";
@@ -49,11 +49,13 @@ export function validateExpansions(
       if (!model.report.required_extensions[extension])
         finding(document.path, "invalid_extension_declaration", "EXT-16", `Expansion requires ${extension}`, { extension });
     };
+    const filled = !template && document.path === fill?.path;
     const record = ({ descriptor }: ExpansionMarker, found: Pick<ExpansionState, "expected" | "stale" | "failure">) => {
       const { id, mode, state, source } = descriptor as Data;
-      const read = ["auto", "manual"].includes(mode) || (state === "pending" && instant !== undefined);
+      const pending = state === "pending";
+      const read = ["auto", "manual"].includes(mode) || (pending && filled);
       if (!template && read && source !== null && typeof source === "object")
-        states.push({ path: document.path, expansion: typeof id === "string" ? id : "", mode, source, ...found });
+        states.push({ path: document.path, expansion: typeof id === "string" ? id : "", mode, pending, source, ...found });
     };
     const unread = (rule: string, message: string, unavailable: boolean) => {
       for (const marker of parsed.expansions) record(marker, { failure: { rule, message, unavailable } });
@@ -148,7 +150,7 @@ export function validateExpansions(
         }
         const pending = descriptor.state === "pending";
         const persisted = new ExpansionError("RHT-162", "Persisted notes cannot contain pending expansions");
-        if (pending && instant === undefined) throw persisted;
+        if (pending && !filled) throw persisted;
         if (!pending && descriptor.mode === "once") continue;
         const values = readSource(descriptor.source, document, version);
         const expected = (

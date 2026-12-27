@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
-import { noteFieldDefinitions } from "./collection-model";
-import { equalFieldValues, isMapping, isTemplatePlaceholder, validateFieldValue, type FieldDefinition } from "./field-values";
+import { markerArchived } from "./archive-markers";
+import { noteFieldDefinitions, type ManagedNote } from "./collection-model";
+import { equalFieldValues, expandObjectDefaults, isMapping, isTemplatePlaceholder, validateFieldValue, type FieldDefinition } from "./field-values";
 import { titleFallback } from "./storage";
 import { mandatoryTags, type TemplateContext, type TemplateSchema } from "./templates";
 
@@ -15,7 +16,7 @@ export interface MaterializationRuntime {
   instant(): string;
   uuid(): string;
 }
-const SYSTEM_RUNTIME: MaterializationRuntime = { instant: () => Temporal.Now.instant().toString(), uuid: randomUUID };
+export const SYSTEM_RUNTIME: MaterializationRuntime = { instant: () => Temporal.Now.instant().toString(), uuid: randomUUID };
 export class MaterializationError extends Error {
   constructor(
     readonly rule: string,
@@ -25,12 +26,40 @@ export class MaterializationError extends Error {
   }
 }
 
-/** Materialize one import batch. Read-only validators never call this module. */
+/**
+ * The effective values of a note that is not in a collection yet, without the title that comes
+ * from its name: a stored value, else a marker, the default, or null.
+ */
+export function starterValues(
+  config: TemplateContext,
+  note: { noteType: string; path: string; data: Record<string, unknown> },
+  fields: Record<string, FieldDefinition>,
+): Record<string, unknown> {
+  const values: Record<string, unknown> = Object.create(null);
+  const archived = markerArchived(config, note.path, note.data);
+  const fallback = (field: string, definition: FieldDefinition) => {
+    if (field === "archived" && archived !== undefined) return archived;
+    if (Object.hasOwn(definition, "default_value")) return definition.default_value;
+    return field === "note_type" ? note.noteType : definition.nullable ? null : undefined;
+  };
+  for (const [field, definition] of Object.entries(fields)) {
+    const value = Object.hasOwn(note.data, field) ? note.data[field] : fallback(field, definition);
+    if (value !== undefined) values[field] = expandObjectDefaults(value, definition);
+  }
+  return values;
+}
+
+/**
+ * Materialize one import batch, or one new note of a collection that has the notes `held`.
+ * With them, a generated value differs from each value that they hold (FDR-75), a sequence goes
+ * on after them (FDR-73), and a given time stays (ER-28). Read-only validators never call this.
+ */
 export function materializeStarters(
   inputs: readonly StarterInput[],
   schemas: ReadonlyMap<string, TemplateSchema>,
   config: TemplateContext,
   runtime: MaterializationRuntime = SYSTEM_RUNTIME,
+  held?: readonly ManagedNote[],
 ): Array<{ noteType: string; path: string; data: Record<string, unknown>; body: string }> {
   const timezone = config.timezone ?? "UTC";
   const global = new Set([JSON.stringify(["id", "text"])]),
@@ -67,7 +96,7 @@ export function materializeStarters(
       );
     const fill = (value: unknown, definition: FieldDefinition, explicit: boolean, present: boolean, field: string, set: (value: unknown) => void): void => {
       const placeholder = !explicit && isTemplatePlaceholder(value, definition);
-      if (definition.generated && (!present || placeholder || (definition.generated === "now_on_write" && value !== null))) {
+      if (definition.generated && (!present || placeholder || (definition.generated === "now_on_write" && value !== null && !(held && explicit)))) {
         jobs.push({ type: input.noteType, field, definition, set });
         return;
       }
@@ -126,29 +155,47 @@ export function materializeStarters(
     }
     return { noteType: input.noteType, path: input.path, data, body: input.starter.body };
   });
+  const reserve = (type: string, field: string, definition: FieldDefinition | undefined, value: unknown) => {
+    if (!definition || value === null || value === undefined) return;
+    const key = scope(type, field, definition);
+    if (!key || validateFieldValue(value, definition, timezone, config.vocabularies)) return;
+    const values = occupied.get(key);
+    if (values) values.push(value);
+    else occupied.set(key, [value]);
+  };
   // Reserve all concrete inputs/defaults before any generator runs, including
   // values from later scaffold entries and collection-wide declarations.
-  for (const note of result)
-    for (const [field, value] of Object.entries(note.data)) {
-      const definition = noteFieldDefinitions(schemas.get(note.noteType)!)[field];
-      if (!definition || value === null || value === undefined || validateFieldValue(value, definition, timezone, config.vocabularies)) continue;
-      const key = scope(note.noteType, field, definition);
-      if (key) occupied.set(key, [...(occupied.get(key) ?? []), value]);
-    }
+  for (const note of result) {
+    const fields = noteFieldDefinitions(schemas.get(note.noteType)!);
+    for (const [field, value] of Object.entries(note.data)) reserve(note.noteType, field, fields[field], value);
+  }
+  if (jobs.length)
+    for (const note of held ?? []) for (const [field, value] of Object.entries(note.values)) reserve(note.noteType, field, note.fields[field], value);
   for (const job of jobs) {
     const key = scope(job.type, job.field, job.definition);
     for (let attempt = 0; ; attempt++) {
       if (attempt === 100) throw new MaterializationError("FDR-75", `Generator could not produce a unique ${job.field}`);
-      const value = generate(job.definition, timezone, runtime);
+      const value = held && sequenceOf(job.definition) ? nextInSequence(job, held, attempt) : generate(job.definition, timezone, runtime);
       const failure = validateFieldValue(value, job.definition, timezone, config.vocabularies);
       if (failure) throw new MaterializationError("FDR-65", `Generated ${job.field} ${failure.message}`);
       if (key && occupied.get(key)?.some((previous) => equalFieldValues(previous, value, job.definition, timezone))) continue;
-      if (key) occupied.set(key, [...(occupied.get(key) ?? []), value]);
+      reserve(job.type, job.field, job.definition, value);
       job.set(value);
       break;
     }
   }
   return result;
+}
+
+export const sequenceOf = ({ generated }: FieldDefinition) =>
+  generated !== null && typeof generated === "object" && "sequence" in generated ? generated.sequence : undefined;
+
+/** One more than the highest stored value in scope (FDR-73). A later attempt goes on from there. */
+function nextInSequence(job: { type: string; field: string; definition: FieldDefinition }, held: readonly ManagedNote[], attempt: number): number {
+  const { start = 1, scope = "note_type" } = sequenceOf(job.definition)!;
+  const stored = held.filter(({ noteType }) => scope === "collection" || noteType === job.type).map((note) => note.stored[job.field]);
+  const numbers = stored.filter((value): value is number => typeof value === "number" && Number.isInteger(value));
+  return (numbers.length ? numbers.reduce((high, value) => Math.max(high, value)) + 1 : start) + attempt;
 }
 
 export function generate(definition: FieldDefinition, timezone: string, runtime: MaterializationRuntime = SYSTEM_RUNTIME): string {

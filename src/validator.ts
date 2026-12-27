@@ -16,7 +16,15 @@ import {
   managedFieldFailures,
   type FieldDefinition,
 } from "./field-values";
-import { aliasValueFailure, noteFieldDefinitions, type CollectionModel, type CollectionNote, type ManagedNote, type PlannedFiles } from "./collection-model";
+import {
+  aliasValueFailure,
+  noteFieldDefinitions,
+  type CollectionModel,
+  type CollectionNote,
+  type ExpansionFill,
+  type ManagedNote,
+  type PlannedFiles,
+} from "./collection-model";
 import { ARCHIVE_MARKERS, markerArchived } from "./archive-markers";
 import { pathsOfSeveralFiles } from "./names-on-disk";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
@@ -91,8 +99,7 @@ export function readCollectionModel(
     diagnosticPolicy?: "configured" | "strict";
     blockedPaths?: ReadonlySet<string>;
     planned?: PlannedFiles;
-    /** The instant at which a writer fills the pending expansions of a new note (RHT-174). */
-    instant?: string;
+    fill?: ExpansionFill;
   } = {},
 ): CollectionModel {
   if (input.referenceEdition !== undefined && !isImplementedVersion(input.referenceEdition))
@@ -645,7 +652,7 @@ export function readCollectionModel(
     registry,
     views.sources,
     templates,
-    options.instant,
+    options.fill,
   );
   results.push(...expansions.results);
   if (expansions.incomplete) evaluation = "incomplete";

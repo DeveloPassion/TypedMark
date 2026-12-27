@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { boundRule, validateFieldValue, type FieldDefinition } from "./field-values";
-import { parseNoteLink, resolveNoteLink } from "./note-links";
+import { admittedBy, parseNoteLink, resolveNoteLink } from "./note-links";
 import { validateRelationships, type RelationshipFinding } from "./relationships";
 import { matchesNoteType } from "./reuse";
 
@@ -54,8 +54,10 @@ export function linkTo(target: string, reaches: (link: string) => boolean): stri
  * does not change stay as they are, also when they were one-sided before (ER-22, ER-27).
  * When the edit restores a deleted note, all links of the note count as new, and
  * they take no place that another link has (ER-24).
+ * With `before`, the collection without the note, the edit creates the note. All its links are
+ * added then (ER-30), and it links back to each note whose link had no target before (ER-31).
  */
-export function planInverse(model: CollectionModel, note: ManagedNote, set: Data, values: Data): InversePlan {
+export function planInverse(model: CollectionModel, note: ManagedNote, set: Data, values: Data, before?: CollectionModel): InversePlan {
   const plan: InversePlan = { changes: new Map(), issues: [] };
   // Deleted notes neither require nor supply back-links (RHT-300).
   if (values.deleted === true || model.schemaIssues?.has(note.noteType)) return plan;
@@ -131,13 +133,37 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
     if (left !== undefined) drop(notes.get(left)!, from, field, owner.path);
   };
 
+  /** Links of other notes that reached nothing, and now reach the note that the edit creates. */
+  const linkBack = (earlier: CollectionModel) => {
+    const found = (source: ManagedNote, definition: FieldDefinition, item: unknown) => {
+      const types = (definition.type === "list" ? definition.items : definition)?.targets;
+      try {
+        return resolveNoteLink(parseNoteLink(item as string)!, source.path, earlier, admittedBy(earlier, types)).kind !== "unresolved";
+      } catch {
+        return false;
+      }
+    };
+    for (const other of model.notes) {
+      if (other === note || other.values.deleted === true || model.schemaIssues?.has(other.noteType)) continue;
+      for (const [field, definition] of Object.entries(other.fields)) {
+        const own = definition.inverse;
+        if (!paired(note, own, field) || !admits(note.fields[own]!, other)) continue;
+        if (!listed(other.values[field]).some((item) => target(other, definition, item) === note.path && !found(other, definition, item))) continue;
+        const value = current(note, own);
+        const full = note.fields[own]!.type !== "list" && value !== undefined && value !== null && !targets(note, own, value).has(other.path);
+        if (full) refuse("ER-32", `${note.path}: ${own} holds ${String(value)}, but ${other.path} already links to this note with ${field}`);
+        else add(note, own, field, other.path, false);
+      }
+    }
+  };
+
   const restored = note.values.deleted === true;
-  for (const field of restored ? Object.keys(note.fields) : Object.keys(set)) {
+  for (const field of restored || before ? Object.keys(note.fields) : Object.keys(set)) {
     const definition = note.fields[field];
     const inverse = definition?.inverse;
     if (inverse === undefined) continue;
     const value = values[field];
-    const assigned = Object.hasOwn(set, field);
+    const assigned = before !== undefined || Object.hasOwn(set, field);
     const wrong = value !== undefined && value !== null && (Array.isArray(value) !== (definition!.type === "list") || !listed(value).every(isLink));
     if (assigned && wrong) {
       refuse(
@@ -146,10 +172,11 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
       );
       continue;
     }
-    const [before, after] = [targets(note, field, note.values[field]), targets(note, field, values[field])];
-    for (const path of before) if (!after.has(path)) drop(notes.get(path)!, inverse, field, note.path);
-    for (const path of after) if (restored || !before.has(path)) add(notes.get(path)!, inverse, field, note.path, !restored);
+    const [old, after] = [before ? new Set<string>() : targets(note, field, note.values[field]), targets(note, field, values[field])];
+    for (const path of old) if (!after.has(path)) drop(notes.get(path)!, inverse, field, note.path);
+    for (const path of after) if (restored || !old.has(path)) add(notes.get(path)!, inverse, field, note.path, !restored);
   }
+  if (before) linkBack(before);
   if (!plan.changes.size) return plan;
 
   for (const [path, fields] of plan.changes)

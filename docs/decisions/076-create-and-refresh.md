@@ -35,3 +35,64 @@ not matter:
   source can read what the change writes: its own note for `self_field` and `file`, the
   linked note for `note_field`, and any note for the other sources.
 - An expansion that does not settle, or whose text would break its note, is always named.
+
+## One new note from its type
+
+- **`create` plans, and `--write` writes.** `src/create.ts` has `planCreate` and
+  `applyCreate`. The plan is data, so a server or an editor can use the module as it is.
+- **The values come first.** Each given value is stored as it is, also a title that the
+  name does not show and a time that the tool would generate (`ER-28`). The importer of
+  systems gives the rest: template, defaults, generators, and mandatory tags. A generated
+  value differs from the values that the collection has (`FDR-75`), and a sequence goes on
+  after the highest one (`FDR-73`).
+- **The path follows from the values** (`NTS-148`). A derived value, a title that comes
+  from the name, and a link back can change the path, so the plan repeats until they
+  agree. After eight rounds it stops with a reason. When the folder reads a link that only
+  another note has so far, the name of the new note is enough to find that link.
+- **A note at the path is an answer.** The plan names it in `exists` and writes nothing.
+  This also answers "open the note of today", without the values that a new note needs.
+- **`needs` says what to give next.** It has the name, when the type leaves the name
+  to its author, and the fields without a value. The declared `inputs` come first, in
+  their order (`NTS-196`). `required` is false for an input that can stay empty. The
+  validator finds the needs, so the severities of the collection count. For a derived
+  field, the plan asks for its sources.
+- **The body has its headings.** A required H2 that the template lacks goes to the place
+  of `ER-41`, and the title becomes the H1 when the type asks for one (`ER-29`). The
+  template keeps its text and its line endings, and tracked regions get their receipts
+  (`RHT-201`).
+- **Pending expansions get their text** in the same rounds as the refresh, by the same
+  evaluator (`RHT-151`). One without a text stops the creation, because no note may keep a
+  pending expansion (`RHT-162`).
+- **The edit planner does the other notes.** It gets the collection without the note and
+  the one with it. A link keeps the note that it reached, also when its name is not unique
+  any more (`ER-33`). The links of the new note count as added (`ER-30`). A link that
+  reached nothing and now reaches the new note gets its link back, or stops the creation
+  when a field already holds another link (`ER-31`, `ER-32`).
+- **Any new error stops the creation** (`ER-34`), on the note, on another note, or on an
+  artifact. Warnings are in `findings`.
+
+The text leaves some points open. There, the plan writes nothing and says why:
+
+- A given link that the new note would take over because it has the same name. `ER-10`
+  asks for a new link and `ER-28` for the given one. The plan names the link to give.
+- A field that is given as null, while another note links to the new one through its
+  inverse.
+- A note whose link reached nothing and whose path reads that link. The creation gives its
+  path error another rule, and this counts as a new error. Move that note first.
+- A field that the type does not declare, unless the collection turned `unknown_field`
+  down to `info` or `off`.
+
+## Limits
+
+- `update`, `add`, `upgrade`, and `compose` refresh nothing of their own. Only the notes
+  that `update` moves go through the edit planner, so only those moves refresh expansions.
+  A changed value or schema can leave a stale expansion there, and these commands stop on
+  the error.
+- A refresh can give a note an error, for example a duplicate heading. An edit reports it
+  in `findings` and does not stop, because `ER-26` is about inverse links.
+- The generators `ulid` and `random` are not implemented. `create` asks for the value.
+- An optional affix and an optional note folder are left out (`NTS-190`). The command has
+  no option to ask for them.
+- On a disk that keeps case apart, the plan does not say that a path differs from another
+  one only in its case (`NTS-154`).
+- A created note that is logically deleted gets no link back (`RHT-300`).
