@@ -20,8 +20,11 @@ export function withHeadings(body: string, headings: { required_h2?: string[]; r
   const lacksTitle = headings.require_h1_title === true && typeof title === "string" && !extractHeadings(next).some(({ depth }) => depth === 1);
   if (!lacksTitle) return next;
   const eol = eolOf(next);
+  // Markdown takes a `#` at the end of a heading away, unless one more follows it.
+  const plain = `# ${title}`;
+  const heading = [plain, `${plain} #`].find((line) => same(extractHeadings(line)[0]?.text ?? "", title)) ?? plain;
   // A template often starts with an empty line, and that one stays the first.
-  return /^[\r\n]/u.test(next) ? `${eol}# ${title}${eol}${next}` : `# ${title}${eol}${next ? eol : ""}${next}`;
+  return /^[\r\n]/u.test(next) ? `${eol}${heading}${eol}${next}` : `${heading}${eol}${next ? eol : ""}${next}`;
 }
 
 /** Put an H2 before the first one of `later` in the body, or before the region that holds that one, else at the end (ER-41). */
@@ -34,7 +37,7 @@ function withH2(body: string, heading: string, later: readonly string[]): string
   const place = Math.min(start, ...regions.filter(({ line, endLine }) => line < start && start < endLine).map(({ line }) => line));
   const above = lines.slice(0, place).join("");
   const open = above !== "" && !/[\r\n]$/u.test(above) ? eol : "";
-  const gap = above.trim() !== "" && !/(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)$/u.test(above + open) ? eol : "";
+  const gap = above.trim() !== "" && lines[place - 1]!.trim() !== "" ? eol : "";
   const below = lines.slice(place).join("");
   return `${above}${open}${gap}## ${heading}${eol}${below ? eol : ""}${below}`;
 }

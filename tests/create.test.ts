@@ -141,7 +141,7 @@ test("needs names each value to give, inputs first and in their order (NTS-196, 
       input: false,
       type: "text",
       rule: "MN-99",
-      message: "kind is explicitly null but is not nullable",
+      message: "kind needs a value",
       description: "How long it takes.",
       allowed_values: ["short", "long"],
     },
@@ -156,11 +156,12 @@ test("needs names each value to give, inputs first and in their order (NTS-196, 
       targets: ["project"],
     },
   ]);
-  // The path is known now, and the bad value is no need.
+  // The path is known now. A wrong value is a need too, with what is wrong (ER-34).
   const next = refused(root, "visit", { day: "2027-01-02", title: "First", kind: "odd" });
   expect(next.path).toBe("Visits/2027-01-02 - First.md");
-  expect(next.needs.fields.filter(({ required }) => required).map(({ field }) => field)).toEqual(["about"]);
-  expect(next.unresolved.some(({ message }) => message.includes("kind"))).toBe(true);
+  expect(next.needs.fields.filter(({ required }) => required).map(({ field }) => field)).toEqual(["kind", "about"]);
+  expect(next.needs.fields.find(({ field }) => field === "kind")).toMatchObject({ rule: "FDR-198", message: 'kind is "odd"; allowed: short, long' });
+  expect(next.unresolved.filter(({ message }) => message.includes("kind"))).toHaveLength(1);
   const last = create(root, "visit", { day: "2027-01-02", title: "First", kind: "long", about: ["[[P]]"] });
   expect(last.needs.fields.map(({ field, required }) => [field, required])).toEqual([["mood", false]]);
   expect(results(root)).toEqual([]);
@@ -538,4 +539,156 @@ test("the command plans, writes with --write, and exits 1 with anything unresolv
   expect(again.code).toBe(1);
   expect(JSON.parse(again.out)).toMatchObject({ exists: "Actions/Call Ana.md", written: false });
   expect(run().code).toBe(2);
+});
+
+test("needs has the fields of an object, and what a value must meet (ER-34)", () => {
+  const thing: Data = {
+    storage: titled("Things"),
+    relationships: { ...nothing, related_to: allowed("project") },
+    frontmatter: {
+      title: { type: "text" },
+      size: { type: "text", allowed_values_from: "sizes" },
+      code: { type: "text", regex: "[A-Z]{3}", not_blank: true },
+      n: { type: "integer", min: 5, max: 9 },
+      part: { type: "object", fields: { name: { type: "text", regex: "[a-z]+" }, note: { type: "text", nullable: true } } },
+      about: { type: "list", items: link(["project"]), default_value: [], relationship_kind: "related_to" },
+      main: link(["project"], { nullable: true }),
+    },
+  };
+  const root = collection({ "Projects/P.md": project("P") }, { types: { thing }, config: { vocabularies: { sizes: { values: ["small", "big"] } } } });
+  const need = (values: Data, field: string) => refused(root, "thing", values).needs.fields.find((candidate) => candidate.field === field)!;
+  const good = { title: "T", size: "big", code: "ABC", n: 6, part: { name: "x" } };
+  expect(need({}, "size")).toMatchObject({ allowed_values: ["small", "big"], allowed_values_from: "sizes", message: "size needs a value" });
+  expect(need({}, "code")).toMatchObject({ regex: "[A-Z]{3}", not_blank: true });
+  expect(need({}, "n")).toMatchObject({ min: 5, max: 9 });
+  expect(need({}, "part").fields).toEqual([
+    { field: "name", required: true, type: "text", regex: "[a-z]+" },
+    { field: "note", required: false, type: "text" },
+  ]);
+  expect(need({ ...good, n: 3 }, "n")).toMatchObject({ required: true, rule: "FDR-187", message: "n is below the minimum" });
+  expect(need({ ...good, code: null }, "code").message).toBe("code is explicitly null but is not nullable");
+  expect(need({ ...good, part: {} }, "part").message).toBe("part.name needs a value");
+  // YAML reads [[P]] without quotes as a list in a list.
+  expect(need({ ...good, main: [["P"]] }, "main").message).toEndWith('. Put quotes around the link: "[[P]]"');
+  expect(need({ ...good, about: [["P"]] }, "about").message).toEndWith('. Put quotes around the link: "[[P]]"');
+  expect(create(root, "thing", good).needs.fields).toEqual([]);
+});
+
+const big = "9007199254740993";
+test("an integer above 2^53 is stored with each digit, or the note is refused (ER-28)", () => {
+  const count = {
+    storage: titled("N"),
+    relationships: nothing,
+    frontmatter: {
+      title: { type: "text" },
+      a: { type: "integer", nullable: true },
+      b: { type: "integer", nullable: true },
+      c: { type: "any", nullable: true },
+    },
+  };
+  const named = { ...count, storage: { folder_pattern: "Named", note_name_pattern: "{a}" } };
+  const limited = { ...count, storage: titled("L"), frontmatter: { ...count.frontmatter, a: { type: "integer", max: 9007199254740992 } } };
+  const ready = { ...count, storage: titled("R"), frontmatter: { ...count.frontmatter, a: { type: "integer", default_value: 9007199254740992 } } };
+  const next = { ...count, storage: titled("X"), frontmatter: { title: { type: "text" }, a: { type: "integer", generated: { sequence: {} } } } };
+  const own = { id: "own", mode: "auto", state: "pending", source: { kind: "self_field", field: "a" }, render: { item: "${value}" } };
+  const root = collection(
+    {},
+    {
+      types: { count, named, limited, ready, next, shown: { ...count, storage: titled("S") } },
+      templates: {
+        "count.md": `---\nb: ${big}\nc: [0x20000000000001]\n---\n`,
+        "shown.md": `<!-- typedmark:expansion ${JSON.stringify(own)} -->\n<!-- /typedmark:expansion -->\n`,
+      },
+      config: { extensions: { "typedmark:expansion": "0.1.0", "typedmark:expressions": "0.1.0", "typedmark:authoring": "0.1.0" } },
+    },
+  );
+  const { content } = create(root, "count", { title: "One", a: BigInt(big) });
+  expect(content).toContain(`a: ${big}\nb: ${big}\nc:\n  - ${big}\n`);
+  // This tool reads the integer as another one, so nothing that reads it is right.
+  for (const type of ["named", "limited", "shown"]) {
+    const { unresolved } = refused(root, type, { title: type, a: BigInt(big) });
+    expect(unresolved.map(({ rule }) => rule)).toEqual(["ER-28"]);
+    expect(unresolved[0]!.message).toContain(big);
+  }
+  expect(refused(root, "ready", { title: "R" }).needs.fields.map(({ field }) => field)).toEqual(["a"]);
+  expect(create(root, "ready", { title: "R", a: BigInt(big) }).content).toContain(`a: ${big}\n`);
+  create(root, "next", { title: "Last", a: Number.MAX_SAFE_INTEGER });
+  expect(rules(refused(root, "next", { title: "After" }))).toEqual(["FDR-73"]);
+});
+
+test("a relative link that the folder reads is right from the place of the note (NTS-148)", () => {
+  const types = {
+    step: {
+      storage: { folder_pattern: "Tasks/{project:name}", note_name_pattern: "{title}" },
+      relationships: nothing,
+      frontmatter: { title: { type: "text" }, project: link(["project"], { nullable: true }) },
+    },
+    near: {
+      storage: { folder_pattern: "{project:folder}/Near", note_name_pattern: "{title}" },
+      relationships: nothing,
+      frontmatter: { title: { type: "text" }, project: link(["project"], { nullable: true }) },
+    },
+  };
+  const root = collection({ "Projects/P.md": project("P"), "Projects/Q.md": project("Q"), "Old/Q.md": "loose\n" }, { types });
+  expect(create(root, "step", { title: "x", project: "[[../../Projects/P]]" }).path).toBe("Tasks/P/x.md");
+  expect(create(root, "step", { title: "y", project: "[p](../../Projects/P.md)" }).path).toBe("Tasks/P/y.md");
+  expect(create(root, "near", { title: "z", project: "[[../P]]" }).path).toBe("Projects/Near/z.md");
+  expect(results(root)).toEqual([]);
+  expect(refused(root, "step", { title: "w", project: "[[../Projects/P]]" }).unresolved[0]).toMatchObject({ rule: "NTS-186" });
+  expect(rules(refused(root, "step", { title: "a/b", project: "[[../../Projects/P]]" }))).toEqual(["NTS-133"]);
+  // Without a path yet, nobody can say that the link leaves the collection.
+  expect(rules(refused(root, "step", { project: "[[../../Projects/P]]" }))).toEqual(["NTS-130"]);
+  // Two places can each be right, so the link does not say which one.
+  write(root, "Other/Projects/P.md", project("P"));
+  write(root, ".typedmark/schemas/project.md", {
+    ...version,
+    description: "P.",
+    storage: { folder_pattern: "{place}", note_name_pattern: "{title}" },
+    relationships: nothing,
+    frontmatter: { place: { type: "text", default_value: "Projects" } },
+  });
+  expect(refused(root, "near", { title: "v", project: "[[../P]]" }).unresolved[0]!.message).toContain("[[../P]]");
+});
+
+test("a template with CRLF gets the same blank lines as one with LF (ER-29)", () => {
+  const type = { storage: titled(""), relationships: nothing, headings: { required_h2: ["Context", "Decision"] } };
+  for (const text of ["<div>x</div>\n", "Last line\n", "Last line\n\n", "Last line"]) {
+    const [one, two] = ["\n", "\r\n"].map((eol) => {
+      const root = collection({}, { types: { form: type }, templates: { "form.md": text.replaceAll("\n", eol) } });
+      return create(root, "form", { title: "T" }).content!;
+    });
+    if (text.endsWith("\n")) expect(two!.replaceAll("\r\n", "\n")).toBe(one!);
+    expect(one).toEndWith(`${text.trimEnd()}\n\n## Context\n\n## Decision\n`);
+  }
+});
+
+test("the H1 reads back as the title, also with a # at its end (RHT-53)", () => {
+  const type = { storage: { folder_pattern: "", note_name_pattern: "{title:safe}" }, relationships: nothing, headings: { require_h1_title: true } };
+  const root = collection({}, { types: { page: type } });
+  expect(create(root, "page", { title: "A #" }).content).toEndWith("---\n# A # #\n");
+  expect(create(root, "page", { title: "C ##" }).content).toEndWith("---\n# C ## #\n");
+  expect(create(root, "page", { title: "F#" }).content).toEndWith("---\n# F#\n");
+  expect(results(root)).toEqual([]);
+});
+
+const reading = (note: string, text: string, mode = "auto") => {
+  const descriptor = { id: "own", mode, state: "materialized", source: { kind: "note_field", note, field: "title" }, render: { item: "${value}" } };
+  return `<!-- typedmark:expansion ${JSON.stringify(descriptor)} -->\n${text}\n<!-- /typedmark:expansion -->\n`;
+};
+const expanding = { extensions: { "typedmark:expansion": "0.1.0", "typedmark:expressions": "0.1.0" } };
+test("a creation names the note_field links that it takes, and refuses an ambiguous one (ER-34, ER-47)", () => {
+  const root = collection(
+    { "Projects/Q.md": project("Q", { aliases: ["Nick"] }), "Dash.md": reading("[[Nick]]", "Q"), "Hand.md": reading("[[Nick]]", "Q", "manual") },
+    { config: expanding },
+  );
+  const { edit } = create(root, "task", { title: "Nick" });
+  expect(edit!.refreshed).toEqual([{ path: "Dash.md", expansions: ["own"] }]);
+  expect(edit!.retargeted).toEqual([
+    { path: "Dash.md", expansion: "own", from: "Projects/Q.md", to: "Tasks/Nick.md" },
+    { path: "Hand.md", expansion: "own", from: "Projects/Q.md", to: "Tasks/Nick.md" },
+  ]);
+  const two = collection({ "Projects/Ann.md": project("Ann"), "Dash.md": reading("[[Ann]]", "Ann") }, { config: expanding });
+  const { unresolved } = refused(two, "task", { title: "Ann" });
+  expect(unresolved).toEqual([{ rule: "NL-19", message: expect.stringContaining("Dash.md: expansion own: ") }]);
+  expect(unresolved[0]!.message).toContain("Ann");
 });

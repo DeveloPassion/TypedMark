@@ -14,8 +14,15 @@ of specification 0.4.0, for the notes of every line. Extends the
 - **One evaluator.** The validator says what each expansion must show, also when the
   finding is turned off. The planner has no evaluation of its own.
 - **Until nothing changes.** The text of one expansion can change what another one shows,
-  so the collection is read again after each round. An expansion that needs more than eight
-  rounds reads its own text. It gets back the text that it had, and the plan reports it.
+  so the collection is read again after each round. A chain settles in at most one round
+  for each expansion, and there is no limit on its length. An expansion that reads its own
+  text can settle too, for example a list that finds one more note in each round.
+- **When it does not settle.** Three signs stop an expansion. The texts of all expansions
+  come back to a state that they had before, which is a loop. The expansion got 100 new
+  texts. Its text is longer than a million characters after more than two rounds. It gets
+  back the text that it had, the plan says which sign it was, and the others go on. The
+  last two signs are limits of this tool: each round reads the whole collection, so a text
+  that only grows must stop somewhere.
 - **What stays.** An expansion that was stale before the change stays, and stays a finding.
   A `manual` or `once` expansion is never refreshed. A note that is written only for a
   refresh keeps its `updated_at` (`MN-303`).
@@ -23,7 +30,16 @@ of specification 0.4.0, for the notes of every line. Extends the
   note without a type, so their expansions are refreshed too.
 - **A text that breaks the note is not written.** A value can hold a code fence or a marker.
   When the markers of the note would be read in another way, the expansion stays as it was.
-- **The cost.** A collection without an `auto` expansion is not read again.
+- **The cost.** A collection without an `auto` or a `note_field` expansion is not read again.
+  The rounds share the compiled JSON Schemas.
+- **The link of a `note_field` stays.** The descriptor holds a note link, and no rule lets
+  a writer change it (`RHT-106`, `RHT-107`). So a rename or a new note can make that link
+  reach another note, or nothing, and the refresh follows it. The plan names each one in
+  `retargeted`, with the note that it reached before (`from`, the old path) and after
+  (`to`, or null). The mode does not matter, except that a `once` expansion with a text
+  reads nothing any more. A link that a creation makes ambiguous stops the creation
+  (`ER-34`). This is a limit until the specification decides it in
+  TypedMarkSpecification#228.
 
 The plan has `refreshed`, with the expansions per note, and `notEvaluated`, with a reason
 for each expansion that has no new text. `notEvaluated` stays quiet when the change does
@@ -48,14 +64,24 @@ not matter:
 - **The path follows from the values** (`NTS-148`). A derived value, a title that comes
   from the name, and a link back can change the path, so the plan repeats until they
   agree. After eight rounds it stops with a reason. When the folder reads a link that only
-  another note has so far, the name of the new note is enough to find that link.
+  another note has so far, the name of the new note is enough to find that link. When the
+  folder reads a relative link of the note, each place where that link is right is tried.
+  With two such places, the plan asks for the path from the root.
 - **A note at the path is an answer.** The plan names it in `exists` and writes nothing.
   This also answers "open the note of today", without the values that a new note needs.
 - **`needs` says what to give next.** It has the name, when the type leaves the name
   to its author, and the fields without a value. The declared `inputs` come first, in
   their order (`NTS-196`). `required` is false for an input that can stay empty. The
   validator finds the needs, so the severities of the collection count. For a derived
-  field, the plan asks for its sources.
+  field, the plan asks for its sources. A field with a wrong value is a need too, with what
+  is wrong. Each need has what the schema says about a value: the allowed values, also from
+  a vocabulary, the format, the pattern, the bounds, and the fields of an object.
+- **An integer keeps its digits.** `create` stores an integer above 2^53 exactly, from
+  `--set` and from the template. The rest of the tool still reads it as a rounded number
+  (#101). So the plan stops when the path, a limit of the field, or a refreshed text would
+  show or use the rounded one, and when the value comes from a default of the schema or
+  from a sequence.
+  `edit` and `retype` refuse such an integer.
 - **The body has its headings.** A required H2 that the template lacks goes to the place
   of `ER-41`, and the title becomes the H1 when the type asks for one (`ER-29`). The
   template keeps its text and its line endings, and tracked regions get their receipts
@@ -90,6 +116,7 @@ The text leaves some points open. There, the plan writes nothing and says why:
   the error.
 - A refresh can give a note an error, for example a duplicate heading. An edit reports it
   in `findings` and does not stop, because `ER-26` is about inverse links.
+- A query that filters or sorts by an integer above 2^53 uses the rounded number (#101).
 - The generators `ulid` and `random` are not implemented. `create` asks for the value.
 - An optional affix and an optional note folder are left out (`NTS-190`). The command has
   no option to ask for them.

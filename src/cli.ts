@@ -21,7 +21,7 @@ import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "./effecti
 import { presentView, renderPresentation, ViewPresentationError } from "./present";
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
-import { parse } from "yaml";
+import { parseValue } from "./exact-integers";
 
 const [command, target, ...rest] = Bun.argv.slice(2);
 
@@ -135,7 +135,7 @@ if (command === "capabilities") {
       take: paths("--take"),
       drop: all("--drop"),
       replace: reviewedFiles(),
-      values: Object.fromEntries(pairs("--value").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })])),
+      values: fieldValues("--value"),
     },
   });
   const write = rest.includes("--write") && !plan.unresolved.length;
@@ -224,6 +224,7 @@ if (command === "capabilities") {
   if (!schemaDirectory || !language || !LANGUAGE_TAG.test(language)) fail("translations requires <collection> --language <tag> --schemas <directory>");
   console.log(json(applied(() => reportTranslations(resolve(target), resolve(schemaDirectory), language))));
 } else if (command === "retype" && target) {
+  requireValues("--to", "--map", "--set", "--accept", "--schemas");
   // Dry run unless --write; prints the plan and exits non-zero with unresolved requirements (RT-10).
   const notePath = rest[0];
   const schemaDirectory = option(rest, "--schemas");
@@ -232,10 +233,8 @@ if (command === "capabilities") {
     fail(
       "retype requires <collection> <note-path> --to <note-type> --schemas <directory> [--map source=target]... [--set field=yaml]... [--accept other-note]... [--write]",
     );
-  const pairs = (name: string) => rest.flatMap((argument, index) => (argument === name && rest[index + 1] ? [rest[index + 1]!.split(/=(.*)/su)] : []));
   const map = Object.fromEntries(pairs("--map").map(([source, field]) => [source, field ?? ""]));
-  const values = Object.fromEntries(pairs("--set").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })]));
-  const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values, accept: paths("--accept") });
+  const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values: fieldValues("--set"), accept: paths("--accept") });
   const { content, edit, ...summary } = plan;
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applied(() => applyRetype(resolve(target), plan));
@@ -243,21 +242,22 @@ if (command === "capabilities") {
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if (command === "create" && target) {
   // Dry run unless --write. `needs` says what to give in the next call (ER-34).
+  requireValues("--set", "--name", "--schemas");
   const noteType = rest[0];
   const schemaDirectory = option(rest, "--schemas");
   if (!noteType || noteType.startsWith("--") || !schemaDirectory)
     fail("create requires <collection> <note-type> [--set field=yaml]... [--name <name>] --schemas <directory> [--write]");
-  const values = Object.fromEntries(pairs("--set").map(([field, value]) => [field, parse(value ?? "", { version: "1.2", schema: "core" })]));
-  const plan = planCreate(resolve(target), resolve(schemaDirectory), { noteType, values, name: option(rest, "--name") });
+  const plan = planCreate(resolve(target), resolve(schemaDirectory), { noteType, values: fieldValues("--set"), name: option(rest, "--name") });
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applied(() => applyCreate(resolve(target), plan));
   const { edit, findings, unresolved, ...summary } = plan;
-  const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, carried, leftBehind } = edit ?? {};
-  const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, carried, leftBehind };
+  const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind } = edit ?? {};
+  const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind };
   console.log(json({ ...summary, ...changes, findings, unresolved, written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
 } else if ((command === "edit" || command === "rename") && target) {
   // Dry run unless --write: the plan lists moves and link rewrites first (ER-15), and nothing is written when unresolved (ER-14).
+  requireValues("--set", "--unset", "--schemas");
   const notePath = rest[0];
   const schemaDirectory = option(rest, "--schemas");
   const renameTo = command === "rename" ? rest[1] : undefined;
@@ -265,15 +265,7 @@ if (command === "capabilities") {
     fail(
       `${command} requires <collection> <note-path>${command === "rename" ? " <new-path>" : " [--set field=yaml]... [--unset field]..."} --schemas <directory> [--only-note] [--write]`,
     );
-  const set: Record<string, unknown> = {};
-  rest.forEach((argument, index) => {
-    const value = rest[index + 1];
-    if (argument === "--set" && value) {
-      const [field, yaml] = value.split(/=(.*)/su);
-      set[field!] = parse(yaml ?? "", { version: "1.2", schema: "core" });
-    }
-    if (argument === "--unset" && value) set[value] = undefined;
-  });
+  const set = { ...fieldValues("--set"), ...Object.fromEntries(all("--unset").map((field) => [field, undefined])) };
   const plan = planEdit(resolve(target), resolve(schemaDirectory), { path: notePath, set, renameTo, onlyNote: rest.includes("--only-note") });
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applied(() => applyEdit(resolve(target), plan));
@@ -308,6 +300,26 @@ function all(name: string): string[] {
 }
 function pairs(name: string): Array<[string, string | undefined]> {
   return all(name).map((pair) => pair.split(/=(.*)/su) as [string, string | undefined]);
+}
+/** The YAML values that `field=yaml` options give, each field once. */
+function fieldValues(name: string): Record<string, unknown> {
+  const values: Record<string, unknown> = Object.create(null);
+  for (const [field, yaml] of pairs(name)) {
+    if (Object.hasOwn(values, field)) fail(`${name} gives ${field} twice`);
+    try {
+      values[field] = parseValue(yaml ?? "");
+    } catch (error) {
+      fail(`${name} ${field}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return { ...values };
+}
+/** Stop at an option without a value. Another option is no value; a value of a field can start with a dash, after its `=`. */
+function requireValues(...names: string[]): void {
+  rest.forEach((argument, index) => {
+    const value = rest[index + 1];
+    if (names.includes(argument) && (!value || value.startsWith("--"))) fail(`${argument} needs a value`);
+  });
 }
 /** Paths in a plan use forward slashes on every system. */
 function paths(name: string): string[] {

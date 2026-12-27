@@ -268,13 +268,19 @@ before a change of an `immutable` value, and the plan names the canvases and bas
 have the old place of a note. See the
 [completed-values decision](docs/decisions/074-values-that-a-write-completes.md).
 `edit`, `rename`, and `retype` also refresh each `auto` expansion that the change makes stale. The
-plan names it in `refreshed`, and in `notEvaluated` when it has no new text. See the
-[refresh decision](docs/decisions/076-create-and-refresh.md).
+plan names it in `refreshed`, and in `notEvaluated` when it has no new text. No command changes
+the link in a `note_field` expansion. `retargeted` names each one that reaches another note after
+the change, or nothing. See the [refresh decision](docs/decisions/076-create-and-refresh.md).
 `bun src/cli.ts create <collection> <note-type> [--set field=yaml]... [--name <name>]
 --schemas <dir> [--write]` creates one note from its type: its path, values, template, and
 headings, and the other side of its links. Without `--write` it prints the plan. `needs`
-lists the values to give, and `exists` names the note that has the path already. See the
+lists the values to give or to correct, with what each one must meet, and `exists` names the note
+that has the path already. See the
 [creation decision](docs/decisions/076-create-and-refresh.md#one-new-note-from-its-type).
+`--set` takes YAML, so put quotes around a link: `--set 'project="[[Launch]]"'`. `create` stores
+an integer above 2^53 with each of its digits, and `edit` and `retype` refuse it. For these
+commands, an option without its value, text that is not YAML, and a field that is given twice
+end with exit code 2.
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `create`, `edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and

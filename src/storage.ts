@@ -1,5 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
-import { datetimeInstant, fullPattern, validateFieldValue, type FieldDefinition, type ValueFailure } from "./field-values";
+import { datetimeInstant, fullPattern, oneLine, validateFieldValue, type FieldDefinition, type ValueFailure } from "./field-values";
 
 export interface StoragePatterns {
   folder_pattern: string;
@@ -157,7 +157,7 @@ function resolveParts(
         // The linked note's current path, not its expected one, so resolution never recurses (NTS-184).
         const path = linked?.(parsed.field, value);
         if (!path) {
-          failure = { rule: "NTS-186", message: `Storage field ${parsed.field} does not resolve to a managed note` };
+          failure = { rule: "NTS-186", message: `Storage field ${parsed.field} does not resolve to a managed note: ${oneLine(String(value))}` };
           return "";
         }
         const slash = path.lastIndexOf("/");

@@ -195,7 +195,9 @@ function nextInSequence(job: { type: string; field: string; definition: FieldDef
   const { start = 1, scope = "note_type" } = sequenceOf(job.definition)!;
   const stored = held.filter(({ noteType }) => scope === "collection" || noteType === job.type).map((note) => note.stored[job.field]);
   const numbers = stored.filter((value): value is number => typeof value === "number" && Number.isInteger(value));
-  return (numbers.length ? numbers.reduce((high, value) => Math.max(high, value)) + 1 : start) + attempt;
+  const next = (numbers.length ? numbers.reduce((high, value) => Math.max(high, value)) + 1 : start) + attempt;
+  if (!Number.isSafeInteger(next)) throw new MaterializationError("FDR-73", `The next ${job.field} is above 2^53, and this tool would round it`);
+  return next;
 }
 
 export function generate(definition: FieldDefinition, timezone: string, runtime: MaterializationRuntime = SYSTEM_RUNTIME): string {

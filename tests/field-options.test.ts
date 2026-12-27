@@ -1,0 +1,81 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { stringify } from "yaml";
+import { planEdit } from "../src/edits";
+import { parseValue } from "../src/exact-integers";
+import { planRetype } from "../src/retype";
+
+const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
+let root: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "typedmark-options-"));
+  const write = (path: string, data: object) => writeFileSync(join(root, path), `---\n${stringify(data)}---\n`);
+  for (const folder of [".typedmark/schemas", "N"]) mkdirSync(join(root, folder), { recursive: true });
+  const version = { specification_version: "0.4.0" };
+  write("typedmark.md", { ...version, name: "options", description: "Options." });
+  const relationships = { belongs_to: { allowed_note_types: {} }, related_to: { allowed_note_types: {} } };
+  const frontmatter = { n: { type: "integer", nullable: true }, t: { type: "text", nullable: true } };
+  for (const type of ["one", "two"])
+    write(`.typedmark/schemas/${type}.md`, { ...version, description: "T.", storage: { folder_pattern: "N" }, relationships, frontmatter });
+  write("N/A.md", { note_type: "one", n: 1 });
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+const run = (...args: string[]) => {
+  const done = Bun.spawnSync(["bun", resolve(import.meta.dir, "../src/cli.ts"), args[0]!, root, ...args.slice(1), "--schemas", schemaDirectory]);
+  return { code: done.exitCode, out: done.stdout.toString(), error: done.stderr.toString() };
+};
+const calls: Array<[string, ...string[]]> = [
+  ["create", "one", "--name", "B"],
+  ["edit", "N/A.md"],
+  ["retype", "N/A.md", "--to", "two"],
+];
+
+test("a value keeps each digit of an integer, and a number that would lose some is refused", () => {
+  expect(parseValue("9007199254740993")).toBe(9007199254740993n);
+  expect(parseValue("[-0x20000000000001, 5, 1.50, .inf]")).toEqual(["-0x20000000000001", 5, 1.5, Infinity]);
+  expect(parseValue("1152921504606846976")).toBe(1152921504606846976n);
+  expect(() => parseValue("3.14159265358979323846")).toThrow("lose precision");
+  expect(() => parseValue("1e400")).toThrow("lose precision");
+  expect(parseValue("")).toBeNull();
+});
+
+test("edit and retype refuse an integer that they would round (ER-14)", () => {
+  const n = 9007199254740993n;
+  for (const { unresolved } of [
+    planEdit(root, schemaDirectory, { path: "N/A.md", set: { n } }),
+    planRetype(root, schemaDirectory, "N/A.md", "two", { values: { n } }),
+  ])
+    expect(unresolved).toEqual([{ rule: "ER-14", message: `n: ${n} is above 2^53, and this tool would round it. Write it in the file` }]);
+});
+
+test.each(calls)("%s: an option without its value, bad YAML, and a field given twice exit 2", (...call) => {
+  for (const wrong of [
+    ["--set"],
+    ["--set", "--write"],
+    ["--set", "n=[1"],
+    ["--set", "n=1e400"],
+    ["--set", "n=1", "--set", "n=2"],
+    ...(call[0] === "create" ? [["--name"], ["--name", "--write"]] : []),
+    ...(call[0] === "edit" ? [["--unset"], ["--unset", "--write"]] : []),
+    ...(call[0] === "retype" ? [["--map"], ["--accept", "--write"]] : []),
+  ]) {
+    const { code, error, out } = run(...call, ...wrong);
+    expect([wrong, code, out]).toEqual([wrong, 2, ""]);
+    expect(error.trim().split("\n")).toHaveLength(1);
+  }
+  expect(readFileSync(join(root, "N/A.md"), "utf8")).toBe("---\nnote_type: one\nn: 1\n---\n");
+});
+
+test("rename needs the value of each option too", () => {
+  expect(run("rename", "N/A.md", "N/C.md", "--schemas", "--write").code).toBe(2);
+});
+
+test.each(calls)("%s: a value can start with a dash", (...call) => {
+  const { code, out } = run(...call, "--set", "n=-5", "--set", "t=--write", "--write");
+  expect([code, JSON.parse(out).written]).toEqual([0, true]);
+  const text = readFileSync(join(root, call[0] === "create" ? "N/B.md" : "N/A.md"), "utf8");
+  expect(text).toContain("n: -5\n");
+  expect(text).toContain("t: --write\n");
+});

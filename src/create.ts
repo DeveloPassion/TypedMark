@@ -1,17 +1,22 @@
 import { addedFindings, findingsOfEdit, type AddedFinding } from "./added-findings";
 import type { CollectionModel, PlannedFiles } from "./collection-model";
 import { applyEdit, blockedTargets, EditError, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
+import { asRead, exactData, largeIntegers, maybeRounded, roundedForms } from "./exact-integers";
 import { compileExpression } from "./expressions";
+import { explained, hintsOf, type FieldNeed } from "./field-needs";
 import { isTemplatePlaceholder, type FieldDefinition } from "./field-values";
 import { planInverse } from "./inverse-links";
 import { interruption } from "./journal";
 import { materializeStarters, MaterializationError, sequenceOf, starterValues, SYSTEM_RUNTIME, type MaterializationRuntime } from "./materialization";
 import { ignoresCase, namesOnDisk, sharedNotes } from "./names-on-disk";
-import { linkedNotePath } from "./note-links";
+import { linkedNotePath, parseNoteLink, storedLinks } from "./note-links";
+import { isRelative, startsOf } from "./relative-links";
 import { followsLine04 } from "./specification-lines";
+import { SchemaRegistry } from "./schema-registry";
 import { eolOf, regionReceipts, withHeadings } from "./starter-body";
 import { resolveStoragePath, storageFields, titleFallback, validateStorageDefinition, type StorageDefinition, type StoragePatterns } from "./storage";
 import { serializeMarkdown } from "./system";
+import { parseMarkdown } from "./frontmatter";
 import { deriveStarter, resolveTemplate } from "./templates";
 import type { ValidationResult } from "./types";
 import { noteFieldDefinitions, readCollectionModel } from "./validator";
@@ -28,23 +33,6 @@ export interface CreateRequest {
   name?: string;
   /** The clock of the write. */
   runtime?: MaterializationRuntime;
-}
-export interface FieldNeed {
-  field: string;
-  /** False for an input that can stay without a value (NTS-197). */
-  required: boolean;
-  /** Whether the type names the field among the values to ask for (NTS-194). */
-  input: boolean;
-  type: string;
-  /** Why the note cannot be without it. */
-  rule?: string;
-  message?: string;
-  label?: string;
-  description?: string;
-  format?: string;
-  allowed_values?: unknown[];
-  allowed_values_from?: string;
-  targets?: string[];
 }
 export interface CreatePlan {
   noteType: string;
@@ -90,7 +78,8 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   };
   const interrupted = interruption(collectionRoot);
   if (interrupted) return refuse({ rule: "ER-14", message: interrupted });
-  const before = readCollectionModel({ collectionRoot, schemaDirectory });
+  const registry = new SchemaRegistry(schemaDirectory);
+  const before = readCollectionModel({ collectionRoot, schemaDirectory }, { registry });
   const refused = refusals(before, noteType, given, name);
   if (refused.length) return refuse(...refused);
   const shared = sharedNotes(before.documents);
@@ -109,33 +98,63 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const metadata = typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark";
   const template = resolveTemplate(collectionRoot, disk.forms(metadata, "folder")[0]!, noteType, schema);
   if (template.kind === "invalid") return refuse({ rule: template.rule, message: template.message });
-  const starter = deriveStarter(schema, config, template.kind === "file" ? template.document : undefined);
+  const document = template.kind === "file" ? template.document : undefined;
+  const exact = document?.frontmatter ? { ...document, data: (exactData(document.frontmatter) ?? {}) as Data } : document;
+  const starter = deriveStarter(schema, config, exact);
   const tracking = before.report.required_extensions["typedmark:template-tracking"] !== undefined;
   const receipts = tracking ? regionReceipts(starter.body) : undefined;
   if (receipts && !before.report.evaluated_extensions["typedmark:template-tracking"])
     return refuse({ rule: "EXT-19", message: `${template.path} has tracked regions, and this tool cannot track them in this collection` });
 
-  /** What the note lacks, by field, with the first reason. */
+  /** The fields that need a value, or another one, with the first reason. */
   const missing = new Map<string, EditIssue>();
   const need = (field: string, issue: EditIssue, values: Data) => {
     // A derived field follows its sources, so those are what the caller can give.
-    const sources = isDerived(fields[field]) ? sourcesOf(fields[field]!).filter((source) => !concrete(values[source])) : [field];
-    for (const source of sources) if (!Object.hasOwn(given, source) && !missing.has(source)) missing.set(source, issue);
+    const derived = isDerived(fields[field]) && !Object.hasOwn(given, field);
+    const sources = derived ? sourcesOf(fields[field]!).filter((source) => !concrete(values[source])) : [field];
+    for (const source of sources) if (!missing.has(source)) missing.set(source, issue);
   };
   for (const [field, issue] of generatorsWithout(fields, starter.data, given)) missing.set(field, issue);
   const first = materialize();
   if ("rule" in first) return refuse(first);
   const { base, taken } = first;
+  for (const [field, value] of Object.entries(base))
+    if (!Object.hasOwn(given, field) && isTemplatePlaceholder(starter.data[field] ?? null, fields[field]!) && maybeRounded(value))
+      missing.set(field, { rule: "ER-28", message: `The default of ${field} is above 2^53, and this tool would round it, so it needs a value` });
   const titled = Object.hasOwn(base, "title") && namesTitle(fields.title!, starter.data.title, given);
 
+  /** Where the note can be for the relative links that it holds. */
+  const startsFor = (links: Data) => {
+    const held = storedLinks({ ...base, ...links }, fields).map(({ link }) => link);
+    return startsOf(
+      held,
+      before.notes.map((note) => note.path),
+      NO_PATH,
+    );
+  };
   /** The note with these links to other notes, at the path that its own values give (NTS-148). */
   const settle = (links: Data): Draft => {
+    const plain = settleFrom(links);
+    if (plain.failure?.rule !== "NTS-186") return plain;
+    // The path reads a relative link, and that link needs the path. Each place where it is right is tried.
+    const drafts = startsFor(links).map((start) => settleFrom(links, start));
+    const found = new Map(drafts.filter(({ failure }) => !failure).map((draft) => [draft.path!, draft]));
+    if (found.size < 2) return [...found.values()][0] ?? drafts.find(({ failure }) => failure!.rule !== "NTS-186") ?? plain;
+    const message = `${plain.failure.message}. It is right from ${[...found.keys()].join(" and from ")}, so give its path from the root`;
+    return { ...plain, failure: { rule: "NTS-148", message } };
+  };
+  const settleFrom = (links: Data, start?: string): Draft => {
     let path: string | undefined;
     for (let round = 0; ; round++) {
       const data: Data = { ...base, ...links };
       if (titled) data.title = null;
-      const linked = linkedNotePath(before, { path: path ?? "", stored: data, fields });
-      const values = starterValues(config, { noteType, path: path ?? "", data }, fields);
+      const place = path ?? start;
+      const reach = linkedNotePath(before, { path: place ?? "", stored: data, fields });
+      const linked = (field: string, value: unknown) => {
+        const link = parseNoteLink(String(value));
+        return place === undefined && link && isRelative(link) ? undefined : reach(field, value);
+      };
+      const values = starterValues(config, { noteType, path: path ?? "", data: asRead(data) as Data }, fields);
       const unnamed = titled || (!Object.hasOwn(data, "title") && !Object.hasOwn(fields.title!, "default_value"));
       if (unnamed) values.title = path === undefined ? null : titleFallback(schema.storage, path, values, fields, timezone, linked);
       if (titled) data.title = values.title;
@@ -160,7 +179,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   /** The collection with the note, as it would be on the disk. */
   const read = (draft: Draft, path: string): CollectionModel => {
     const planned: PlannedFiles = { content: new Map([[path, Buffer.from(contentOf(draft))]]), removed: new Set(), moved: new Map(), folders: [] };
-    return readCollectionModel({ collectionRoot, schemaDirectory }, { planned, fill: { path, instant } });
+    return readCollectionModel({ collectionRoot, schemaDirectory }, { planned, fill: { path, instant }, registry });
   };
   /** Errors of the note itself, as far as the caller can do something about them. */
   const errorsOf = (model: CollectionModel, path: string) =>
@@ -168,7 +187,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
       (result) => result.path === path && result.severity === "error" && !["expansion_drift", "invalid_expansion", "inverse_mismatch"].includes(result.code),
     );
   const learn = (errors: readonly ValidationResult[], values: Data) => {
-    for (const { field, rule_id: rule, message } of errors) if (field) need(field.split(".")[0]!, { rule, message }, values);
+    for (const error of errors) if (error.field) need(error.field.split(".")[0]!, { rule: error.rule_id, message: explained(error, given, fields) }, values);
     // A relationship with too few notes can get one from each empty field of its kind (RHT-31).
     for (const { relationship, rule_id: rule, message } of errors) {
       if (rule !== "RHT-31" || !relationship) continue;
@@ -176,13 +195,22 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
       if (!able.some((field) => missing.has(field))) for (const field of able) need(field, { rule, message }, values);
     }
   };
+  /** What the caller can give, also for a complete note: each input without a value is asked for (NTS-197). */
+  const needsOf = ({ values }: Draft): FieldNeed[] => {
+    const { inputs = [] } = schema as { inputs?: string[] };
+    const asked = inputs.filter((field) => missing.has(field) || (!Object.hasOwn(given, field) && !concrete(values[field])));
+    const rest = Object.keys(fields).filter((field) => missing.has(field) && !inputs.includes(field));
+    return [...asked, ...rest].map((field) => ({
+      field,
+      required: missing.has(field),
+      input: inputs.includes(field),
+      ...hintsOf(fields[field]!, config.vocabularies),
+      ...missing.get(field),
+    }));
+  };
   /** The answer when the note cannot be written: what is wrong, and what the caller can give. */
   const incomplete = (draft: Draft) => {
-    const { inputs = [] } = schema as { inputs?: string[] };
-    const open = inputs.filter((field) => !Object.hasOwn(given, field) && !concrete(draft.values[field]));
-    const rest = Object.keys(fields).filter((field) => missing.has(field) && !inputs.includes(field));
-    const asked = inputs.filter((field) => open.includes(field) || missing.has(field));
-    plan.needs.fields = [...asked, ...rest].map((field) => describe(field, fields[field]!, inputs.includes(field), missing.get(field)));
+    plan.needs.fields = needsOf(draft);
     for (const [field, { rule, message }] of missing)
       if (!plan.unresolved.some((issue) => issue.message.includes(message)))
         refuse({ rule, message: message.includes(field) ? message : `${field}: ${message}` });
@@ -195,20 +223,25 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const path = draft.path!;
   plan.content = contentOf(draft);
   if (taken) refuse(taken);
-  for (const issue of derivedConflicts(fields, given, draft.values, timezone)) refuse(issue);
+  for (const issue of derivedConflicts(fields, asRead(given) as Data, draft.values, timezone)) refuse(issue);
   const edit = planEdit(collectionRoot, schemaDirectory, { path, runtime, created: { content: plan.content, before, model, fill: { path, instant } } });
   refuse(...edit.unresolved);
   if (plan.unresolved.length) {
     const errors = errorsOf(model, path);
     learn(errors, draft.values);
-    const known = new Set(plan.unresolved.map(({ message }) => message));
-    for (const { rule_id: rule, message } of errors) if (!known.has(`${path}: ${message}`)) refuse({ rule, message: `${path}: ${message}` });
-  }
+    for (const error of errors) {
+      const message = `${path}: ${explained(error, given, fields)}`;
+      const known = plan.unresolved.find((issue) => issue.message === `${path}: ${error.message}`);
+      if (known) known.message = message;
+      else refuse({ rule: error.rule_id, message });
+    }
+  } else refuse(...rounded(draft.data, edit));
   if (missing.size || plan.unresolved.length) return incomplete(draft);
   plan.edit = edit;
   plan.content = edit.files.find((file) => file.path === path)!.content;
   plan.findings = findingsOfEdit(collectionRoot, schemaDirectory, path, edit, Object.keys(given)) ?? [];
-  return incomplete(draft);
+  plan.needs.fields = needsOf(draft);
+  return plan;
 
   /** The first values of the note (RHT-81). A generated value differs from those that the collection has (FDR-75). */
   function materialize(): { base: Data; taken?: EditIssue } | EditIssue {
@@ -224,6 +257,25 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
       // The note of today can hold the one value that a clock gives. Then its path is the answer.
       return error.rule === "FDR-75" ? { base: run([]), taken: issue } : issue;
     }
+  }
+  /**
+   * Why an integer above 2^53 stops the note. The file gets each digit of it, but this tool reads
+   * it as another number (#101), so nothing that depends on it may read it.
+   */
+  function rounded(data: Data, { files, refreshed }: EditPlan): EditIssue[] {
+    const path = plan.path!;
+    const shown = files.filter((file) => file.path === path || refreshed.some((entry) => entry.path === file.path));
+    const bodies = shown.map((file) => [file.path, parseMarkdown(file.content).body] as const);
+    return Object.entries(data).flatMap(([field, value]) =>
+      largeIntegers(value).flatMap((integer) => {
+        const limits = JSON.stringify({ ...fields[field], default_value: undefined });
+        const places = [["the path", path], ["the limits of the field", limits], ...bodies] as const;
+        const place = places.find(([, text]) => roundedForms(integer).some((form) => text.includes(form)))?.[0];
+        const written = files.find((file) => file.path === path)!.content.includes(String(integer));
+        if (written && place === undefined) return [];
+        return [{ rule: "ER-28", message: `${field}: ${integer} is above 2^53. This tool reads it as ${Number(integer)}, which matters for ${place ?? path}` }];
+      }),
+    );
   }
   function withoutMissing([field, definition]: [string, FieldDefinition]): [string, FieldDefinition] {
     return [field, missing.has(field) ? { ...definition, generated: false } : definition];
@@ -320,12 +372,12 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
     const empty = storageFields(storage).filter((field) => !concrete(values[field]));
     for (const field of empty) need(field, { rule: "NTS-130", message: `The path of the note reads ${field}` }, values);
     if (!empty.length && !plan.needs.name) refuse(failure!);
-    else if (empty.some((field) => Object.hasOwn(given, field))) refuse(failure!);
-    const errors = errorsOf(read(draft, NO_PATH), NO_PATH).filter(
-      ({ code, field }) => !["path", "invalid_heading"].includes(code) && (field !== "title" || concrete(values.title)),
+    const place = startsFor({})[0] ?? NO_PATH;
+    // Nobody knows yet which folder a relative link leaves (NL-16).
+    const errors = errorsOf(read(draft, place), place).filter(
+      ({ code, field, rule_id }) => !["path", "invalid_heading"].includes(code) && rule_id !== "NL-16" && (field !== "title" || concrete(values.title)),
     );
     learn(errors, values);
-    for (const { field, rule_id: rule, message } of errors) if (field && Object.hasOwn(given, field.split(".")[0]!)) refuse({ rule, message });
     incomplete(draft);
   }
 }
@@ -403,13 +455,4 @@ function sourcesOf(definition: FieldDefinition): string[] {
   const { from_date: part, computed } = definition as FieldDefinition & { from_date?: { field: string } };
   if (part) return [part.field];
   return compileExpression(computed!).flatMap((entry) => ("reference" in entry ? [entry.reference] : []));
-}
-
-/** What a person or an agent must know about a field to give it a value. */
-function describe(field: string, definition: FieldDefinition, input: boolean, issue: EditIssue | undefined): FieldNeed {
-  const { label, description } = definition as { label?: string; description?: string };
-  const { format, allowed_values, allowed_values_from, targets } = definition.type === "list" && definition.items ? definition.items : definition;
-  const type = definition.type === "list" && definition.items ? `list of ${definition.items.type}` : definition.type;
-  const hints = Object.entries({ label, description, format, allowed_values, allowed_values_from, targets }).filter(([, value]) => value !== undefined);
-  return { field, required: issue !== undefined, input, type, ...issue, ...Object.fromEntries(hints) };
 }
