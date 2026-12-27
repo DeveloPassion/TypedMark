@@ -1,6 +1,6 @@
-import { isAlias, isNode, parseDocument, visit, type Document, type Scalar } from "yaml";
+import { isAlias, isNode, isScalar, parseDocument, visit, type Document, type Scalar } from "yaml";
 import { digitsOf } from "./canonical";
-import { isMapping } from "./field-values";
+import { isMapping, type FieldDefinition } from "./field-values";
 
 /**
  * The data of a YAML document, with a bigint for each integer that a number would write with
@@ -39,14 +39,32 @@ export function inexactDecimal(document: Document, key?: string): string | undef
   return found;
 }
 
-/** The value of a field as a caller types it: YAML 1.2 of the Core schema. A number keeps all of its digits, or the text is refused. */
-export function parseValue(text: string): unknown {
-  const document = parseDocument(text, { version: "1.2", schema: "core" });
+const YAML = { version: "1.2", schema: "core" } as const;
+
+/**
+ * The value of a field as a caller types it: YAML 1.2 of the Core schema. A number keeps all of
+ * its digits, or the text is refused. A field for text or for a link takes the characters as
+ * they are, because there a colon, a bracket, or a `#` is part of the text (#107).
+ */
+export function parseValue(text: string, definition?: FieldDefinition): unknown {
+  if (definition?.type === "text" || definition?.type === "link") return parseText(text);
+  const document = parseDocument(text, YAML);
   const [error] = document.errors;
   if (error) throw new Error(error.message.split("\n")[0]!.replace(/ at line \d+, column \d+:$/u, ""));
   const decimal = inexactDecimal(document);
   if (decimal !== undefined) throw new Error(`the number ${decimal} would lose precision`);
   return exactData(document);
+}
+
+/** Only nothing, null, and a text in quotes or in a block have their YAML meaning. A comment behind one makes it a text too. */
+function parseText(text: string): string | null {
+  const plain = text.trim();
+  if (/^(?:~|null|Null|NULL)?$/u.test(plain)) return null;
+  const { contents, errors } = parseDocument(text, YAML);
+  if (errors.length || !isScalar(contents) || typeof contents.value !== "string") return plain;
+  const [start, end] = contents.range!;
+  const marked = /^(?:"|'|[|>].*\n)/u.test(text.slice(start));
+  return marked && !text.slice(0, start).trim() && !text.slice(end).trim() ? contents.value : plain;
 }
 
 /** The integers of a value that this tool reads as another number. */

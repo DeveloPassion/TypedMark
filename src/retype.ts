@@ -17,7 +17,17 @@ import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./sto
 import type { Severity, ValidationResult } from "./types";
 import { sameData } from "./canonical";
 import { readCollectionModel, validateCollection } from "./validator";
-import { derivedChanges, derivedConflicts, immutableChange, isDerived, nestedValue, withNested, writeTimes } from "./writer-values";
+import {
+  derivedChanges,
+  derivedConflicts,
+  givenValues,
+  immutableChange,
+  isDerived,
+  nestedValue,
+  withNested,
+  writeTimes,
+  type GivenValues,
+} from "./writer-values";
 import type { MaterializationRuntime } from "./materialization";
 
 type Data = Record<string, unknown>;
@@ -40,7 +50,7 @@ export interface RetypeOptions {
   /** Explicit source-to-target field names (RT-2). */
   map?: Record<string, string>;
   /** Values supplied by the caller for requirements the conversion cannot satisfy. */
-  values?: Data;
+  values?: GivenValues;
   /** Paths of other notes that may stop conforming. */
   accept?: string[];
   /** The clock of the write. */
@@ -125,8 +135,9 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
-  plan.unresolved.push(...roundingIssues(options.values));
   const target = model.schemas.get(to);
+  const given = givenValues(options.values, target && noteFieldDefinitions(target));
+  plan.unresolved.push(...roundingIssues(given));
   if (!note) unresolved("RT-1", `${notePath} is not a managed note`);
   if (!target || target.abstract || model.schemaIssues?.has(to)) unresolved("RT-1", `${to} is not a valid concrete note type`);
   if (!note || !target || plan.unresolved.length) return plan;
@@ -212,7 +223,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   }
   // A value that the note brings, also under another name, stays what it is when the caller gives one.
   const brought = { ...stored };
-  for (const [name, value] of Object.entries(options.values ?? {})) {
+  for (const [name, value] of Object.entries(given)) {
     stored[name] = value;
     delete origins[name];
   }
@@ -281,7 +292,6 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     if (!plan.completed.includes(name)) plan.completed.push(name);
   };
   const times = writeTimes(targetFields, (target.frontmatter as Data) ?? {}, stored, timezone, options.runtime);
-  const given = options.values ?? {};
   for (const [name, value] of Object.entries(times.fields)) if (!Object.hasOwn(given, name)) store(name, value);
   for (const { path: names, value } of times.nested)
     if (nestedValue(given, names) === undefined) store(names[0]!, withNested(stored[names[0]!], names.slice(1), value));

@@ -9,6 +9,10 @@ type Data = Record<string, unknown>;
 type Fields = Record<string, FieldDefinition>;
 const has = (data: object | undefined, key: string) => data !== undefined && Object.hasOwn(data, key);
 const concrete = (value: unknown) => value !== undefined && value !== null;
+/** The values that a caller gives, or how to read them when the fields of the note are known. A note without a type has none. */
+export type GivenValues = Data | ((fields: Fields | undefined) => Data);
+export const givenValues = (values: GivenValues = {}, fields: Fields | undefined): Data => (typeof values === "function" ? values(fields) : values);
+
 export const isDerived = (definition: FieldDefinition | undefined) => has(definition, "computed") || has(definition, "from_date");
 
 /** The assignments that change what a note stores. Writing the same value again is no change (MN-304). */

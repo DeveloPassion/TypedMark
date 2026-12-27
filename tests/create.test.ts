@@ -523,10 +523,10 @@ test("the command plans, writes with --write, and exits 1 with anything unresolv
     const done = Bun.spawnSync(["bun", resolve(import.meta.dir, "../src/cli.ts"), "create", root, ...args, "--schemas", schemaDirectory]);
     return { code: done.exitCode, out: done.stdout.toString(), error: done.stderr.toString() };
   };
-  const values = ["--set", "title=Call Ana", "--set", "meeting=[[2026-01-19 - Website design review]]"];
+  const plain = ["--set", "title=Call Ana", "--set", "meeting=[[2026-01-19 - Website design review]]"];
   const quoted = ["--set", "title=Call Ana", "--set", 'meeting="[[2026-01-19 - Website design review]]"'];
-  expect(run("action", ...values).code).toBe(1);
   const dry = run("action", ...quoted);
+  expect(run("action", ...plain).out).toBe(dry.out);
   expect(dry.code).toBe(0);
   const answer = JSON.parse(dry.out);
   expect(answer).toMatchObject({ path: "Actions/Call Ana.md", written: false, unresolved: [], findings: [], refreshed: [], notEvaluated: [], rewrites: [] });

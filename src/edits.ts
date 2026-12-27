@@ -37,6 +37,7 @@ import {
   derivedChanges,
   derivedConflicts,
   derivedResults,
+  givenValues,
   immutableChange,
   isDerived,
   namesOldPlace,
@@ -44,6 +45,7 @@ import {
   realChanges,
   withNested,
   writeTimes,
+  type GivenValues,
   type WriteTimes,
 } from "./writer-values";
 
@@ -378,7 +380,7 @@ export interface EditPlan extends ExpansionReport {
 export interface EditRequest {
   path: string;
   /** Keys to assign; undefined removes a key. */
-  set?: Data;
+  set?: GivenValues;
   renameTo?: string;
   /** Further notes to move in the same plan, for a change of storage rules (ME-9). */
   alsoRename?: Array<{ from: string; to: string }>;
@@ -578,12 +580,14 @@ export function blockedTargets(
  * (ER-7 to ER-14). Nothing is written; `files` is empty when anything is unresolved.
  */
 export function planEdit(collectionRoot: string, schemaDirectory: string, asked: EditRequest): EditPlan {
-  // The model has normalized paths, and a caller can take a name from the disk.
-  const request: EditRequest = { ...asked, path: logicalPath(asked.path), renameTo: asked.renameTo && logicalPath(asked.renameTo) };
   // Half of an interrupted write is no state to plan on.
   const interrupted = interruption(collectionRoot);
-  const { created } = request;
+  const { created } = asked;
   const model = created?.model ?? readCollectionModel({ collectionRoot, schemaDirectory });
+  // The model has normalized paths, and a caller can take a name from the disk.
+  const path = logicalPath(asked.path);
+  const note = model.notes.find((candidate) => candidate.path === path);
+  const request = { ...asked, path, renameTo: asked.renameTo && logicalPath(asked.renameTo), set: givenValues(asked.set, note?.fields) };
   const earlier = created?.before ?? model;
   const disk = namesOnDisk(collectionRoot);
   const plan: EditPlan = {
@@ -609,7 +613,6 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   plan.unresolved.push(...roundingIssues(request.set));
   if (plan.unresolved.length) return plan;
   const timezone = model.config.timezone ?? "UTC";
-  const note = model.notes.find((candidate) => candidate.path === request.path);
   // What a link reaches before the change. A new type can take a note from a field with `targets`, or bring it there.
   const linking = (path: string) => (request.before && path !== request.path ? request.before : earlier);
   /** Whether a field stops reading a name as the re-typed note, because it does not admit the new type (FDR-163). */
@@ -636,8 +639,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   for (const issue of shared) unresolved("ER-14", issue);
   if (shared.length) return plan;
   // A note without a type has no declared fields, but it can move like each other note (ER-7).
-  if (Object.keys(request.set ?? {}).length && !note) unresolved("ER-12", `${request.path} is not a managed note`);
-  const set = note ? realChanges(note.stored, request.set ?? {}) : {};
+  if (Object.keys(request.set).length && !note) unresolved("ER-12", `${request.path} is not a managed note`);
+  const set = note ? realChanges(note.stored, request.set) : {};
   // Both sides of an inverse pair change together, in this one plan.
   let inverse: InversePlan | undefined;
   /** What the write itself gives to a note: the time of the write, and derived values (MN-303, FDR-233). */
@@ -711,7 +714,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   };
   const changesNote = Object.keys(set).length > 0;
   // An assignment that changes nothing can still repair the other side (ER-20).
-  if (note) inverse = planInverse(model, note, request.set ?? {}, valuesOf(note), created?.before);
+  if (note) inverse = planInverse(model, note, request.set, valuesOf(note), created?.before);
   for (const issue of inverse?.issues ?? []) unresolved(issue.rule, issue.message);
   // A re-typing completes its note itself, and moves for a new release change no value.
   const completes = !request.before && !request.alsoRename;

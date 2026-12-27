@@ -41,6 +41,35 @@ test("a value keeps each digit of an integer, and a number that would lose some 
   expect(parseValue("")).toBeNull();
 });
 
+test("a field for text or a link takes the characters as they are (#107)", () => {
+  const same = ["2027", "007", "1.50", "9007199254740993", "3.14159265358979323846", "true", ".inf", "2027-01-01", "Yes: no", "Call Ana: part two"];
+  const signs = [
+    "# 1",
+    "Plan # 2",
+    "null # x",
+    "[draft] Plan",
+    "[[Link]]",
+    "[[A|B]] and",
+    "{a}",
+    "- a",
+    "? a",
+    "*star",
+    "&more stuff",
+    "!important thing",
+    "@at",
+    "`x`",
+  ];
+  const quotes = ['"Plan" is good', '"Plan" # 2', '"open', "it's", "|", "> quoted", "--- x", "a\nb: c", "a\n# b", "nullable", "\\d"];
+  for (const type of ["text", "link"] as const) for (const text of [...same, ...signs, ...quotes]) expect(parseValue(text, { type })).toBe(text);
+  const kept = { "": null, "  ": null, "~": null, null: null, NULL: null, '"null"': "null", "'it''s'": "it's", '" x "': " x ", ' "a\\tb" ': "a\tb" };
+  for (const [text, value] of Object.entries({ ...kept, " Plan ": "Plan", "|\n  a\n  b\n": "a\nb\n", ">-\n  a\n  b": "a b" }))
+    expect([text, parseValue(text, { type: "text" })]).toEqual([text, value]);
+  // Every other type has the rules of YAML.
+  expect(parseValue("[a]", { type: "list", items: { type: "text" } })).toEqual(["a"]);
+  expect(parseValue("2027", { type: "any" })).toBe(2027);
+  expect(() => parseValue("[a] b", { type: "date" })).toThrow();
+});
+
 test("edit and retype refuse an integer that they would round (ER-14)", () => {
   const n = 9007199254740993n;
   for (const { unresolved } of [
@@ -95,4 +124,27 @@ test.each(calls)("%s: a value can start with a dash", (...call) => {
   const text = readFileSync(join(root, call[0] === "create" ? "N/B.md" : "N/A.md"), "utf8");
   expect(text).toContain("n: -5\n");
   expect(text).toContain("t: --write\n");
+});
+
+test.each(calls)("%s: a text needs no quotes, by the type of the field in the note that is written (#107)", (...call) => {
+  const text = call[0] === "create" ? "N/B.md" : "N/A.md";
+  const written = (value: string) => {
+    const { code, out } = run(...call, "--set", `t=${value}`, "--write");
+    expect([value, code, JSON.parse(out).written]).toEqual([value, 0, true]);
+    return readFileSync(join(root, text), "utf8");
+  };
+  expect(written("[draft] Plan: 1 # 2")).toContain('t: "[draft] Plan: 1 # 2"\n');
+  // Without the note or the type, the plan has the reason, also when the text is no YAML.
+  const [command, , ...rest] = call;
+  const { code, out, error } = run(command, command === "create" ? "nope" : "N/Nope.md", ...rest, "--set", "t=[draft] Plan");
+  expect([code, error]).toEqual([1, ""]);
+  expect(JSON.parse(out).unresolved[0].message).toContain(command === "create" ? "no note type nope" : "N/Nope.md is not a ");
+});
+
+test("retype reads the values by the target type (#107)", () => {
+  const schema = join(root, ".typedmark/schemas/two.md");
+  writeFileSync(schema, readFileSync(schema, "utf8").replace("  n:\n    type: integer", "  n:\n    type: text"));
+  const { code, out } = run("retype", "N/A.md", "--to", "two", "--set", "n=007", "--write");
+  expect([code, JSON.parse(out).written]).toEqual([0, true]);
+  expect(readFileSync(join(root, "N/A.md"), "utf8")).toContain('n: "007"\n');
 });

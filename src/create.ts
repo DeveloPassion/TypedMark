@@ -20,7 +20,7 @@ import { serializeMarkdown } from "./system";
 import { deriveStarter, resolveTemplate } from "./templates";
 import type { ValidationResult } from "./types";
 import { noteFieldDefinitions, readCollectionModel } from "./validator";
-import { derivedChanges, derivedConflicts, isDerived } from "./writer-values";
+import { derivedChanges, derivedConflicts, givenValues, isDerived, type GivenValues } from "./writer-values";
 
 type Data = Record<string, any>;
 type Fields = Record<string, FieldDefinition>;
@@ -28,7 +28,7 @@ type Fields = Record<string, FieldDefinition>;
 export interface CreateRequest {
   noteType: string;
   /** The values of fields. Each one is stored as it is given (ER-28). */
-  values?: Record<string, unknown>;
+  values?: GivenValues;
   /** The name part, for a type that leaves it to the author (NTS-181). */
   name?: string;
   /** The clock of the write. */
@@ -75,7 +75,6 @@ const concrete = (value: unknown) => value !== undefined && value !== null;
  */
 export function planCreate(collectionRoot: string, schemaDirectory: string, request: CreateRequest): CreatePlan {
   const { noteType, name } = request;
-  const given: Data = Object.fromEntries(Object.entries(request.values ?? {}).filter(([, value]) => value !== undefined));
   const plan: CreatePlan = { noteType, needs: { fields: [] }, findings: [], unresolved: [] };
   const refuse = (...issues: EditIssue[]) => {
     plan.unresolved.push(...issues);
@@ -85,6 +84,9 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   if (interrupted) return refuse({ rule: "ER-14", message: interrupted });
   const registry = new SchemaRegistry(schemaDirectory);
   const before = readCollectionModel({ collectionRoot, schemaDirectory }, { registry });
+  const type = before.schemas.get(noteType);
+  const values = givenValues(request.values, type && (noteFieldDefinitions(type) as Fields));
+  const given: Data = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
   const refused = refusals(before, noteType, given, name);
   if (refused.length) return refuse(...refused);
   if (name !== undefined && /[/\\\p{Cc}]/u.test(name)) {

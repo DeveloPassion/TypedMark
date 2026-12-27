@@ -22,6 +22,8 @@ import { presentView, renderPresentation, ViewPresentationError } from "./presen
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
 import { parseValue } from "./exact-integers";
+import type { FieldDefinition } from "./field-values";
+import type { GivenValues } from "./writer-values";
 
 const [command, target, ...rest] = Bun.argv.slice(2);
 /** The options that take a value, in every command. */
@@ -249,7 +251,7 @@ if (command === "capabilities") {
     if (Object.hasOwn(map, source)) fail(`--map gives ${source} twice`);
     map[source] = field;
   }
-  const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values: fieldValues("--set"), accept: paths("--accept") });
+  const plan = planRetype(resolve(target), resolve(schemaDirectory), notePath, to, { map, values: valuesByType("--set"), accept: paths("--accept") });
   const { content, edit, ...summary } = plan;
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applied(() => applyRetype(resolve(target), plan));
@@ -261,7 +263,7 @@ if (command === "capabilities") {
   const schemaDirectory = option(rest, "--schemas");
   if (!noteType || noteType.startsWith("--") || !schemaDirectory)
     fail("create requires <collection> <note-type> [--set field=yaml]... [--name <name>] --schemas <directory> [--write]");
-  const plan = planCreate(resolve(target), resolve(schemaDirectory), { noteType, values: fieldValues("--set"), name: option(rest, "--name") });
+  const plan = planCreate(resolve(target), resolve(schemaDirectory), { noteType, values: valuesByType("--set"), name: option(rest, "--name") });
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applied(() => applyCreate(resolve(target), plan));
   const { edit, findings, unresolved, ...summary } = plan;
@@ -278,12 +280,20 @@ if (command === "capabilities") {
     fail(
       `${command} requires <collection> <note-path>${command === "rename" ? " <new-path>" : " [--set field=yaml]... [--unset field]..."} --schemas <directory> [--only-note] [--write]`,
     );
-  const set = { ...fieldValues("--set"), ...Object.fromEntries(all("--unset").map((field) => [field, undefined])) };
+  const [given, unset] = [valuesByType("--set"), Object.fromEntries(all("--unset").map((field) => [field, undefined]))];
+  const set: GivenValues = (fields) => ({ ...given(fields), ...unset });
   const plan = planEdit(resolve(target), resolve(schemaDirectory), { path: notePath, set, renameTo, onlyNote: rest.includes("--only-note") });
   const write = rest.includes("--write") && !plan.unresolved.length;
   if (write) applied(() => applyEdit(resolve(target), plan));
   // What the change makes worse. It does not stop the write: a repair can need several edits.
-  const findings = findingsOfEdit(resolve(target), resolve(schemaDirectory), notePath, plan, Object.keys(set), write);
+  const findings = findingsOfEdit(
+    resolve(target),
+    resolve(schemaDirectory),
+    notePath,
+    plan,
+    [...all("--unset"), ...pairs("--set").map(([field]) => field)],
+    write,
+  );
   const { files, read, before, after, ...summary } = plan;
   console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
   process.exitCode = plan.unresolved.length ? 1 : 0;
@@ -316,16 +326,23 @@ function pairs(name: string): Array<[string, string | undefined]> {
 }
 /** The YAML values that `field=yaml` options give, each field once. */
 function fieldValues(name: string): Record<string, unknown> {
-  const values: Record<string, unknown> = Object.create(null);
-  for (const [field, yaml] of pairs(name)) {
-    if (Object.hasOwn(values, field)) fail(`${name} gives ${field} twice`);
+  return valuesByType(name)({});
+}
+/** The same, read by the type of each field. Without the fields the plan stops, and its reason is the answer, so the texts stay as they are. */
+function valuesByType(name: string): (fields: Record<string, FieldDefinition> | undefined) => Record<string, unknown> {
+  const texts = new Map<string, string>();
+  for (const [field, text = ""] of pairs(name)) {
+    if (texts.has(field)) fail(`${name} gives ${field} twice`);
+    texts.set(field, text);
+  }
+  const read = (field: string, text: string, fields: Record<string, FieldDefinition>) => {
     try {
-      values[field] = parseValue(yaml ?? "");
+      return parseValue(text, Object.hasOwn(fields, field) ? fields[field] : undefined);
     } catch (error) {
       fail(`${name} ${field}: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }
-  return { ...values };
+  };
+  return (fields) => Object.fromEntries([...texts].map(([field, text]) => [field, fields ? read(field, text, fields) : text]));
 }
 /** Paths in a plan use forward slashes on every system. */
 function paths(name: string): string[] {

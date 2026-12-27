@@ -72,6 +72,13 @@ not matter:
   systems gives the rest: template, defaults, generators, and mandatory tags. A generated
   value differs from the values that the collection has (`FDR-75`), and a sequence goes on
   after the highest one (`FDR-73`).
+- **A text needs no quotes** (#107). `--set` takes the characters of a `text` or `link` field
+  as they are: a colon, a number, a bracket, or a `#` is part of the text. Only nothing,
+  `null`, `~`, a text in quotes, and a block after `|` or `>` have their YAML meaning. A
+  planner has the type of each field, so it takes the values also as a function of the
+  fields. A caller with JSON values gives them directly. The items of a list keep the rules
+  of YAML, because `[[Ana]]` can be a link or a list there. This holds for `create`, `edit`,
+  and `retype`. `update --value` keeps YAML for every field.
 - **The path follows from the values** (`NTS-148`). A derived value, a title that comes
   from the name, and a link back can change the path, so the plan repeats until they
   agree. After eight rounds it stops with a reason. When the folder reads a link that only
