@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { InputError } from "./errors";
+import { exactJson } from "./exact-reading";
 import { SchemaRegistry } from "./schema-registry";
 import { compareUnicodeCodePoints } from "./order";
 import { STANDARD_EXTENSIONS, validateCollection } from "./validator";
@@ -41,11 +42,9 @@ export function getCapabilities(): AdapterCapabilities {
 }
 
 export function compareValidationReports(expected: ValidationReport, actual: ValidationReport): string[] {
-  const expectedStable = stableReport(expected);
-  const actualStable = stableReport(actual);
-  return JSON.stringify(expectedStable) === JSON.stringify(actualStable)
-    ? []
-    : [`Expected ${JSON.stringify(expectedStable)}, received ${JSON.stringify(actualStable)}`];
+  const expectedStable = exactJson(stableReport(expected));
+  const actualStable = exactJson(stableReport(actual));
+  return expectedStable === actualStable ? [] : [`Expected ${expectedStable}, received ${actualStable}`];
 }
 
 export async function runConformanceVector(input: RunVectorInput): Promise<VectorRunResult> {

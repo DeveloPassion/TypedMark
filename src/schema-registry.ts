@@ -97,7 +97,21 @@ export class SchemaRegistry {
 function shapeValue(value: unknown): unknown {
   const seen = new WeakMap<object, unknown>();
   const pending: Array<{ source: object; target: object }> = [];
+  // AJV has no bigint. Two integers must stay different there, because a list can ask for that.
+  const numbers = new Map<bigint, number>();
+  const taken = new Set<number>();
+  const numberOf = (integer: bigint): number => {
+    let number = numbers.get(integer) ?? Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, Number(integer)));
+    if (!numbers.has(integer))
+      if (!numbers.has(integer))
+        // Away from zero, so that it never gets the number of a small integer. Only the largest ones go back.
+        for (const step = Math.abs(number) > 1e300 ? 1 - Number.EPSILON : 1 + Number.EPSILON; taken.has(number); ) number *= step;
+    numbers.set(integer, number);
+    taken.add(number);
+    return number;
+  };
   const project = (item: unknown): unknown => {
+    if (typeof item === "bigint") return numberOf(item);
     if (item === null || typeof item !== "object") return item;
     if (seen.has(item)) return seen.get(item);
     const array = Array.isArray(item);

@@ -40,7 +40,14 @@ function collection(notes: Record<string, string>) {
   const artifact = (path: string, data: Data) => write(path, `---\n${stringify({ specification_version: "0.4.0", description: "D.", ...data })}---\n`);
   artifact("typedmark.md", { name: "exact", extensions });
   const relationships = { ...none, related_to: allowed("one", "two") };
-  const frontmatter = { v: any, f: { type: "number", nullable: true }, s: { type: "text", nullable: true }, peers, o: time };
+  const frontmatter = {
+    v: any,
+    f: { type: "number", nullable: true },
+    i: { type: "integer", nullable: true },
+    s: { type: "text", nullable: true },
+    peers,
+    o: time,
+  };
   artifact(".typedmark/schemas/one.md", { storage: { folder_pattern: "N" }, relationships, frontmatter });
   artifact(".typedmark/schemas/two.md", {
     storage: { folder_pattern: "N" },
@@ -140,17 +147,24 @@ const region = (source: Data, text = "") => {
   const descriptor = { id: "x", mode: "auto", state: "materialized", source, render: { item: "${value}" } };
   return `<!-- typedmark:expansion ${JSON.stringify(descriptor)} -->\n${text}<!-- /typedmark:expansion -->\n`;
 };
-test.each([big, huge, "1000000000000000000001"])("no expansion gets a rounded text of %s", (integer) => {
-  const reason = "it shows an integer above 2^53, and this tool would round it";
+test.each([big, huge, "1000000000000000000001"])("an expansion shows each digit of %s", (integer) => {
   const root = collection({
-    "N/D.md": `---\nnote_type: one\n---\n${region({ kind: "note_field", note: "[[A]]", field: "f" })}`,
-    "N/E.md": `---\nnote_type: one\ns: old\n---\n${region({ kind: "note_field", note: "[[P]]", field: "f" })}`,
-    "N/Q.md": `---\nnote_type: one\nf: ${integer}\n---\n`,
+    "N/D.md": `---\nnote_type: one\n---\n${region({ kind: "note_field", note: "[[A]]", field: "i" })}`,
+    "N/E.md": `---\nnote_type: one\ns: old\n---\n${region({ kind: "note_field", note: "[[P]]", field: "i" })}`,
+    "N/Q.md": `---\nnote_type: one\ni: ${integer}\n---\n`,
   });
-  const before = read(root, "N/D.md");
-  const plan = planCreate(root, schemaDirectory, name("A", { f: BigInt(integer) }));
-  expect(plan.unresolved).toEqual([{ rule: "ER-28", message: `N/D.md: expansion x: ${reason}` }]);
-  expect(read(root, "N/D.md")).toBe(before);
+  const plan = planCreate(root, schemaDirectory, name("A", { i: BigInt(integer) }));
+  expect(plan.unresolved).toEqual([]);
+  applyCreate(root, plan);
+  expect(read(root, "N/D.md")).toContain(`-->\n${integer}\n<!--`);
   const renamed = edit(root, { path: "N/Q.md", renameTo: "N/P.md" });
-  expect(renamed.notEvaluated).toEqual([{ path: "N/E.md", expansion: "x", reason }]);
+  expect(renamed.notEvaluated).toEqual([]);
+  expect(read(root, "N/E.md")).toContain(`-->\n${integer}\n<!--`);
+});
+test("an expansion of a field for numbers shows the binary64 value (RHT-117)", () => {
+  const shown = region({ kind: "self_field", field: "f" }, "1e21\n");
+  const root = collection({ "N/A.md": `---\nnote_type: one\nf: 1000000000000000000001\ns: x\n---\n${shown}` });
+  const { unresolved, notEvaluated, files } = edit(root, { path: "N/A.md", set: { s: "y" } });
+  expect([unresolved, notEvaluated, files.length]).toEqual([[], [], 1]);
+  expect(read(root, "N/A.md")).toBe(`---\nnote_type: one\nf: 1000000000000000000001\ns: y\n---\n${shown}`);
 });

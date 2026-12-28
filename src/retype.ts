@@ -10,7 +10,8 @@ import { markerArchived } from "./archive-markers";
 import { collectionState, copyDifferences, refuse, withNotesOf, type CollectionState } from "./collection-state";
 import { applyEdit, blockedTargets, frontmatterDocument, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
-import { asRead, exactData, inexactDecimal, withDigits } from "./exact-integers";
+import { inexactDecimal } from "./exact-integers";
+import { exactData } from "./exact-reading";
 import { digest, interruption } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
@@ -29,7 +30,7 @@ import {
   immutableChange,
   isDerived,
   nestedValue,
-  roundingIssues,
+  cycleIssues,
   withNested,
   writeTimes,
   unclearIssues,
@@ -161,7 +162,7 @@ export function planRetype(
   if (plan.unresolved.length) return plan;
   const target = model.schemas.get(to);
   const { values: given, unclear } = givenValues(options.values, target && noteFieldDefinitions(target));
-  plan.unresolved.push(...roundingIssues(given), ...unclearIssues(unclear, model, to));
+  plan.unresolved.push(...cycleIssues(given), ...unclearIssues(unclear, model, to));
   if (!note) unresolved("RT-1", `${notePath} is not a managed note`);
   if (!target || target.abstract || model.schemaIssues?.has(to)) unresolved("RT-1", `${to} is not a valid concrete note type`);
   if (!note || !target || plan.unresolved.length) return plan;
@@ -178,14 +179,13 @@ export function planRetype(
     classifyConversion(source ?? { type: "any" }, definition) !== "incompatible" &&
     !validateFieldValue(value, definition, timezone, vocabularies);
 
-  // The model rounds an integer above 2^53, and the whole frontmatter is written again. So the text gives the digits back (RT-3).
+  // The whole frontmatter is written again, so each number needs all of its digits (RT-3).
   const forms = namesOnDisk(collectionRoot).forms(path);
   if (forms.length > 1) {
     unresolved("ER-14", severalFiles(path, forms.length));
     return plan;
   }
   const document = frontmatterDocument(readFileSync(join(collectionRoot, forms[0]!), "utf8"));
-  const exact = (exactData(document) ?? {}) as Data;
   const decimal = inexactDecimal(document);
   if (decimal !== undefined) unresolved("RT-3", `The frontmatter must be written again, and the number ${decimal} would lose digits`);
   for (const [field, value] of Object.entries(note.stored))
@@ -217,18 +217,15 @@ export function planRetype(
   // Fields (RT-2..RT-5).
   const stored: Data = Object.create(null);
   const preservedFields: Data = Object.create(null);
-  /** The exact values that the stored ones come from. */
-  const origins: Data = Object.create(null);
   for (const [name, value] of Object.entries(note.stored)) {
     if (name === "note_type") continue;
     const targetName = options.map?.[name] ?? name;
     const definition = Object.hasOwn(targetFields, targetName) ? targetFields[targetName] : undefined;
     if (definition && compatible(value, note.fields[name], definition)) {
       stored[targetName] = value;
-      origins[targetName] = exact[name];
       plan.carried.push(name === targetName ? name : `${name} -> ${targetName}`);
     } else {
-      preservedFields[name] = exact[name];
+      preservedFields[name] = value;
       plan.preservedFields.push(name);
     }
   }
@@ -241,9 +238,8 @@ export function planRetype(
     const entry = entries[back]!;
     for (const [name, value] of Object.entries(entry.fields ?? {})) {
       const definition = Object.hasOwn(targetFields, name) ? targetFields[name] : undefined;
-      if (Object.hasOwn(stored, name) || !definition || !compatible(asRead(value), undefined, definition)) continue;
-      stored[name] = asRead(value);
-      origins[name] = value;
+      if (Object.hasOwn(stored, name) || !definition || !compatible(value, undefined, definition)) continue;
+      stored[name] = value;
       delete entry.fields![name];
       plan.restoredFields.push(name);
     }
@@ -254,7 +250,6 @@ export function planRetype(
   const brought = { ...stored };
   for (const [name, value] of Object.entries(given)) {
     stored[name] = value;
-    delete origins[name];
   }
   const immutable = immutableChange(targetFields, brought, stored, timezone);
   if (immutable) unresolved(immutable.rule, `${path}: ${immutable.field} has a value that must not change. If it is wrong, correct it in the file`);
@@ -363,7 +358,7 @@ export function planRetype(
   for (const { rule, message } of derivedConflicts(targetFields, given, readable, timezone)) unresolved(rule, message);
   // The same derived value is no loss. Another value stays in the preservation block (RT-4).
   const derivedAgain = (name: string, value: unknown) =>
-    Object.hasOwn(targetFields, name) && isDerived(targetFields[name]) && Object.hasOwn(stored, name) && sameData(stored[name], asRead(value));
+    Object.hasOwn(targetFields, name) && isDerived(targetFields[name]) && Object.hasOwn(stored, name) && sameData(stored[name], value);
   for (const [name, value] of Object.entries(preservedFields))
     if (derivedAgain(name, value)) {
       delete preservedFields[name];
@@ -380,12 +375,7 @@ export function planRetype(
   if (entry.fields || entry.sections) remaining.push(entry);
   if (remaining.length) body = `${body.replace(/\n+$/u, "")}\n\n${preservationBlock(remaining)}`;
 
-  const written = Object.entries(frontmatter).map(([name, value]) => {
-    const digits = withDigits(value, origins[name]);
-    if (!digits) unresolved("RT-3", `${name} has an integer above 2^53 that would lose digits`);
-    return [name, digits?.value];
-  });
-  plan.content = `---\n${stringify(Object.fromEntries(written), { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
+  plan.content = `---\n${stringify(frontmatter, { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
   if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, withNotesOf(seen, model), read, options, unresolved, shared);
   if (plan.unresolved.length) delete plan.content;
   return plan;

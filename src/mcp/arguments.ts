@@ -1,4 +1,5 @@
 import { InputError } from "../errors";
+import { integerOf } from "../exact-reading";
 
 type Data = Record<string, unknown>;
 
@@ -40,8 +41,7 @@ function valueOf(raw: unknown, place: Place, depth = 0): unknown {
   if (raw === ABSENT) throw new InputError(`${place} is undefined. Give null for an empty value`);
   if (typeof raw === "string") {
     if (!/^n-?[0-9]+$/u.test(raw)) throw new InputError(`${place} is no value of JSON`);
-    const integer = BigInt(raw.slice(1));
-    return Number.isSafeInteger(Number(integer)) ? Number(integer) : integer;
+    return integerOf(BigInt(raw.slice(1)));
   }
   if (typeof raw === "number" && Number.isInteger(raw) && !Number.isSafeInteger(raw))
     throw new InputError(`${place}: ${raw} is above 2^53, and JavaScript can have rounded it. Give a BigInt with each digit, such as 9007199254740993n`);
@@ -49,9 +49,6 @@ function valueOf(raw: unknown, place: Place, depth = 0): unknown {
   if (!isObject(raw)) return raw;
   return Object.fromEntries(entriesOf(raw, place).map(([key, item]) => [key, valueOf(item, `${place}.${key}`, depth + 1)]));
 }
-const hasBigInt = (value: unknown): boolean =>
-  typeof value === "bigint" || (value !== null && typeof value === "object" && Object.values(value).some(hasBigInt));
-
 /** The types that a parameter can have: how TypeScript writes them, and how a value from the sandbox is read. */
 export const TYPES = {
   text: { typescript: "string", read: textOf },
@@ -73,9 +70,7 @@ export const TYPES = {
     typescript: "Query",
     read: (raw: unknown, place: Place) => {
       if (!isObject(raw)) return wrong(place, "an object");
-      const query = valueOf(raw, place);
-      if (hasBigInt(query)) throw new InputError(`${place} cannot have an integer above 2^53, because the engine compares rounded numbers there`);
-      return query;
+      return valueOf(raw, place);
     },
   },
 };

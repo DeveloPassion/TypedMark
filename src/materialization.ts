@@ -3,7 +3,8 @@ import { Temporal } from "@js-temporal/polyfill";
 import { InputError } from "./errors";
 import { markerArchived } from "./archive-markers";
 import { noteFieldDefinitions, type ManagedNote } from "./collection-model";
-import { equalFieldValues, expandObjectDefaults, isMapping, isTemplatePlaceholder, validateFieldValue, type FieldDefinition } from "./field-values";
+import { integerOf, type Integer } from "./exact-reading";
+import { equalFieldValues, expandObjectDefaults, isInteger, isMapping, isTemplatePlaceholder, validateFieldValue, type FieldDefinition } from "./field-values";
 import { titleFallback } from "./storage";
 import { mandatoryTags, type TemplateContext, type TemplateSchema } from "./templates";
 
@@ -192,13 +193,12 @@ export const sequenceOf = ({ generated }: FieldDefinition) =>
   generated !== null && typeof generated === "object" && "sequence" in generated ? generated.sequence : undefined;
 
 /** One more than the highest stored value in scope (FDR-73). A later attempt goes on from there. */
-function nextInSequence(job: { type: string; field: string; definition: FieldDefinition }, held: readonly ManagedNote[], attempt: number): number {
+function nextInSequence(job: { type: string; field: string; definition: FieldDefinition }, held: readonly ManagedNote[], attempt: number): Integer {
   const { start = 1, scope = "note_type" } = sequenceOf(job.definition)!;
   const stored = held.filter(({ noteType }) => scope === "collection" || noteType === job.type).map((note) => note.stored[job.field]);
-  const numbers = stored.filter((value): value is number => typeof value === "number" && Number.isInteger(value));
-  const next = (numbers.length ? numbers.reduce((high, value) => Math.max(high, value)) + 1 : start) + attempt;
-  if (!Number.isSafeInteger(next)) throw new MaterializationError("FDR-73", `The next ${job.field} is above 2^53, and this tool would round it`);
-  return next;
+  const numbers = stored.filter(isInteger).map(BigInt);
+  const next = numbers.length ? numbers.reduce((high, value) => (value > high ? value : high)) + 1n : BigInt(start);
+  return integerOf(next + BigInt(attempt));
 }
 
 export function generate(definition: FieldDefinition, timezone: string, runtime: MaterializationRuntime = SYSTEM_RUNTIME): string {

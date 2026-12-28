@@ -1,4 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
+import type { Integer } from "./exact-reading";
 import { parseNoteLink } from "./note-links";
 import { hasUriScheme, isUriReference } from "./uri-syntax";
 
@@ -16,8 +17,8 @@ export interface FieldDefinition {
   items?: FieldDefinition;
   fields?: Record<string, FieldDefinition>;
   format?: string;
-  min?: number | string;
-  max?: number | string;
+  min?: Integer | string;
+  max?: Integer | string;
   regex?: string;
   not_blank?: boolean;
   not_empty?: boolean;
@@ -25,7 +26,7 @@ export interface FieldDefinition {
   allowed_values_from?: string;
   const_value?: unknown;
   default_value?: unknown;
-  generated?: false | string | { random: number } | { sequence: { start?: number; scope?: "note_type" | "collection" } };
+  generated?: false | string | { random: number } | { sequence: { start?: Integer; scope?: "note_type" | "collection" } };
   computed?: string;
   immutable?: boolean;
   unique?: boolean | "collection";
@@ -54,8 +55,13 @@ export function boundRule(type: FieldType, bound: "min" | "max"): string {
   return type === "text" || type === "link" ? length : isSized(type) ? count : stored;
 }
 
-/** Whether a number that this tool read can be an integer with other digits in the file (#101). */
-export const maybeRounded = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value);
+export const isInteger = (value: unknown): value is Integer => typeof value === "bigint" || Number.isInteger(value);
+export const isNumber = (value: unknown): value is Integer => typeof value === "bigint" || Number.isFinite(value);
+/** The order of two numbers. JavaScript compares a number with a bigint exactly, but cannot subtract them. NaN when one is no number. */
+export function compareNumbers(left: unknown, right: unknown): number {
+  const [a, b] = [left, right].map((value) => (typeof value === "bigint" ? value : Number(value))) as [Integer, Integer];
+  return a < b ? -1 : a > b ? 1 : a == b ? 0 : Number.NaN;
+}
 export function isMapping(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value) && [null, Object.prototype].includes(Object.getPrototypeOf(value));
 }
@@ -107,7 +113,7 @@ export function compareFieldValues(left: unknown, right: unknown, definition: Fi
     }
     return a.length - b.length;
   }
-  if (["integer", "number", "checkbox"].includes(definition.type)) return Number(left) - Number(right);
+  if (["integer", "number", "checkbox"].includes(definition.type)) return compareNumbers(left, right);
   throw new Error(`${definition.type} has no scalar comparison domain`);
 }
 
@@ -135,7 +141,11 @@ export function equalFieldValues(left: unknown, right: unknown, definition: Fiel
       })
     );
   }
-  return typeof left === "string" && typeof right === "string" ? left.normalize("NFC") === right.normalize("NFC") : left === right;
+  return typeof left === "string" && typeof right === "string"
+    ? left.normalize("NFC") === right.normalize("NFC")
+    : isNumber(left) && isNumber(right)
+      ? compareNumbers(left, right) === 0
+      : left === right;
 }
 
 export function classifyConversion(source: FieldDefinition, target: FieldDefinition): ConversionClass {
@@ -263,10 +273,10 @@ function valueFailures(
       valid = typeof value === "string";
       break;
     case "integer":
-      valid = typeof value === "number" && Number.isInteger(value);
+      valid = isInteger(value);
       break;
     case "number":
-      valid = typeof value === "number" && Number.isFinite(value);
+      valid = isNumber(value);
       break;
     case "checkbox":
       valid = typeof value === "boolean";
@@ -363,12 +373,12 @@ function valueFailures(
   const temporal = ["date", "time", "datetime"].includes(type);
   if (
     definition.min !== undefined &&
-    (temporal ? compareFieldValues(value, definition.min, definition, timezone) < 0 : Number(measured) < Number(definition.min))
+    (temporal ? compareFieldValues(value, definition.min, definition, timezone) < 0 : compareNumbers(measured, definition.min) < 0)
   )
     return fail(boundRule(type, "min"), "is below the minimum");
   if (
     definition.max !== undefined &&
-    (temporal ? compareFieldValues(value, definition.max, definition, timezone) > 0 : Number(measured) > Number(definition.max))
+    (temporal ? compareFieldValues(value, definition.max, definition, timezone) > 0 : compareNumbers(measured, definition.max) > 0)
   )
     return fail(boundRule(type, "max"), "exceeds the maximum");
   const vocabulary = definition.allowed_values_from ? vocabularies[definition.allowed_values_from]?.values : undefined;

@@ -169,9 +169,10 @@ export function definitionAt(fields: Record<string, FieldDefinition>, path: stri
   return definition;
 }
 
+const isNumeric = (value: unknown) => ["number", "bigint"].includes(typeof value);
 function scalarDefinition(cell: Cell): FieldDefinition {
   if (cell.definition && cell.definition.type !== "any") return cell.definition;
-  return { type: typeof cell.value === "number" ? "number" : typeof cell.value === "boolean" ? "checkbox" : "text" };
+  return { type: isNumeric(cell.value) ? "number" : typeof cell.value === "boolean" ? "checkbox" : "text" };
 }
 
 function equalCells(left: Cell, right: Cell, timezone: string): boolean {
@@ -698,7 +699,7 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
     // Item rows of one note keep line order after the path tie-breaker (ITM-17).
     return compareUnicodeCodePoints(left.path, right.path) || left.line - right.line;
   });
-  const retained = entries.slice(0, query.limit ?? entries.length);
+  const retained = entries.slice(0, Number(query.limit ?? entries.length));
   const rows = retained.map((entry) => Object.fromEntries(query.select.map((column) => [column.as, structuredClone(entry.cells[column.as]!.value)])));
   const provenance = retained.map((entry) => Object.fromEntries(query.select.map((column) => [column.as, entry.cells[column.as]!.source])));
   const result: QueryResult = { evaluation: queryCompleteness(model, query, usedTypes), rows, provenance };

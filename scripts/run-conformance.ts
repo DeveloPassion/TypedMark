@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { readFileSync } from "node:fs";
+import { answerJson } from "../src/exact-integers";
 import { parseMarkdown } from "../src/frontmatter";
 import { runConformanceSuite } from "../src/suite";
 
@@ -18,7 +19,7 @@ const evidence = await runConformanceSuite({
   startedAt,
 });
 
-console.log(JSON.stringify(evidence, null, 2));
+console.log(answerJson(evidence, 2));
 if (evidence.summary.failed > 0 || evidence.summary.changed > 0) process.exitCode = 1;
 
 function option(values: string[], name: string): string | undefined {

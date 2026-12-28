@@ -108,7 +108,7 @@ with the functions of the [read-commands decision](077-read-commands.md).
   system, in `typedmark-retype-*`. Nothing removes it later.
 - A promise with a name that the code never waits for, such as `const p = change()`, can still fail without a word.
   So can the one of `void change()`, and one that a callback which is not `async` returns to `forEach`.
-- `query` and `view` round an integer above 2^53, also for a comparison. A query compares with the default of a field,
+- A query compares with the default of a field,
   and gives the value of the file, which is `null` then. `read` gives both.
 - Code that fills its memory of 128 MB slowly can end with the time limit instead.
 - A decimal in the code with more digits than a number keeps is rounded by JavaScript, and the server

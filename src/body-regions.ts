@@ -1,4 +1,5 @@
 import { Lexer, type Token } from "marked";
+import { parseJson } from "./exact-reading";
 import { deepJson } from "./nesting";
 
 export interface BodyRegion {
@@ -97,7 +98,7 @@ export function parseBodyRegions(body: string, kind: Kind) {
       }
       let descriptor: { id?: unknown };
       try {
-        descriptor = JSON.parse(marker[1]!);
+        descriptor = parseJson(marker[1]!) as { id?: unknown };
       } catch {
         nest();
         fail(rule.start, "Region descriptor is not a JSON object");

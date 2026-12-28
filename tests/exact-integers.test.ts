@@ -1,0 +1,308 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { applyCreate, planCreate } from "../src/create";
+import { applyEdit, planEdit } from "../src/edits";
+import { answerJson, columnsAsText } from "../src/exact-integers";
+import { exactJson, integerOf, parseJson, type Integer } from "../src/exact-reading";
+import { compareNumbers } from "../src/field-values";
+import { parseMarkdown } from "../src/frontmatter";
+import { presentView, renderPresentation, viewAnswer } from "../src/present";
+import { queryCollection } from "../src/query";
+import { evaluateQuery, parseQuery } from "../src/query-engine";
+import { runQueryCases } from "../src/query-vectors";
+import { applyRetype, planRetype } from "../src/retype";
+import { SchemaRegistry } from "../src/schema-registry";
+import { rollUp } from "../src/tree-views";
+import { validateCollection, validatedModel } from "../src/validator";
+
+const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
+const registry = new SchemaRegistry(schemaDirectory);
+const cli = resolve(import.meta.dir, "../src/cli.ts");
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+type Data = Record<string, unknown>;
+const big = "9007199254740993";
+const kinds = "relationships: {belongs_to: {allowed_note_types: {}}, related_to: {allowed_note_types: {}}}";
+const contracts = ["queries", "views", "expansion", "expressions"].map((name) => `"typedmark:${name}": 0.1.0`).join(", ");
+
+/** A collection with schemas as text, because a number of this file is already rounded. */
+function collection(types: Record<string, { frontmatter: string; storage?: string }>, files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "typedmark-integers-"));
+  roots.push(root);
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  write("typedmark.md", `---\nspecification_version: 0.4.0\nname: exact\ndescription: D.\nextensions: {${contracts}}\n---\n`);
+  for (const [type, { frontmatter, storage = "{folder_pattern: N}" }] of Object.entries(types))
+    write(
+      `.typedmark/schemas/${type}.md`,
+      `---\nspecification_version: 0.4.0\ndescription: D.\nstorage: ${storage}\n${kinds}\nfrontmatter: ${frontmatter}\n---\n`,
+    );
+  for (const [path, text] of Object.entries(files)) write(path, text);
+  return root;
+}
+const query = (root: string, more: Data) =>
+  queryCollection({
+    collectionRoot: root,
+    schemaDirectory,
+    queryVersion: "0.1.0",
+    query: { specification_version: "0.4.0", select: [{ kind: "path", as: "path" }], ...more },
+  });
+const where = (operator: string, value: unknown, field = "size") => ({ where: { kind: "field", field, operator, value } });
+const pathsOf = ({ rows }: { rows: Data[] }) => rows.map(({ path }) => path);
+const problems = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.map(({ path, rule_id }) => `${path} ${rule_id}`);
+const text = (root: string, path: string) => readFileSync(join(root, path), "utf8");
+
+test("frontmatter and JSON give a bigint only for an integer above 2^53", () => {
+  const { data } = parseMarkdown(
+    `---\na: 9007199254740991\nb: 9007199254740992\nc: -${big}\nd: 0x20000000000001\ne: 0o400000000000000001\nf: ${big}.0\ng: "${big}"\n${big}: +${big}\n---\n`,
+  );
+  expect(data).toEqual({
+    a: Number.MAX_SAFE_INTEGER,
+    b: 9007199254740992n,
+    c: -BigInt(big),
+    d: BigInt(big),
+    e: BigInt(big),
+    f: 9007199254740992,
+    g: big,
+    [big]: BigInt(big),
+  });
+  const json = `{"s": [${big}, "${big}", "n1", "s", "\\"${big}", 1.5e3, 0.5, -${big}], "": {"__proto__": ${big}, "": 1}, "2": null}`;
+  const read = parseJson(json) as Record<string, unknown>;
+  expect(read.s).toEqual([BigInt(big), big, "n1", "s", `"${big}`, 1500, 0.5, -BigInt(big)]);
+  expect(Object.entries(read[""] as object)).toEqual([
+    ["__proto__", BigInt(big)],
+    ["", 1],
+  ]);
+  expect(parseJson(exactJson(read))).toEqual(read);
+  expect(() => parseJson(`{"a": ${big}`)).toThrow(SyntaxError);
+});
+
+test("the document keeps its limit on aliases", () => {
+  const bomb = ["a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]"];
+  for (const [index, name] of [..."bcdefg"].entries()) bomb.push(`${name}: &${name} [${Array(10).fill(`*${"abcdef"[index]}`).join(", ")}]`);
+  expect(() => parseMarkdown(`---\n${bomb.join("\n")}\nz: ${big}\n---\n`)).toThrow("alias");
+});
+
+test("two large integers stay different in a list that must be unique", () => {
+  const schema = (values: string) =>
+    registry.validate(
+      "note-type.schema.json",
+      parseMarkdown(
+        `---\nspecification_version: 0.4.0\ndescription: D.\nstorage: {folder_pattern: N}\n${kinds}\nfrontmatter: {n: {type: integer, allowed_values: [${values}]}}\n---\n`,
+      ).data,
+    ).length;
+  expect(schema(`9007199254740992, ${big}`)).toBe(0);
+  expect(schema(`9007199254740990, 9007199254740992, ${big}, 9007199254740994`)).toBe(0);
+  expect(schema(`${"9".repeat(400)}, ${"8".repeat(400)}`)).toBe(0);
+  expect(schema(`${big}, ${big}`)).toBeGreaterThan(0);
+});
+
+test("query and view compare and show each digit, and name the columns that JSON has as text (#114)", () => {
+  const note = (size: string) => `---\nnote_type: task\nsize: ${size}\n---\n`;
+  const view = (id: string, layout: string, presentation: string, more = "") =>
+    `---\nspecification_version: 0.4.0\nview: ${id}\ndescription: D.\nquery:\n  specification_version: 0.4.0\n  note_types: [task]\n  select: [{kind: path, as: path}, {kind: field, field: size, as: size}, {kind: field, field: done, as: done}]\n${more}presentation:\n  layout: ${layout}\n${presentation}---\n`;
+  const root = collection(
+    { task: { frontmatter: "{size: {type: integer, nullable: true}, done: {type: checkbox, default_value: false}}" } },
+    {
+      "N/A.md": note(big),
+      "N/B.md": note("9007199254740992"),
+      "N/C.md": note("3"),
+      ".typedmark/views/list.md": view("list", "table", "  fields: [{column: size}]\n", "  order_by: [{column: size, direction: desc}]\n"),
+      ".typedmark/views/lanes.md": view(
+        "lanes",
+        "board",
+        "  fields: [{column: path}]\n  board:\n    column: done\n    columns: [{value: false}]\n    lanes: {column: size}\n",
+      ),
+      "q.json": `{"specification_version": "0.4.0", "select": [{"kind": "path", "as": "path"}, {"kind": "field", "field": "size", "as": "size"}], "where": {"kind": "field", "field": "size", "operator": "equals", "value": ${big}}}`,
+    },
+  );
+  expect(validateCollection({ collectionRoot: root, schemaDirectory }).results).toEqual([]);
+  expect(pathsOf(query(root, where("equals", 9007199254740992n)))).toEqual(["N/B.md"]);
+  expect(pathsOf(query(root, where("greater_than", 9007199254740992n)))).toEqual(["N/A.md"]);
+  const list = presentView(root, schemaDirectory, "list");
+  expect(list.rows!.map(({ values }) => values.size)).toEqual([BigInt(big), 9007199254740992n, 3]);
+  expect(renderPresentation(list)).toContain(big);
+  expect(viewAnswer(list).numbers_as_text).toEqual(["size"]);
+  const lanes = viewAnswer(presentView(root, schemaDirectory, "lanes"));
+  expect(lanes.lanes!.map(({ value, columns }) => [value, columns[0]!.rows.length])).toEqual([
+    [3, 1],
+    [9007199254740992n, 1],
+    [BigInt(big), 1],
+  ]);
+  expect(lanes.numbers_as_text).toEqual(["size"]);
+  const run = (...args: string[]) => {
+    const { stdout, exitCode, stderr } = Bun.spawnSync(["bun", cli, ...args, "--schemas", schemaDirectory]);
+    expect([exitCode, stderr.toString()]).toEqual([0, ""]);
+    return JSON.parse(stdout.toString());
+  };
+  expect(run("query", root, "--query-version", "0.1.0", "--query", join(root, "q.json"))).toMatchObject({
+    rows: [{ path: "N/A.md", size: big }],
+    numbers_as_text: ["size"],
+  });
+  expect(run("view", root, "list", "--format", "json")).toMatchObject({ numbers_as_text: ["size"] });
+}, 120_000);
+
+test("a conformance case compares each digit of a query result", () => {
+  const select = '"select": [{"kind": "field", "field": "size", "as": "size"}]';
+  const root = collection({ task: { frontmatter: "{size: {type: integer}}" } }, { "N/A.md": `---\nnote_type: task\nsize: ${big}\n---\n` });
+  const query = { select: [{ kind: "field", field: "size", as: "size" }] };
+  const { provenance: _, ...result } = queryCollection({
+    collectionRoot: root,
+    schemaDirectory,
+    queryVersion: "0.1.0",
+    query: { specification_version: "0.4.0", ...query },
+  });
+  const cases = (size: string) =>
+    `[{"name": "one", "rules": ["QRY-3"], "query_version": "0.1.0", "query": {"specification_version": "0.4.0", ${select}}, "expected_result": ${exactJson(result).replace(big, size)}}]`;
+  const run = (size: string) => {
+    const vector = mkdtempSync(join(tmpdir(), "typedmark-case-"));
+    roots.push(vector);
+    writeFileSync(join(vector, "query-cases.json"), cases(size));
+    return runQueryCases(vector, root, schemaDirectory, { "typedmark:queries": "0.1.0" }, registry).map(({ status }) => status);
+  };
+  expect([run(big), run("9007199254740992")]).toEqual([["passed"], ["failed"]]);
+});
+
+test("an answer without a large integer has no numbers_as_text", () => {
+  expect(columnsAsText([{ a: 1, b: big, c: 9007199254740992n }])).toEqual([]);
+  expect(
+    columnsAsText([
+      { a: null, b: [1] },
+      { a: { x: [BigInt(big)] }, b: BigInt(big) },
+    ]),
+  ).toEqual(["a", "b"]);
+  expect(answerJson({ c: 9007199254740992n, d: BigInt(big) })).toBe(`{"c":9007199254740992,"d":"${big}"}`);
+});
+
+test("a rollup is exact for integers, and a mean is a number", () => {
+  const values: Record<string, Integer> = { a: BigInt(big), b: 2, c: -BigInt(big) - 4n, d: 0.5 };
+  const roll = (aggregate: string, paths: string[], more: Data = {}) =>
+    rollUp(
+      [{ path: "top", context: false, children: paths.map((path) => ({ path, context: false, children: [] })) }] as never,
+      [{ column: "n", aggregate, ...more }] as never,
+      (path, column) => (column === "n" ? (values[path] ?? null) : null),
+      () => false,
+    )[0]!.values.n!.value;
+  expect(roll("sum", ["a", "b"])).toBe(9007199254740995n);
+  expect(roll("sum", ["a", "b", "c"])).toBe(-2);
+  expect([roll("min", ["a", "b", "c", "d"]), roll("max", ["a", "b", "c", "d"])]).toEqual([values.c!, values.a!]);
+  expect(roll("sum", ["b", "d"])).toBe(2.5);
+  expect(typeof roll("weighted_mean", ["a", "b"], { weight: "w" })).toBe("number");
+});
+
+/** Integers that a number cannot tell apart from their neighbors, and small ones. */
+const generator = (seed: number) => {
+  let state = seed;
+  const next = (count: number) => (state = (state * 48271) % 2147483647) % count;
+  const bases = [2n ** 53n, -(2n ** 53n), 2n ** 60n, 10n ** 21n, 10n ** 30n, 5n];
+  return { next, integer: () => bases[next(bases.length)]! + BigInt(next(5) - 2) };
+};
+const order = (left: bigint, right: bigint) => (left < right ? -1 : left > right ? 1 : 0);
+
+describe.each([1, 2, 3, 4])("random integers, seed %i", (seed) => {
+  test("the order of numbers is the one of BigInt", () => {
+    const { integer } = generator(seed);
+    for (let round = 0; round < 500; round++) {
+      const [left, right] = [integer(), integer()];
+      expect(Math.sign(compareNumbers(integerOf(left), integerOf(right)))).toBe(order(left, right));
+    }
+  });
+
+  test("filters, order, groups, limits, uniqueness, defaults, paths, and expansions agree with BigInt", () => {
+    const { integer, next } = generator(seed);
+    const sizes = Array.from({ length: 12 }, integer);
+    const [low, high] = [integer(), integer()].sort(order) as [bigint, bigint];
+    const allowed = [...new Set([integer(), integer(), integer(), sizes[0]!])];
+    const [fallback, fixed] = [integer(), sizes[1]!];
+    const place = (type: string, index: number) => (type === "placed" ? `P/${sizes[index]}.md` : `${type}/${String.fromCharCode(97 + index)}.md`);
+    const shown = `<!-- typedmark:expansion ${JSON.stringify({ id: "x", mode: "auto", state: "materialized", source: { kind: "self_field", field: "size" }, render: { item: "${value}" } })} -->`;
+    const fields = {
+      plain: `size: {type: integer}, other: {type: integer, default_value: ${fallback}}`,
+      bounded: `size: {type: integer, min: ${low}, max: ${high}}`,
+      listed: `size: {type: integer, allowed_values: [${allowed.join(", ")}]}`,
+      fixed: `size: {type: number, const_value: ${fixed}}`,
+      single: "size: {type: integer, unique: true}",
+      placed: "size: {type: integer}",
+    };
+    const types = Object.entries(fields).map(([type, declared]) => {
+      const storage = type === "placed" ? '{folder_pattern: P, note_name_pattern: "{size}"}' : `{folder_pattern: ${type}}`;
+      return [type, { frontmatter: `{${declared}}`, storage }];
+    });
+    const files = Object.keys(fields).flatMap((type) =>
+      sizes.map((size, index) => [
+        place(type, index),
+        `---\nnote_type: ${type}\nsize: ${size}\n---\n${type === "plain" ? `${shown}\n${size}\n<!-- /typedmark:expansion -->\n` : ""}`,
+      ]),
+    );
+    const root = collection(Object.fromEntries(types), Object.fromEntries(files));
+    const model = validatedModel({ collectionRoot: root, schemaDirectory }, { registry });
+    const failing = (type: string, bad: (size: bigint, index: number) => boolean) =>
+      sizes.flatMap((size, index) => (bad(size, index) ? [place(type, index)] : []));
+    const wrong = {
+      bounded: failing("bounded", (size) => size < low || size > high),
+      listed: failing("listed", (size) => !allowed.includes(size)),
+      fixed: failing("fixed", (size) => size !== fixed),
+      single: failing("single", (size, index) => sizes.indexOf(size) < index),
+    };
+    expect(model.report.results.map((result) => result.path).sort()).toEqual(Object.values(wrong).flat().sort());
+
+    const operand = next(2) ? sizes[next(12)]! : integer();
+    const tests: Record<string, (size: bigint) => boolean> = {
+      equals: (size) => size === operand,
+      less_than: (size) => size < operand,
+      less_than_or_equal: (size) => size <= operand,
+      greater_than: (size) => size > operand,
+      greater_than_or_equal: (size) => size >= operand,
+    };
+    const ask = (more: Data) =>
+      evaluateQuery(model, parseQuery({ specification_version: "0.4.0", note_types: ["plain"], select: [{ kind: "path", as: "path" }], ...more }, registry));
+    for (const [operator, matches] of Object.entries(tests))
+      expect([operator, pathsOf(ask(where(operator, integerOf(operand))))]).toEqual([operator, failing("plain", matches)]);
+    expect(pathsOf(ask(where("equals", integerOf(fallback), "other")))).toHaveLength(12);
+    expect(pathsOf(ask(where("equals", integerOf(fallback + 1n), "other")))).toHaveLength(0);
+    const sorted = ask({ select: [{ kind: "field", field: "size", as: "size" }], order_by: [{ column: "size" }], group_by: ["size"] });
+    const expected = [...sizes].sort(order).map(integerOf);
+    expect(sorted.rows.map(({ size }) => size)).toEqual(expected);
+    expect(sorted.groups!.map(({ key }) => key[0])).toEqual([...new Set(expected)]);
+  });
+
+  test("create, edit, and retype keep each digit, and a change of the last one is a change", () => {
+    const { integer } = generator(seed);
+    const storage = '{folder_pattern: P, note_name_pattern: "{size} {title}"}';
+    const fields = "{title: {type: text}, size: {type: integer}, deep: {type: any, nullable: true}}";
+    const root = collection({ one: { frontmatter: fields, storage }, two: { frontmatter: fields }, three: { frontmatter: "{title: {type: text}}" } }, {});
+    for (let round = 0; round < 2; round++) {
+      const [size, inner] = [integer(), integer()];
+      const created = planCreate(
+        root,
+        schemaDirectory,
+        {
+          noteType: "one",
+          values: { title: `T${round}`, size: integerOf(size), deep: { x: [integerOf(inner)] } },
+        },
+        { registry },
+      );
+      expect([created.unresolved, created.path]).toEqual([[], `P/${size} T${round}.md`]);
+      applyCreate(root, created);
+      const edited = planEdit(root, schemaDirectory, { path: created.path!, set: { size: integerOf(size + 1n) } }, { registry });
+      expect([edited.unresolved, edited.moves.map(({ to }) => to)]).toEqual([[], [`P/${size + 1n} T${round}.md`]]);
+      applyEdit(root, edited);
+      let path = `P/${size + 1n} T${round}.md`;
+      for (const type of ["two", "three", "two"]) {
+        const retyped = planRetype(root, schemaDirectory, path, type, {}, { registry });
+        expect([type, retyped.unresolved]).toEqual([type, []]);
+        applyRetype(root, retyped);
+        path = retyped.edit!.moves[0]?.to ?? path;
+      }
+      const { data } = parseMarkdown(text(root, path));
+      expect(data).toMatchObject({ size: integerOf(size + 1n), deep: { x: [integerOf(inner)] } });
+    }
+    expect(problems(root)).toEqual([]);
+  });
+});

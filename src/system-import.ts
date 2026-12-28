@@ -2,6 +2,7 @@ import { diskFiles } from "./collection-files";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { InputError } from "./errors";
+import { exactJson } from "./exact-reading";
 import { linkedNotePath } from "./note-links";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { isMapping } from "./field-values";
@@ -25,7 +26,7 @@ export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
         { diagnosticPolicy: "strict", blockedPaths: info.blockedPaths },
       );
       if (!model.report.valid || model.configurationIssue || model.associationIssue)
-        throw new InputError(`Source system is not conforming: ${JSON.stringify(model.report.results)}`);
+        throw new InputError(`Source system is not conforming: ${exactJson(model.report.results)}`);
       const document = parseMarkdownWithNodes(readFileSync(join(root, "typedmark.md")), { preserveBodyLineEndings: true });
       const config = document.data;
       if (!document.frontmatter || typeof config.name !== "string" || typeof config.version !== "string" || !isMapping(config.scaffold))

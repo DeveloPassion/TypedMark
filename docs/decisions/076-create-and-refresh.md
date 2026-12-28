@@ -95,20 +95,15 @@ not matter:
   is wrong. A field that a condition wants empty has `must_be_empty`, and is not required.
   A name that the type does not accept is in `needs.name`, with its pattern. Each need has what the schema says about a value: the allowed values, also from
   a vocabulary, the format, the pattern, the bounds, and the fields of an object.
-- **An integer keeps its digits.** `create` stores an integer above 2^53 exactly, from
-  `--set` and from the template. The rest of the tool still reads it as a rounded number
-  (#101). So the plan stops when the path, a limit of the field, or an expansion would
-  show or use the rounded one, and when the value comes from a default of the schema or
-  from a sequence. It also stops when the template gives a decimal with more digits than a
-  number keeps, such as `9007199254740993.0`. `edit` and `retype` refuse such an integer in
-  a given value.
+- **An integer keeps its digits,** also above 2^53, from `--set`, the template, a default, or a
+  sequence (since [083](083-exact-integers.md)). A decimal with more digits than a number keeps,
+  such as `9007199254740993.0`, stops the plan when the template or a default gives it.
 - **A value that is written again keeps its digits** (`ER-1`, `RT-3`). A new link, a link
   back, or a new time in an object or a list writes the whole value again, and a re-typing
   writes the whole frontmatter. The planner takes the integers from the text of the note. A
   decimal with too many digits cannot be written again, so the plan stops there.
-- **No expansion gets a rounded integer.** The refresh leaves an expansion as it is when it
-  shows an integer above 2^53, and names it in `notEvaluated`. The tool does not know if
-  the integer was rounded, so an exact one such as 2^60 counts too.
+- **An expansion shows each digit of an integer** (`RHT-116`). In a field for numbers it shows the
+  binary64 value, as `RHT-117` asks.
 - **The body has its headings.** A required H2 that the template lacks goes to the place
   of `ER-41`, and the title becomes the H1 when the type asks for one (`ER-29`). The
   template keeps its text and its line endings, and tracked regions get their receipts
@@ -143,8 +138,6 @@ The text leaves some points open. There, the plan writes nothing and says why:
   the error.
 - A refresh can give a note an error, for example a duplicate heading. An edit reports it
   in `findings` and does not stop, because `ER-26` is about inverse links.
-- A query that filters or sorts by an integer above 2^53 uses the rounded number, and so
-  does the path of a note that `edit`, `rename`, or `retype` files again (#101).
 - Two writes that run at the same time do not see each other, because a write checks only
   the files that it changes. Two creations can get the same sequence number or `unique`
   value, and `validate` then reports it (`FDR-83`). A link can also reach another note than

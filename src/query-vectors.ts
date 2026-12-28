@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { InputError } from "./errors";
+import { exactJson } from "./exact-reading";
 import { queryCollection, QueryError, type QueryResult } from "./query";
 import type { SchemaRegistry } from "./schema-registry";
 import { isImplementedLine } from "./specification-lines";
@@ -49,7 +50,7 @@ export function runQueryCases(
       const { provenance: _provenance, ...withDetails } = actual;
       // Reasons are optional (QRY-3): they are compared only when the case lists them, and without the free-text message.
       const normalized = unreadableAsListed(reasonsAsListed(withDetails, entry.expected_result?.skipped_details), entry.expected_result?.unreadable);
-      if (entry.expected_error || JSON.stringify(canonical(normalized)) !== JSON.stringify(canonical(withoutReasonMessages(entry.expected_result)))) {
+      if (entry.expected_error || exactJson(canonical(normalized)) !== exactJson(canonical(withoutReasonMessages(entry.expected_result)))) {
         result.differences.push("Query result differs from the expected normalized result");
       }
       const aliases = entry.query.select.map((column) => column.as);

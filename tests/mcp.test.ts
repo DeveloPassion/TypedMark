@@ -494,13 +494,16 @@ test("a number never loses a digit without a word", async () => {
     "9007199254740993",
     ["size"],
   ]);
-  const { result } = await execute('return typedmark.edit("Tasks/Paint.md", { set: { size: 9007199254740993n } }).unresolved');
-  expect(result).toEqual([{ rule: "ER-14", message: expect.stringContaining("9007199254740993 is above 2^53") }]);
+  const { result } = await execute('return typedmark.apply(typedmark.edit("Tasks/Paint.md", { set: { size: 9007199254740992n } }).plan).written');
+  expect([result, text(root, "Tasks/Paint.md")]).toEqual([true, expect.stringContaining("size: 9007199254740992\n")]);
+  const query =
+    '{ specification_version: "0.4.0", where: { kind: "field", field: "size", operator: "equals", value: 9007199254740993n }, select: [{ kind: "path", as: "p" }, { kind: "field", field: "size", as: "s" }] }';
+  expect((await execute(`const { rows, numbers_as_text } = typedmark.query(${query}, "0.1.0"); return [rows, numbers_as_text]`)).result).toEqual([
+    [{ p: "Tasks/T.md", s: "9007199254740993" }],
+    ["s"],
+  ]);
   const { result: small } = await execute('return typedmark.apply(typedmark.edit("Tasks/Paint.md", { set: { size: 5n } }).plan).written');
   expect([small, text(root, "Tasks/Paint.md")]).toEqual([true, expect.stringContaining("size: 5\n")]);
-  const query =
-    '{ specification_version: "0.4.0", where: { kind: "field", field: "size", operator: "equals", value: 9007199254740993n }, select: [{ kind: "path", as: "p" }] }';
-  expect((await execute(`return typedmark.query(${query}, "0.1.0")`)).error?.message).toContain("above 2^53");
 });
 
 test("wrong arguments are an error with the signature", async () => {

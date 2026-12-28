@@ -26,11 +26,11 @@ export function validateAuthoringFields(fields: Data, config: Data): ValueFailur
   const failures: ValueFailure[] = [];
   const visit = (field: Data) => {
     const length = field.generated === "ulid" ? 26 : field.generated?.random;
-    if (typeof length === "number") {
+    if (typeof length === "number" || typeof length === "bigint") {
       const allowed = field.allowed_values ?? (field.allowed_values_from ? config.vocabularies?.[field.allowed_values_from]?.values : undefined);
       const compatible = (value: unknown) =>
         typeof value === "string" &&
-        value.length === length &&
+        value.length === Number(length) &&
         (field.generated === "ulid" ? /^[0-7][0-9abcdefghjkmnpqrstvwxyz]{25}$/.test(value) : /^[a-z0-9]+$/.test(value)) &&
         !validateFieldValue(value, field as FieldDefinition, config.timezone ?? "UTC", config.vocabularies);
       if (length < (field.min ?? 0) || length > (field.max ?? Infinity) || (allowed && !allowed.some(compatible)))

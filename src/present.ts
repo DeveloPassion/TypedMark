@@ -6,7 +6,9 @@ import { InputError } from "./errors";
 import { arrangeCalendar, arrangeTimeline } from "./calendar-views";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { withoutCycles } from "./cycles";
-import { compareFieldValues, equalFieldValues, type FieldDefinition } from "./field-values";
+import { withColumnsAsText } from "./exact-integers";
+import { exactJson } from "./exact-reading";
+import { compareFieldValues, compareNumbers, equalFieldValues, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
 import { namesOnDisk } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
@@ -103,7 +105,11 @@ export function presentView(
   if (source.error) throw new ViewPresentationError(source.error.rule_id, source.error.message);
   if (!source.evaluation || !source.query) throw new ViewPresentationError("CM-421", `View ${viewId} could not be evaluated`);
   const data = parseMarkdown(readFileSync(join(collectionRoot, path))).data as Data;
-  if (language === undefined) return arrange(model, data, source.query, source.evaluation);
+  const known = <T extends Presentation>(presentation: T): T => {
+    keys.set(presentation, { groups: source.query!.group_by, lanes: (data.presentation as Data).board?.lanes?.column });
+    return presentation;
+  };
+  if (language === undefined) return known(arrange(model, data, source.query, source.evaluation));
   const { artifacts, problems } = usableTranslations(model);
   for (const problem of problems) notice(`${problem.path}: ${problem.rule_id} ${problem.message}`);
   const find = translator(artifacts, language);
@@ -114,7 +120,7 @@ export function presentView(
     return translation;
   });
   translated.set(presentation, found);
-  return presentation;
+  return known(presentation);
 }
 
 /** A folder pattern of only placeholders names no folder, so a note below it is not expected to have the type. */
@@ -153,6 +159,30 @@ function untypedNotes(model: CollectionModel, types?: string[]): string[] {
 }
 
 type Find = (text: string) => string | undefined;
+/** The columns of the group keys and of the lanes. Their values can stand outside the presented rows. */
+const keys = new WeakMap<Presentation, { groups?: string[]; lanes?: string }>();
+
+/** A view for JSON, with the columns whose large integers are text there. */
+export function viewAnswer(presentation: Presentation): Presentation & { numbers_as_text?: string[] } {
+  const { fields, rows = [], groups = [], lanes = [], tree = [], days = [], spans = [], backlogs = {} } = presentation;
+  const inTree = (nodes: PresentedTreeNode[]): PresentedRow[] => nodes.flatMap((node) => [node, ...inTree(node.children)]);
+  const shown = [
+    ...rows,
+    ...groups.flatMap((group) => group.rows),
+    ...lanes.flatMap((lane) => lane.columns.flatMap((column) => column.rows)),
+    ...inTree(tree),
+    ...days.flatMap((day) => day.entries),
+    ...spans,
+    ...Object.values(backlogs).flat(),
+  ].map(({ values }) => values);
+  const own = keys.get(presentation) ?? {};
+  const apart = [
+    ...groups.map(({ key }) => Object.fromEntries(key.map((value, index) => [own.groups?.[index] ?? "", value]))),
+    ...(own.lanes === undefined ? [] : lanes.map(({ value }) => ({ [own.lanes!]: value }))),
+  ];
+  return withColumnsAsText(presentation, [Object.fromEntries(fields.map(({ column }) => [column, null])), ...shown, ...apart]);
+}
+
 /** The texts of a presentation that come from a translation file. */
 const translated = new WeakMap<Presentation, Set<string>>();
 
@@ -314,7 +344,7 @@ export function arrangeBoard(
           const a = raw(left, rank);
           const b = raw(right, rank);
           if (a === null || b === null) return a === null && b === null ? left - right : a === null ? 1 : -1;
-          return (a as number) - (b as number) || left - right;
+          return compareNumbers(a, b) || left - right;
         });
   return lanes.map((lane) => {
     const placed = new Set<number>();
@@ -355,7 +385,7 @@ const shownValue = (value: unknown): string =>
     : Array.isArray(value)
       ? value.map(shownValue).join(", ")
       : typeof value === "object"
-        ? JSON.stringify(value)
+        ? exactJson(value)
         : String(value);
 
 // Whole-day spans read as inclusive days; other spans as local times in the collection timezone.

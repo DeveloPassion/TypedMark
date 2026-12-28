@@ -2,30 +2,12 @@ import { isAlias, isNode, isScalar, parseDocument, visit, type Document, type Sc
 import { digitsOf } from "./canonical";
 import { equalValues, holdsItself, withoutCycles } from "./cycles";
 import { InputError } from "./errors";
+import { exactData, largeInteger } from "./exact-reading";
 import { isMapping, type FieldDefinition } from "./field-values";
 import { deepYaml } from "./nesting";
 
-/**
- * The data of a YAML document, with a bigint for each integer that a number would write with
- * other digits. The rest of this tool reads such an integer as a rounded number (#101).
- */
-export function exactData(document: Document): unknown {
-  const exact = document.clone() as Document;
-  visit(exact, {
-    Scalar(_, node) {
-      const integer = largeInteger(node);
-      if (integer !== undefined) node.value = integer;
-    },
-  });
-  return exact.toJS({ maxAliasCount: -1 });
-}
-
-/** The integer of a scalar when a number would write it with other digits. */
-function largeInteger({ value, source = "" }: Scalar): bigint | undefined {
-  if (typeof value !== "number" || !/^(?:[-+]?[0-9]+|0x[0-9a-f]+|0o[0-7]+)$/iu.test(source)) return undefined;
-  const integer = BigInt(source);
-  return String(integer) === String(value) ? undefined : integer;
-}
+/** An integer in JSON, which has no type for a large one: a text when a number would write it with other digits. */
+export const inJson = (integer: bigint): number | string => (String(Number(integer)) === String(integer) ? Number(integer) : String(integer));
 
 /** Whether a decimal has digits that a number does not keep. */
 const losesDigits = ({ value, source = "" }: Scalar) =>
@@ -40,7 +22,7 @@ export function digitTexts(document: Document): unknown {
   visit(exact, {
     Scalar(_, node) {
       const integer = largeInteger(node);
-      if (integer !== undefined) node.value = String(integer);
+      if (integer !== undefined) node.value = inJson(integer);
       else if (losesDigits(node)) node.value = node.source;
     },
   });
@@ -122,59 +104,19 @@ function parseText(text: string): string | null {
   return marked && !trimmed(text.slice(0, start)) && !trimmed(text.slice(end)) ? contents.value : plain;
 }
 
-/** The integers of a value that this tool reads as another number. */
-export function largeIntegers(value: unknown): bigint[] {
-  if (typeof value === "bigint") return String(Number(value)) === String(value) ? [] : [value];
-  return value !== null && typeof value === "object" ? Object.values(value).flatMap(largeIntegers) : [];
+/** The names of the columns where `inJson` gives a text for a number in one of the rows, each once and in the order of the columns. */
+export function columnsAsText(rows: ReadonlyArray<Record<string, unknown>>): string[] {
+  const asText = (value: unknown): boolean =>
+    typeof value === "bigint" ? typeof inJson(value) === "string" : value !== null && typeof value === "object" && Object.values(value).some(asText);
+  const found = new Set(rows.flatMap((row) => Object.keys(row).filter((column) => asText(withoutCycles(row[column])))));
+  return [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((column) => found.has(column));
+}
+/** An answer with the columns that have a text for a number, because such a text looks the same as a text of the file. */
+export function withColumnsAsText<T extends object>(answer: T, rows: ReadonlyArray<Record<string, unknown>>): T & { numbers_as_text?: string[] } {
+  const columns = columnsAsText(rows);
+  return columns.length ? { ...answer, numbers_as_text: columns } : answer;
 }
 
-/** The value as this tool reads it from a note. */
-export function asRead(value: unknown): unknown {
-  if (typeof value === "bigint") return Number(value);
-  if (Array.isArray(value)) return value.map(asRead);
-  return isMapping(value) ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, asRead(child)])) : value;
-}
-
-/**
- * A value that this tool read from a note and changed, with the digits that its integers have in
- * the note. `source` is the exact value there. Undefined when one of them has no place any more.
- */
-export function withDigits(value: unknown, source: unknown): { value: unknown } | undefined {
-  const given = largeIntegers(source);
-  if (!given.length) return { value };
-  const restore = (part: unknown, from: unknown): unknown => {
-    if (typeof from === "bigint") return Object.is(part, Number(from)) ? from : part;
-    if (Array.isArray(part) && Array.isArray(from)) {
-      // A list that got or lost an item: the others are found by what they are.
-      const same = part.length === from.length;
-      const left = from.map((item) => [JSON.stringify(asRead(item)), item] as const);
-      const take = (item: unknown) => {
-        const index = left.findIndex(([text]) => text === JSON.stringify(item));
-        return index < 0 ? undefined : left.splice(index, 1)[0]![1];
-      };
-      return part.map((item, index) => restore(item, same ? from[index] : take(item)));
-    }
-    if (!isMapping(part) || !isMapping(from)) return part;
-    return Object.fromEntries(Object.entries(part).map(([key, child]) => [key, restore(child, Object.hasOwn(from, key) ? from[key] : undefined)]));
-  };
-  const restored = restore(value, source);
-  return largeIntegers(restored).length === given.length ? { value: restored } : undefined;
-}
-
-/** An answer as JSON. JSON has no type for a large integer, so one that a number would write with other digits is text. A value that holds itself has no end there. */
+/** An answer as JSON, with `inJson` for a large integer. A value that holds itself has no end there. */
 export const answerJson = (value: unknown, indent?: number): string =>
-  JSON.stringify(
-    withoutCycles(value),
-    (_, item) => (typeof item !== "bigint" ? item : Number.isSafeInteger(Number(item)) ? Number(item) : String(item)),
-    indent,
-  );
-
-/** A value as JSON, with each digit of its integers. */
-export const exactJson = (value: unknown): string =>
-  JSON.stringify(value, (_, item) => (typeof item === "bigint" ? `\u0000${item}` : item)).replace(/"\\u0000(-?[0-9]+)"/gu, "$1");
-
-/** How a path, a definition, or an expression shows an integer that was read as another number. */
-export const roundedForms = (integer: bigint): string[] => {
-  const form = String(Number(integer));
-  return [form, form.replace("e+", "e")];
-};
+  JSON.stringify(withoutCycles(value), (_, item) => (typeof item === "bigint" ? inJson(item) : item), indent);

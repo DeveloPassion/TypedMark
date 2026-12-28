@@ -66,7 +66,7 @@ and prepares the server of [#92](https://github.com/DeveloPassion/TypedMark/issu
 
 - Each command reads and checks the complete collection, so `describe` takes as long as
   `validate`, and `read` a little longer. Only a caller that keeps the model saves that time.
-- A default of a schema above 2^53, or with too many decimals, is still rounded.
+- A decimal default of a schema with more digits than a number keeps is still rounded.
 - `--set` cannot give a number, a list, or a boolean to a field without a known type. It has to be
   written in the file.
 - `edit` failed on a note with a value that holds itself. It works since

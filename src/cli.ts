@@ -20,12 +20,12 @@ import { planAddition } from "./add-system";
 import { findingsOfEdit } from "./added-findings";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { exportCollectionEffectiveSchema } from "./effective-schema";
-import { presentView, renderPresentation } from "./present";
+import { presentView, renderPresentation, viewAnswer } from "./present";
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "./read";
 import type { ValidationMode } from "./types";
-import { answerJson, parseUntyped, parseValue } from "./exact-integers";
+import { answerJson, parseUntyped, parseValue, withColumnsAsText } from "./exact-integers";
 import type { FieldDefinition } from "./field-values";
 import type { GivenValues, TypedValues } from "./writer-values";
 import { serveMcp } from "./mcp/server";
@@ -49,16 +49,13 @@ async function main(): Promise<void> {
   if (command === "capabilities") {
     console.log(json(getCapabilities()));
   } else if (command === "query") {
-    console.log(
-      json(
-        queryCollection({
-          collectionRoot: collectionAt(target),
-          schemaDirectory: schemas(),
-          queryVersion: needed("--query-version"),
-          query: readJson(needed("--query")),
-        }),
-      ),
-    );
+    const result = queryCollection({
+      collectionRoot: collectionAt(target),
+      schemaDirectory: schemas(),
+      queryVersion: needed("--query-version"),
+      query: readJson(needed("--query")),
+    });
+    console.log(json(withColumnsAsText(result, result.rows)));
   } else if (command === "validate") {
     const scope = option("--scope") ?? "full";
     const mode = option("--mode") ?? "instantiated_collection";
@@ -196,7 +193,7 @@ async function main(): Promise<void> {
     // Read-only: evaluates and arranges one saved view, as text or as the JSON presentation.
     const language = languageTag();
     const presentation = presentView(collectionAt(target), schemas(), first, language, (notice) => console.error(`Notice: ${notice}`));
-    process.stdout.write(option("--format") === "json" ? `${json(presentation)}\n` : renderPresentation(presentation));
+    process.stdout.write(option("--format") === "json" ? `${json(viewAnswer(presentation))}\n` : renderPresentation(presentation));
   } else if (command === "translations") {
     // Read-only: what a translation file of this language needs.
     const language = languageTag()!;

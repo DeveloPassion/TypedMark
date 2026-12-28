@@ -1,3 +1,4 @@
+import { withColumnsAsText } from "../exact-integers";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { getCapabilities } from "../adapter";
@@ -9,7 +10,7 @@ import { exportEffectiveSchema } from "../effective-schema";
 import { InputError, reasonOf } from "../errors";
 import { sharedNotes } from "../names-on-disk";
 import type { OpenCollection } from "../open-collection";
-import { presentView } from "../present";
+import { presentView, viewAnswer } from "../present";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "../read";
@@ -184,7 +185,7 @@ const FINDING = `interface Finding {
 const CHECKED = `interface Checked { specification_version: string; mode: string; evaluation: "complete" | "incomplete"; valid: boolean }`;
 /** What a query and a view give for a value that is not in the file as a safe number. */
 const PROJECTED = `// A value here is the one in the file. A field that only has its default is null, although equals in where compares with the default: read() gives it in effective.
-// An integer above 2^53 is rounded here. read() gives each digit.`;
+// An integer above 2^53 is a text with each digit here, and numbers_as_text names its column. In where, give it as a BigInt.`;
 const REASONS = `type Reasons = Array<{ path: string; results: Array<{ code: string; rule_id: string; field?: string; message: string }> }>;`;
 const CHANGES = `interface Changes {
   moves: Array<{ from: string; to: string }>;
@@ -361,6 +362,7 @@ interface QueryResult {
   provenance: Array<Record<string, { path: string; field: string; source_backed: boolean } | null>>;
   groups?: Array<{ key: unknown[]; rows: Array<Record<string, unknown>> }>;
   skipped?: string[]; skipped_details?: Reasons; unreadable?: Reasons;       // notes that the query left out
+  numbers_as_text?: string[];                                                // columns with an integer above 2^53 as text
 }
 ${REASONS}`,
     example: `${SAMPLE}const { rows } = typedmark.query({
@@ -375,7 +377,8 @@ return rows;`,
     run: (session, { query, version }) => {
       const descriptor = readQuery({ queryVersion: version, query }, () => session.collection.open.reuse.registry);
       try {
-        return evaluateQuery(session.model(), descriptor);
+        const result = evaluateQuery(session.model(), descriptor);
+        return withColumnsAsText(result, result.rows);
       } catch (error) {
         if (error instanceof SnapshotChangedError) throw new QueryError("CM-305", error.message);
         throw error;
@@ -400,19 +403,15 @@ interface Presentation {
   tree?: TreeNode[]; days?: Array<{ day: string; entries: Array<Row & { dimension: string }> }>;
   spans?: Array<Row & { start: string; end: string }>; backlogs?: Record<string, Row[]>; backlog_labels?: Record<string, string>;
   skipped?: string[]; skipped_details?: Reasons; unreadable?: Reasons; untyped?: string[];
+  numbers_as_text?: string[];              // columns with an integer above 2^53 as text
   notices?: string[];                      // why a translation is not used
 }
 ${REASONS}`,
     example: `${SAMPLE}const { layout, rows = [] } = typedmark.view("open");\nreturn { layout, paths: rows.map(({ path }) => path) };`,
     run: ({ collection }, { view, language }) => {
       const notices: string[] = [];
-      const presentation = presentView(
-        collection.collectionRoot,
-        collection.schemaDirectory,
-        view,
-        languageOf(language),
-        (notice) => notices.push(notice),
-        collection.open.reuse,
+      const presentation = viewAnswer(
+        presentView(collection.collectionRoot, collection.schemaDirectory, view, languageOf(language), (notice) => notices.push(notice), collection.open.reuse),
       );
       return notices.length ? { ...presentation, notices } : presentation;
     },

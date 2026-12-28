@@ -2,7 +2,6 @@ import { parse } from "yaml";
 import { sameData } from "./canonical";
 import type { CollectionModel } from "./collection-model";
 import { holdsItself } from "./cycles";
-import { largeIntegers } from "./exact-integers";
 import { derivedValue } from "./expressions";
 import { equalFieldValues, isMapping, validateFieldValue, type FieldDefinition } from "./field-values";
 import { generate, type MaterializationRuntime } from "./materialization";
@@ -45,17 +44,6 @@ export const cycleIssues = (values: Record<string, unknown> = {}): Array<{ rule:
   Object.entries(values).flatMap(([field, value]) =>
     holdsItself(value) ? [{ rule: "ER-14", message: `${field}: the value holds itself, and this tool cannot write that` }] : [],
   );
-/** Why a write of existing notes refuses the values: it would round these integers, or never end. */
-export const roundingIssues = (values: Record<string, unknown> = {}): Array<{ rule: string; message: string }> => [
-  ...cycleIssues(values),
-  ...Object.entries(values).flatMap(([field, value]) =>
-    (holdsItself(value) ? [] : largeIntegers(value)).map((integer) => ({
-      rule: "ER-14",
-      message: `${field}: ${integer} is above 2^53, and this tool would round it. Write it in the file`,
-    })),
-  ),
-];
-
 /** The assignments that change what a note stores. Writing the same value again is no change (MN-304). */
 export const realChanges = (stored: Data, set: Data): Data =>
   Object.fromEntries(

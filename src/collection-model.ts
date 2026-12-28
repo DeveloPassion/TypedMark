@@ -9,7 +9,7 @@ type Data = Record<string, any>;
 export interface CollectionNote {
   path: string;
   stored: Data;
-  /** The stored values with a text for each number that has other digits in the file, when there can be one (#101). */
+  /** The stored values as JSON shows them: with a text for each number that would have other digits there, when there can be one. */
   exact?: Data;
   body: string;
   /** The digest of the file as the model read it, on each document. */
@@ -42,8 +42,6 @@ export interface ExpansionState {
   expected?: string;
   /** The region has another text, or none yet. */
   stale?: boolean;
-  /** The text shows an integer above 2^53, which can have other digits in its note (#101). */
-  rounded?: boolean;
   /** Why there is no such text. `unavailable`: this tool lacks a contract that the source needs. */
   failure?: ValueFailure & { unavailable: boolean };
 }

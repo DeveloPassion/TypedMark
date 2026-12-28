@@ -1,5 +1,6 @@
 import {
   boundRule,
+  compareNumbers,
   compareFieldValues,
   equalFieldValues,
   expandObjectDefaults,
@@ -50,7 +51,7 @@ export function validateFieldDefinition(definition: FieldDefinition, timezone: s
       return fail(boundRule(definition.type, bound), "Field bound does not conform to its type");
   }
   if (definition.min !== undefined && definition.max !== undefined) {
-    const compared = sized ? Number(definition.min) - Number(definition.max) : compareFieldValues(definition.min, definition.max, definition, timezone);
+    const compared = sized ? compareNumbers(definition.min, definition.max) : compareFieldValues(definition.min, definition.max, definition, timezone);
     if (compared > 0) return fail("FDR-195", "Field minimum exceeds maximum");
   }
   for (const child of [...(definition.items ? [definition.items] : []), ...Object.values(definition.fields ?? {})]) {

@@ -2,7 +2,7 @@ import { posix } from "node:path";
 import { refuseConfiguration, type CollectionModel, type CollectionNote, type ManagedNote } from "./collection-model";
 import { equalValues, INSIDE_ITSELF } from "./cycles";
 import { InputError } from "./errors";
-import { withTexts } from "./exact-integers";
+import { inJson, withTexts } from "./exact-integers";
 import { present } from "./field-needs";
 import { isMapping } from "./field-values";
 import { logicalPath, severalFiles } from "./names-on-disk";
@@ -330,6 +330,7 @@ function effectiveOnly({ stored, exact }: CollectionNote, { values }: ManagedNot
 
 /** A value of YAML as JSON can show it: `.inf` as text, a set as a list, and no value inside itself. */
 function plain(value: unknown, open: readonly unknown[] = []): unknown {
+  if (typeof value === "bigint") return inJson(value);
   if (typeof value === "number" && !Number.isFinite(value)) return String(value);
   if (value === null || typeof value !== "object") return value;
   if (value instanceof Date) return value.toJSON();
@@ -343,7 +344,7 @@ function plain(value: unknown, open: readonly unknown[] = []): unknown {
 
 /** The fields where `shown` has a text for a number of `read`. A key that is a long number has other digits there, but the same place. */
 function numbersAsText(read: unknown, shown: unknown, field = ""): string[] {
-  if (typeof read === "number") return typeof shown === "string" ? [field] : [];
+  if (["number", "bigint"].includes(typeof read)) return typeof shown === "string" ? [field] : [];
   if (read === null || typeof read !== "object" || shown === null || typeof shown !== "object") return [];
   // The order of `plain`, which gives an object for a map and a list for a set.
   const parts = read instanceof Map ? Object.fromEntries(read) : read instanceof Set ? [...read] : (read as Data);

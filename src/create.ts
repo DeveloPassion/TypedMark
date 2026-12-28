@@ -4,11 +4,10 @@ import { configurationIssues, type CollectionModel, type PlannedFiles } from "./
 import { collectionState, withNotesOf } from "./collection-state";
 import { holdsItself } from "./cycles";
 import { applyEdit, blockedTargets, EditError, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
-import { asRead, exactData, inexactDecimal, largeIntegers, roundedForms } from "./exact-integers";
-import { ROUNDED } from "./expansion-refresh";
+import { inexactDecimal } from "./exact-integers";
 import { compileExpression } from "./expressions";
 import { explained, hintsOf, mustBeEmpty, type FieldNeed } from "./field-needs";
-import { isMapping, isTemplatePlaceholder, maybeRounded, type FieldDefinition } from "./field-values";
+import { isMapping, isTemplatePlaceholder, type FieldDefinition } from "./field-values";
 import { planInverse } from "./inverse-links";
 import { interruption } from "./journal";
 import { materializeStarters, MaterializationError, sequenceOf, starterValues, SYSTEM_RUNTIME, type MaterializationRuntime } from "./materialization";
@@ -119,10 +118,9 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const template = resolveTemplate(diskFiles(collectionRoot), disk.forms(metadata, "folder")[0]!, noteType, schema);
   if (template.kind === "invalid") return refuse({ rule: template.rule, message: template.message });
   const document = template.kind === "file" ? template.document : undefined;
-  const exact = document?.frontmatter ? { ...document, data: (exactData(document.frontmatter) ?? {}) as Data } : document;
-  const endless = Object.entries(exact?.data ?? {}).find(([, value]) => holdsItself(value));
+  const endless = Object.entries(document?.data ?? {}).find(([, value]) => holdsItself(value));
   if (endless) return refuse({ rule: "ER-28", message: `${template.path} gives ${endless[0]} a value that holds itself, and this tool cannot write that` });
-  const starter = deriveStarter(schema, config, exact);
+  const starter = deriveStarter(schema, config, document);
   const tracking = before.report.required_extensions["typedmark:template-tracking"] !== undefined;
   const receipts = tracking ? regionReceipts(starter.body) : undefined;
   if (receipts && !before.report.evaluated_extensions["typedmark:template-tracking"])
@@ -145,12 +143,12 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
     const which = Object.hasOwn(given, endlessDefault) ? "A default inside" : "The default of";
     return refuse({ rule: "ER-28", message: `${which} ${endlessDefault} holds itself, and this tool cannot write that, so it needs a value` });
   }
-  const wanting = "and this tool would round it, so it needs a value";
+  const wanting = "which this tool would round, so it needs a value";
   for (const [field, definition] of Object.entries(fields)) {
     const own = Object.hasOwn(given, field);
     const path = roundedDefault(field, base[field], definition, own ? given[field] : starter.data[field]);
     const decimal = own || !document?.frontmatter ? undefined : inexactDecimal(document.frontmatter, field);
-    if (path) missing.set(field, { rule: "ER-28", message: `The default of ${path} is above 2^53, ${wanting}` });
+    if (path) missing.set(field, { rule: "ER-28", message: `The default of ${path} is a decimal above 2^53, ${wanting}` });
     else if (decimal) missing.set(field, { rule: "ER-28", message: `The template gives ${field} the number ${decimal}, ${wanting}` });
   }
   const titled = Object.hasOwn(base, "title") && namesTitle(fields.title!, starter.data.title, given);
@@ -186,7 +184,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
         const link = parseNoteLink(String(value));
         return place === undefined && link && isRelative(link) ? undefined : reach(field, value);
       };
-      const values = starterValues(config, { noteType, path: path ?? "", data: asRead(data) as Data }, fields);
+      const values = starterValues(config, { noteType, path: path ?? "", data }, fields);
       const unnamed = titled || (!Object.hasOwn(data, "title") && !Object.hasOwn(fields.title!, "default_value"));
       if (unnamed) values.title = path === undefined ? null : titleFallback(schema.storage, path, values, fields, timezone, linked);
       if (titled) data.title = values.title;
@@ -255,7 +253,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const path = draft.path!;
   plan.content = contentOf(draft);
   if (taken) refuse(taken);
-  for (const issue of derivedConflicts(fields, asRead(given) as Data, draft.values, timezone)) refuse(issue);
+  for (const issue of derivedConflicts(fields, given, draft.values, timezone)) refuse(issue);
   const edit = planEdit(
     collectionRoot,
     schemaDirectory,
@@ -272,7 +270,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
       if (known) known.message = message;
       else refuse({ rule: error.rule_id, message });
     }
-  } else refuse(...rounded(draft.data, edit));
+  }
   if (missing.size || plan.unresolved.length) return incomplete(draft);
   plan.edit = edit;
   plan.content = edit.files.find((file) => file.path === path)!.content;
@@ -294,29 +292,6 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
       // The note of today can hold the one value that a clock gives. Then its path is the answer.
       return error.rule === "FDR-75" ? { base: run([]), taken: issue } : issue;
     }
-  }
-  /**
-   * Why an integer above 2^53 stops the note. The file gets each digit of it, but this tool reads
-   * it as another number (#101), so nothing that depends on it may read it. An expansion that
-   * shows it would be out of date from the start.
-   */
-  function rounded(data: Data, { notEvaluated }: EditPlan): EditIssue[] {
-    const shown = largeIntegers(data).length ? notEvaluated.filter(({ reason }) => reason === ROUNDED) : [];
-    const unshown = shown.map(({ path, expansion, reason }) => ({ rule: "ER-28", message: `${path}: expansion ${expansion}: ${reason}` }));
-    const misread = Object.entries(data).flatMap(([field, value]) =>
-      largeIntegers(value).flatMap((integer) => {
-        // A given value takes the place of a default, also inside an object.
-        const limits = JSON.stringify(fields[field], (key, own) => (key === "default_value" && !isMapping(own) ? undefined : own));
-        const places = [
-          ["the path", plan.path!],
-          ["the limits of the field", limits],
-        ] as const;
-        const place = places.find(([, text]) => roundedForms(integer).some((form) => text.includes(form)))?.[0];
-        if (place === undefined) return [];
-        return [{ rule: "ER-28", message: `${field}: ${integer} is above 2^53. This tool reads it as ${Number(integer)}, which matters for ${place}` }];
-      }),
-    );
-    return [...misread, ...unshown];
   }
   function withoutMissing([field, definition]: [string, FieldDefinition]): [string, FieldDefinition] {
     return [field, missing.has(field) ? { ...definition, generated: false } : definition];
@@ -468,9 +443,10 @@ function refusals(model: CollectionModel, noteType: string, given: Data, name: s
 
 const nameNeed = (message: string, { note_name_regex: regex }: StoragePatterns) => ({ message, ...(regex === undefined ? {} : { regex }) });
 
-/** The path of a default that the note got, and that this tool can have rounded. `source` is what the caller or the template gives. */
+/** The path of a default that the note got, and that this tool can have rounded: a decimal above 2^53, because an integer is a bigint there. `source` is what the caller or the template gives. */
 function roundedDefault(path: string, value: unknown, definition: FieldDefinition, source: unknown): string | undefined {
-  if (maybeRounded(value)) return isTemplatePlaceholder(source ?? null, definition) ? path : undefined;
+  if (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value))
+    return isTemplatePlaceholder(source ?? null, definition) ? path : undefined;
   const { items = { type: "any" }, fields = {} } = definition;
   if (Array.isArray(value))
     return value.map((item, index) => roundedDefault(path, item, items, Array.isArray(source) ? source[index] : undefined)).find(Boolean);

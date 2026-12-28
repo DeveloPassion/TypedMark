@@ -575,7 +575,7 @@ test("needs has the fields of an object, and what a value must meet (ER-34)", ()
 });
 
 const big = "9007199254740993";
-test("an integer above 2^53 is stored with each digit, or the note is refused (ER-28)", () => {
+test("an integer above 2^53 is stored with each digit, and everything that reads it has them (#101)", () => {
   const count = {
     storage: titled("N"),
     relationships: nothing,
@@ -604,16 +604,13 @@ test("an integer above 2^53 is stored with each digit, or the note is refused (E
   );
   const { content } = create(root, "count", { title: "One", a: BigInt(big) });
   expect(content).toContain(`a: ${big}\nb: ${big}\nc:\n  - ${big}\n`);
-  // This tool reads the integer as another one, so nothing that reads it is right.
-  for (const type of ["named", "limited", "shown"]) {
-    const { unresolved } = refused(root, type, { title: type, a: BigInt(big) });
-    expect(unresolved.map(({ rule }) => rule)).toEqual(["ER-28"]);
-    expect(unresolved[0]!.message).toContain(type === "shown" ? "expansion own: it shows an integer above 2^53" : big);
-  }
-  expect(refused(root, "ready", { title: "R" }).needs.fields.map(({ field }) => field)).toEqual(["a"]);
-  expect(create(root, "ready", { title: "R", a: BigInt(big) }).content).toContain(`a: ${big}\n`);
+  expect(create(root, "named", { title: "N", a: BigInt(big) }).path).toBe(`Named/${big}.md`);
+  expect(create(root, "shown", { title: "S", a: BigInt(big) }).content).toContain(`-->\n${big}\n<!--`);
+  expect(rules(refused(root, "limited", { title: "L", a: BigInt(big) }))).toEqual(["FDR-193"]);
+  expect(create(root, "limited", { title: "L", a: BigInt(big) - 1n }).content).toContain("a: 9007199254740992\n");
+  expect(create(root, "ready", { title: "R" }).content).toContain("a: 9007199254740992\n");
   create(root, "next", { title: "Last", a: Number.MAX_SAFE_INTEGER });
-  expect(rules(refused(root, "next", { title: "After" }))).toEqual(["FDR-73"]);
+  for (const next of ["9007199254740992", big, "9007199254740994"]) expect(create(root, "next", { title: `After ${next}` }).content).toContain(`a: ${next}\n`);
 });
 
 test("a relative link that the folder reads is right from the place of the note (NTS-148)", () => {
@@ -693,7 +690,7 @@ test("a creation names the note_field links that it takes, and refuses an ambigu
   expect(unresolved[0]!.message).toContain("Ann");
 });
 
-test("a rounded default of the schema, and a number that the template rounds, are asked for (ER-28)", () => {
+test("a decimal above 2^53 in a default or in the template is asked for, and an integer is not (ER-28)", () => {
   const big = "9007199254740993";
   // The schema is text, because a number of this file would be rounded already.
   const root = collection({}, { templates: { "decimal.md": `---\na: ${big}.0\n---\n`, "partly.md": "---\no: {t: x}\n---\n" } });
@@ -705,25 +702,27 @@ test("a rounded default of the schema, and a number that the template rounds, ar
       `---\nspecification_version: 0.4.0\ndescription: T.\nstorage: {folder_pattern: N}\nrelationships: ${kinds}\nfrontmatter: ${frontmatter}\n---\n`,
     );
   };
-  const object = `{o: {type: object, fields: {t: {type: text}, i: {type: integer, default_value: ${big}}}}}`;
+  const object = `{o: {type: object, fields: {t: {type: text}, i: {type: number, default_value: ${big}.0}}}}`;
   schema("long", "{a: {type: integer, default_value: 1000000000000000000001}}");
+  schema("exact", `{a: {type: any, default_value: {deep: [${big}]}}}`);
   schema("inner", object);
   schema("partly", object);
   schema("items", `{l: {type: list, items: ${object.slice(4, -1)}}}`);
   schema("decimal", "{a: {type: number}}");
-  schema("whole", `{a: {type: any, default_value: {deep: [${big}]}}}`);
+  schema("whole", `{a: {type: any, default_value: {deep: [${big}.0]}}}`);
   const asked = (type: string, values: Data = {}) => {
     const { needs, unresolved } = plan(root, type, values, { name: type });
     expect(unresolved.map(({ rule }) => rule)).toEqual(["ER-28"]);
     return needs.fields.filter(({ required }) => required).map(({ field, message }) => [field, message]);
   };
-  const rounded = (field: string) => `The default of ${field} is above 2^53, and this tool would round it, so it needs a value`;
-  expect(asked("long")).toEqual([["a", rounded("a")]]);
+  const rounded = (field: string) => `The default of ${field} is a decimal above 2^53, which this tool would round, so it needs a value`;
+  expect(create(root, "long", {}, { name: "long" }).content).toContain("a: 1000000000000000000001\n");
+  expect(create(root, "exact", {}, { name: "exact" }).content).toContain(`    - ${big}\n`);
   expect(asked("inner", { o: { t: "x" } })).toEqual([["o", rounded("o.i")]]);
   expect(asked("partly")).toEqual([["o", rounded("o.i")]]);
   expect(asked("items", { l: [{ t: "x", i: 1 }, { t: "y" }] })).toEqual([["l", rounded("l.i")]]);
   expect(asked("whole")).toEqual([["a", rounded("a.deep")]]);
-  expect(asked("decimal")).toEqual([["a", `The template gives a the number ${big}.0, and this tool would round it, so it needs a value`]]);
+  expect(asked("decimal")).toEqual([["a", `The template gives a the number ${big}.0, which this tool would round, so it needs a value`]]);
   // A given value makes the default harmless.
   expect(create(root, "inner", { o: { t: "x", i: BigInt(big) } }, { name: "given" }).content).toContain(`  i: ${big}\n`);
   expect(create(root, "decimal", { a: 2 }, { name: "decimal" }).content).toContain("a: 2\n");

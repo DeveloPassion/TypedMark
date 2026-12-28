@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { InputError, JsonError } from "./errors";
+import { parseJson } from "./exact-reading";
 import { deepJson } from "./nesting";
 
 /** Decode file bytes without replacement or BOM removal.
@@ -21,7 +22,7 @@ export function readJson(path: string): unknown {
   const text = decodeUtf8(readFileSync(path), path);
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = parseJson(text);
   } catch (error) {
     throw new JsonError(`${path} is not valid JSON: ${String(error)}`, { cause: error });
   }

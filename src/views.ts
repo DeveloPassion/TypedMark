@@ -211,7 +211,7 @@ export function validateViews(files: CollectionFiles, metadata: string, model: C
       const seen: unknown[] = [];
       for (const row of evaluation.result.rows) {
         const value = row[artifact.data.row_identity];
-        if (value === null || !["string", "number", "boolean"].includes(typeof value)) fail("CM-509", "Row identity must be a non-null scalar");
+        if (value === null || !["string", "number", "bigint", "boolean"].includes(typeof value)) fail("CM-509", "Row identity must be a non-null scalar");
         if (seen.some((previous) => equalFieldValues(previous, value, identity, timezone))) fail("CM-510", "Row identity is duplicated");
         seen.push(value);
       }
@@ -358,7 +358,7 @@ export function validateViews(files: CollectionFiles, metadata: string, model: C
       } else evaluation = evaluate(query!);
       if (artifact.data.presentation.layout === "board") {
         const { column, lanes } = artifact.data.presentation.board;
-        const scalar = (value: unknown) => value === null || ["string", "number", "boolean"].includes(typeof value);
+        const scalar = (value: unknown) => value === null || ["string", "number", "bigint", "boolean"].includes(typeof value);
         if (evaluation.result.rows.some((row) => !scalar(row[column]))) fail("CM-435", "Board values must be scalar or null");
         if (lanes && evaluation.result.rows.some((row) => !scalar(row[lanes.column]))) fail("CM-569", "Lane values must be scalar or null");
       }

@@ -3,6 +3,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { stringify } from "yaml";
 import { InputError, reasonOf } from "./errors";
+import { exactJson } from "./exact-reading";
 import { getCapabilities } from "./adapter";
 import { parseMarkdown } from "./frontmatter";
 import type { ValidationReport } from "./types";
@@ -124,7 +125,7 @@ export async function publishCollection(
       ),
     );
     const report = target.report;
-    if (!report.valid) throw new NonconformingError(`Instantiated collection is not conforming: ${JSON.stringify(report.results)}`);
+    if (!report.valid) throw new NonconformingError(`Instantiated collection is not conforming: ${exactJson(report.results)}`);
     for (const note of notes)
       if (!target.notes.some((actual) => actual.path === note.path.normalize("NFC") && actual.noteType === note.noteType))
         throw new NonconformingError(`MN-120: Scaffold note ${note.path} is not managed as ${note.noteType}`);

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { exactJson, parseJson } from "./exact-reading";
 import { parseBodyRegions } from "./body-regions";
 import type { CollectionModel, ExpansionState } from "./collection-model";
 import { digest } from "./journal";
@@ -59,9 +60,6 @@ const ROUNDS = { most: 100, least: 20, notes: 10_000 };
 /** How many characters the texts can grow from their third one on, and how many in all rounds after the second. */
 const GROWTH = { again: 50_000, all: 500_000 };
 
-/** Why an expansion that shows an integer above 2^53 gets no text (#101). */
-export const ROUNDED = "it shows an integer above 2^53, and this tool would round it";
-
 const idOf = (descriptor: unknown) => (descriptor as { id?: unknown }).id;
 
 /**
@@ -95,7 +93,7 @@ function materialized(line: string, descriptor: object): string {
   const [start, end] = [line.indexOf("{"), line.lastIndexOf("}") + 1];
   const wanted = { ...descriptor, state: "materialized" };
   const json = line.slice(start, end).replace(/("state"\s*:\s*)"pending"/u, '$1"materialized"');
-  return line.slice(0, start) + (isDeepStrictEqual(JSON.parse(json), wanted) ? json : JSON.stringify(wanted)) + line.slice(end);
+  return line.slice(0, start) + (isDeepStrictEqual(parseJson(json), wanted) ? json : exactJson(wanted)) + line.slice(end);
 }
 
 /** The note that the link in a `note_field` descriptor reaches. */
@@ -180,7 +178,6 @@ export function refreshExpansions(input: RefreshInput): Refresh {
       return state.stale && follows(state) && known(state)?.stale !== true && !given.has(key(state.path, state.expansion));
     });
     if (!stale.length) break;
-    for (const state of stale) if (state.rounded) give(state, "ER-28", ROUNDED);
     const count = (state: ExpansionState) => counts.get(key(state.path, state.expansion)) ?? 0;
     if (stale.every(count)) idle++;
     for (const state of stale) counts.set(key(state.path, state.expansion), count(state) + 1);
@@ -193,7 +190,7 @@ export function refreshExpansions(input: RefreshInput): Refresh {
     const larger = stale.filter((state) => {
       const last = texts.get(state.path)?.get(state.expansion) ?? known(state)?.expected ?? "";
       const more = state.expected!.length - last.length;
-      if (state.rounded || more <= 0 || round <= 2) return false;
+      if (more <= 0 || round <= 2) return false;
       grown.all += more;
       if (count(state) > 2) grown.again += more;
       return true;

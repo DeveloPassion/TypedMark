@@ -1,5 +1,6 @@
 import { isMap, parseDocument, type Document } from "yaml";
 import { InputError } from "./errors";
+import { dataOf } from "./exact-reading";
 import { deepYaml } from "./nesting";
 
 export interface MarkdownDocument {
@@ -85,7 +86,7 @@ export function parseMarkdownWithNodes(
     // An empty document has no content node; an explicit null is a scalar.
     // https://eemeli.org/yaml/#parsing-documents
     if (document.contents !== null && !isMap(document.contents)) throw new Error("frontmatter must be a mapping");
-    value = document.contents === null ? {} : document.toJS();
+    value = document.contents === null ? {} : dataOf(document, yaml);
   } catch (error) {
     throw new FrontmatterError(error instanceof Error ? error.message : String(error), body);
   }

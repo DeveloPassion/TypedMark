@@ -164,7 +164,7 @@ function resolveParts(
         if (parsed.format === "name") return path.slice(slash + 1).replace(/\.md$/u, "");
         return slash < 0 ? EMPTY_SEGMENT : path.slice(0, slash);
       }
-      if (!["string", "number", "boolean"].includes(typeof value)) {
+      if (!["string", "number", "bigint", "boolean"].includes(typeof value)) {
         failure = { rule: "NTS-129", message: `Storage field ${parsed.field} has no scalar value` };
         return "";
       }

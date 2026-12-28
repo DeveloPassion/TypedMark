@@ -55,7 +55,7 @@ export function validateRelationships(model: CollectionModel): RelationshipFindi
             relationship: kind,
             rule_id: "RHT-31",
             message: `${kind} target ${target} has ${count} resolved instances`,
-            bound: { target, excess: Math.max((range.min ?? 0) - count, count - (range.max ?? Infinity)) },
+            bound: { target, excess: Math.max(Number(range.min ?? 0) - count, count - Number(range.max ?? Infinity)) },
           });
       }
     }

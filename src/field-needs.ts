@@ -1,4 +1,4 @@
-import { asRead } from "./exact-integers";
+import type { Integer } from "./exact-reading";
 import type { FieldDefinition, Vocabularies } from "./field-values";
 import { isDerived, nestedValue } from "./writer-values";
 import type { ValidationResult } from "./types";
@@ -10,8 +10,8 @@ export interface FieldHints {
   description?: string;
   format?: string;
   regex?: string;
-  min?: number | string;
-  max?: number | string;
+  min?: Integer | string;
+  max?: Integer | string;
   not_blank?: boolean;
   not_empty?: boolean;
   const_value?: unknown;
@@ -89,7 +89,7 @@ export function explained(error: ValidationResult, given: Record<string, unknown
   const inItem = path.some((_, index) => Array.isArray(nestedValue(given, path.slice(0, index))));
   if (value === undefined && !inItem && ["MN-98", "MN-99"].includes(rule_id)) return `${field} needs a value`;
   const definition = path.reduce<FieldDefinition | undefined>((own, name) => (own?.items ?? own)?.fields?.[name], { type: "object", fields });
-  const link = (definition?.items ?? definition)?.type === "link" ? unquotedLink(asRead(value)) : undefined;
+  const link = (definition?.items ?? definition)?.type === "link" ? unquotedLink(value) : undefined;
   return link === undefined ? message : `${message}. Put quotes around the link: ${JSON.stringify(link)}`;
 }
 

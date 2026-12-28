@@ -1,3 +1,5 @@
+import { integerOf, type Integer } from "./exact-reading";
+import { isInteger, isNumber } from "./field-values";
 import type { CollectionModel } from "./collection-model";
 import type { FieldDefinition } from "./field-values";
 import { admittedBy, parseNoteLink, resolveNoteLink } from "./note-links";
@@ -236,9 +238,15 @@ export interface TreeRollup {
 }
 export interface RolledNode extends TreeNode {
   /** Rolled-up value per rollup column, and whether it came from children (CM-616). */
-  values: Record<string, { value: number | null; derived: boolean }>;
+  values: Record<string, { value: Integer | null; derived: boolean }>;
   children: RolledNode[];
 }
+
+/** A sum is exact when each number is an integer. */
+const sumOf = (numbers: readonly Integer[]): Integer =>
+  numbers.some((value) => !isInteger(value))
+    ? numbers.reduce<number>((total, next) => total + Number(next), 0)
+    : integerOf(numbers.reduce<bigint>((total, next) => total + BigInt(next), 0n));
 
 /** Roll values up each occurrence's subtree; own values win, and nothing is written (CM-612 to CM-616). */
 export function rollUp(
@@ -247,13 +255,13 @@ export function rollUp(
   own: (path: string, column: string) => unknown,
   done: (path: string, state: string) => boolean,
 ): RolledNode[] {
-  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  const number = (value: unknown) => (isNumber(value) ? value : null);
   const ownValue = (path: string, rollup: TreeRollup) =>
     rollup.done_value !== undefined && rollup.state !== undefined && done(path, rollup.state) ? rollup.done_value : number(own(path, rollup.column));
   // Weights are rolled up before the weighted means that read them (CM-611, CM-613).
   const ordered = [...rollups].sort((left, right) => Number(left.aggregate === "weighted_mean") - Number(right.aggregate === "weighted_mean"));
   // Each row contributes once per subtree, from its first occurrence in tree order (CM-612, CM-614).
-  type Contributors = Map<string, { value: number; weight: number }>;
+  type Contributors = Map<string, { value: Integer; weight: number }>;
   interface Rolled {
     node: RolledNode;
     contributors: Record<string, Contributors>;
@@ -276,7 +284,7 @@ export function rollUp(
         continue;
       }
       const weighted = rollups.some((other) => other.column === rollup.weight);
-      const weight = rollup.weight === undefined ? 1 : ((weighted ? values[rollup.weight]!.value : number(own(node.path, rollup.weight))) ?? 0);
+      const weight = Number(rollup.weight === undefined ? 1 : ((weighted ? values[rollup.weight]!.value : number(own(node.path, rollup.weight))) ?? 0));
       const mine = ownValue(node.path, rollup);
       const mineOrChildren: Contributors = new Map();
       if (mine !== null) mineOrChildren.set(node.path, { value: mine, weight });
@@ -285,17 +293,14 @@ export function rollUp(
       contributors[column] = mineOrChildren;
       const entries = [...mineOrChildren.values()];
       const numbers = entries.map((entry) => entry.value);
-      let value: number | null = null;
+      let value: Integer | null = null;
       if (numbers.length) {
-        if (rollup.aggregate === "sum") value = numbers.reduce((total, next) => total + next, 0);
-        if (rollup.aggregate === "min") value = Math.min(...numbers);
-        if (rollup.aggregate === "max") value = Math.max(...numbers);
+        if (rollup.aggregate === "sum") value = sumOf(numbers);
+        if (rollup.aggregate === "min") value = numbers.reduce((low, next) => (next < low ? next : low));
+        if (rollup.aggregate === "max") value = numbers.reduce((high, next) => (next > high ? next : high));
         if (rollup.aggregate === "weighted_mean") {
           const total = entries.reduce((sum, entry) => sum + entry.weight, 0);
-          value =
-            total === 0
-              ? numbers.reduce((sum, next) => sum + next, 0) / numbers.length
-              : entries.reduce((sum, entry) => sum + entry.value * entry.weight, 0) / total;
+          value = total === 0 ? Number(sumOf(numbers)) / numbers.length : entries.reduce((sum, entry) => sum + Number(entry.value) * entry.weight, 0) / total;
         }
       }
       values[column] = { value, derived: mine === null && value !== null };

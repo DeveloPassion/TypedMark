@@ -71,13 +71,12 @@ test("a field for text or a link takes the characters as they are (#107)", () =>
   expect(() => parseValue("[a] b", { type: "date" })).toThrow();
 });
 
-test("edit and retype refuse an integer that they would round (ER-14)", () => {
+test("edit and retype write each digit of a given integer (#101)", () => {
   const n = 9007199254740993n;
-  for (const { unresolved } of [
-    planEdit(root, schemaDirectory, { path: "N/A.md", set: { n } }),
-    planRetype(root, schemaDirectory, "N/A.md", "two", { values: { n } }),
-  ])
-    expect(unresolved).toEqual([{ rule: "ER-14", message: `n: ${n} is above 2^53, and this tool would round it. Write it in the file` }]);
+  const edited = planEdit(root, schemaDirectory, { path: "N/A.md", set: { n } });
+  expect([edited.unresolved, edited.files[0]!.content]).toEqual([[], `---\nnote_type: one\nn: ${n}\n---\n`]);
+  const retyped = planRetype(root, schemaDirectory, "N/A.md", "two", { values: { n } });
+  expect([retyped.unresolved, retyped.content]).toEqual([[], expect.stringContaining(`n: ${n}\n`)]);
 });
 
 test.each(calls)("%s: an option without its value, bad YAML, and a field given twice exit 2", (...call) => {

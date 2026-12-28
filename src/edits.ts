@@ -30,7 +30,8 @@ import { exclusionPatterns, isExcluded } from "./paths";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
 import { followsLine04 } from "./specification-lines";
-import { exactData, exactJson, inexactDecimal, withDigits } from "./exact-integers";
+import { inexactDecimal } from "./exact-integers";
+import { exactJson } from "./exact-reading";
 import type { MaterializationRuntime } from "./materialization";
 import type { ValidationResult } from "./types";
 import { candidateTypes, readCollectionModel, reusing, selectNoteType, type Reuse } from "./validator";
@@ -44,7 +45,7 @@ import {
   namesOldPlace,
   nestedValue,
   realChanges,
-  roundingIssues,
+  cycleIssues,
   withNested,
   writeTimes,
   unclearIssues,
@@ -641,7 +642,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   if (interrupted) unresolved("ER-14", interrupted);
   plan.unresolved.push(...configurationIssues(model, "ER-14"));
-  plan.unresolved.push(...roundingIssues(request.set), ...given.issues);
+  plan.unresolved.push(...cycleIssues(request.set), ...given.issues);
   if (plan.unresolved.length) return plan;
   const timezone = model.config.timezone ?? "UTC";
   // What a link reaches before the change. A new type can take a note from a field with `targets`, or bring it there.
@@ -996,18 +997,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       const next = Object.entries(value).map(([key, child]) => [key, each(child, Object.hasOwn(fields, key) ? fields[key] : undefined)] as const);
       return next.some(([key, child]) => !Object.is(child, (value as Data)[key])) ? Object.fromEntries(next) : value;
     };
-    let source: { document: Document; data: Data } | undefined;
-    /** A changed value of this note, with the digits that its numbers have in the text (ER-1). */
+    let source: Document | undefined;
+    /** A changed value of this note, when each number of it keeps its digits (ER-1). */
     const exactly = (key: string, value: unknown): unknown => {
-      if (!source) {
-        const document = frontmatterDocument(text);
-        source = { document, data: (exactData(document) ?? {}) as Data };
-      }
-      const decimal = inexactDecimal(source.document, key);
-      const exact = decimal === undefined ? withDigits(value, source.data[key]) : undefined;
-      if (exact) return exact.value;
-      const number = decimal === undefined ? "an integer above 2^53" : `the number ${decimal}`;
-      unresolved("ER-1", `${candidate.path}: ${key} must be written again, and ${number} would lose digits`);
+      const decimal = inexactDecimal((source ??= frontmatterDocument(text)), key);
+      if (decimal !== undefined) unresolved("ER-1", `${candidate.path}: ${key} must be written again, and the number ${decimal} would lose digits`);
       return value;
     };
     // Frontmatter link values, as whole strings or list items.

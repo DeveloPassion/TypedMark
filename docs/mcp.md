@@ -26,8 +26,11 @@ return Object.entries(Object.groupBy(rows, ({ status }) => status)).map(([status
 ```
 
 The count of `null` has the tasks without a `status` in the file. A query compares with the default of a field,
-and gives the value of the file. It also rounds an integer above 2^53. `typedmark.read(note)` has the default in
-`effective`, and each digit in `stored`.
+and gives the value of the file. `typedmark.read(note)` has the default in `effective`.
+
+An integer above 2^53 is a text with all of its digits in an answer, because a JSON number would round it.
+`numbers_as_text` then names the field in `read`, and the column in `query` and `view`. In a `where`, give such an integer
+as a `BigInt`, such as `9007199254740993n`.
 
 An operation answers directly, without `await`. One that fails throws an `Error` with `message`, `rule_id`,
 and `paths`. When a promise fails at a place where the code does not wait for it, as in `notes.forEach(async ...)`,

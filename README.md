@@ -292,8 +292,9 @@ Nothing after the `=`, `null`, and `~` mean no value, and `--set 'title="null"'`
 other field takes YAML, so a link in a list keeps its quotes: `--set 'attendees=["[[Ana]]"]'`. When the type
 of a field is not known, because its schema has a problem or does not declare it, only a plain word, a text in
 quotes, `null`, or nothing is taken, and the plan refuses each other text. When `edit` changes the type of the
-note, the fields of the new type decide how each value is read. `create` stores
-an integer above 2^53 with each of its digits, and `edit` and `retype` refuse it as a given value.
+note, the fields of the new type decide how each value is read. Each
+command reads, compares, and writes an integer above 2^53 with all of its digits. See the
+[integers decision](docs/decisions/083-exact-integers.md).
 In these commands, a value that is not YAML and a field that is given twice end with exit code 2.
 In every command, so do an option that the command does not have, an option without its value, an
 option with one value that is given twice, and an argument too much. One line says which one, with the
@@ -325,6 +326,7 @@ number there, and is text only in these cases:
 
 A text can thus be a number of the file. `numbers_as_text` lists the fields with such a number, and is
 absent when there is none: `size`, `sizes` for a number in a list, `box.size` for one in an object.
+The JSON of `query` and `view` writes an integer in the same way, and its `numbers_as_text` lists the columns.
 `validate --note` prints the findings of one note. It fails with a `problem` when the note, or a part of the
 collection, could not be checked. `validate --summary` prints the number of findings for each problem with a few paths. Both
 check the complete collection and give its result under `collection`. The functions are in `src/read.ts`.
