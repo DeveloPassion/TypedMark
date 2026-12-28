@@ -25,7 +25,7 @@ const held = () => Object.assign(new Error("EPERM: held"), { code: "EPERM", sysc
 test("the lock always has its owner, and goes away in one step", () => {
   const root = folder();
   lock(root);
-  expect(JSON.parse(fs.readFileSync(join(root, WORK, "writer"), "utf8"))).toEqual({ pid: process.pid, host: hostname() });
+  expect(JSON.parse(fs.readFileSync(join(root, WORK, "writer"), "utf8"))).toEqual({ pid: process.pid, host: hostname(), platform: process.platform });
   expect(() => lock(root)).toThrow("interrupted");
   expect(works(root)).toEqual([WORK]);
   release(root);
@@ -37,10 +37,12 @@ test("folders that a stopped process left beside the lock go with the next write
   const root = folder();
   owner(root, dead(), `${WORK}-1-a`);
   owner(root, { pid: process.ppid, host: hostname() }, `${WORK}-2-b`);
-  fs.mkdirSync(join(root, `${WORK}-3-c`));
+  // Without a name, or with half of one, a process can be writing it at this moment. Only an old one goes.
+  for (const name of ["3-c", "4-d", "5-e"]) fs.mkdirSync(join(root, `${WORK}-${name}`));
+  fs.writeFileSync(join(root, `${WORK}-4-d`, "writer"), "");
+  fs.utimesSync(join(root, `${WORK}-5-e`), new Date(0), new Date(0));
   lock(root);
-  // One of a living process stays, and so does one without a name.
-  expect(works(root)).toEqual([WORK, `${WORK}-2-b`, `${WORK}-3-c`]);
+  expect(works(root)).toEqual([WORK, `${WORK}-2-b`, `${WORK}-3-c`, `${WORK}-4-d`]);
   release(root);
 });
 
@@ -66,7 +68,45 @@ test("a folder that another program holds does not look like a running write", (
   expect(works(root)).toEqual([]);
 });
 
+test("a writer of another system on this machine is not taken for a stopped one", () => {
+  const root = folder();
+  owner(root, { ...dead(), platform: process.platform === "win32" ? "linux" : "win32" });
+  expect(interruption(root)).toContain("cannot see whether it still runs");
+  expect(() => lock(root)).toThrow("cannot see whether it still runs");
+  expect(() => recoverFiles(root)).toThrow("cannot see whether it still runs");
+  // The person who knows that it stopped removes the name.
+  fs.rmSync(join(root, WORK, "writer"));
+  expect(recoverFiles(root)).toEqual({ kept: [], missing: [], lost: [] });
+});
+
+test("the end of a write deletes nothing in a folder that it could not take away", () => {
+  const root = folder();
+  lock(root);
+  fs.writeFileSync(join(root, WORK, "0.old"), "old");
+  const spy = spyOn(fs, "renameSync").mockImplementation(() => {
+    throw held();
+  });
+  try {
+    release(root);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(fs.readdirSync(join(root, WORK)).sort()).toEqual(["0.old", "writer"]);
+  expect(interruption(root)).toContain("--recover");
+});
+
 describe("a recovery", () => {
+  test("that stopped with the name of a living writer in its hand leaves that writer in place", () => {
+    const root = folder();
+    owner(root, { pid: process.ppid, host: hostname() });
+    fs.renameSync(join(root, WORK, "writer"), join(root, WORK, "writer-1-a"));
+    expect(interruption(root)).toContain("is running in process");
+    expect(() => recoverFiles(root)).toThrow("is running in process");
+    // The name of a stopped one is no reason to wait.
+    fs.writeFileSync(join(root, WORK, "writer-1-a"), JSON.stringify(dead()));
+    expect(recoverFiles(root)).toEqual({ kept: [], missing: [], lost: [] });
+  });
+
   test("does not take the folder of a writer that came after its look", () => {
     const root = folder();
     owner(root, dead());

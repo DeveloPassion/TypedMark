@@ -4,6 +4,7 @@ import type { CollectionModel } from "./collection-model";
 import { InputError, reasonOf } from "./errors";
 import { parseMarkdown } from "./frontmatter";
 import { digest } from "./journal";
+import { namesOnDisk } from "./names-on-disk";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 import { isWork, retry } from "./work-folder";
 
@@ -96,8 +97,9 @@ export function differences(before: CollectionState, now: CollectionState): stri
  * a part of it.
  */
 export function copyDifferences(state: CollectionState, copy: string, root: string): string[] {
-  const nested = (path: string) =>
-    path.split("/").some((_, index, segments) => index > 0 && lstatSync(join(root, ...segments.slice(0, index), CONFIGURATION), { throwIfNoEntry: false }));
+  const disk = namesOnDisk(root);
+  const isNested = (folder: string) => disk.forms(folder, "folder").some((name) => lstatSync(join(root, name, CONFIGURATION), { throwIfNoEntry: false }));
+  const nested = (path: string) => path.split("/").some((_, index, segments) => index > 0 && isNested(segments.slice(0, index).join("/")));
   return differences(state, collectionState(copy)).filter((path) => !path.split("/").includes(".git") && (state.has(path) || !nested(path)));
 }
 

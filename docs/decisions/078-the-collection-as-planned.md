@@ -37,7 +37,9 @@ Extends the [safe-writes decision](068-safe-writes.md).
   process then gave the wrong advice to recover, and a recovery at that moment could take the
   folder of a running write. A recovery now takes the name of the stopped process away first, and
   puts it back when it is the name of another one. A folder that a stopped process left beside the
-  lock goes with the next write.
+  lock goes with a later write, after ten minutes when it has no name.
+- **Windows and Linux on one machine do not see the processes of each other.** The lock names the
+  system too. A write or a recovery on the other system stops, and says what to do.
 
 ## Cost
 

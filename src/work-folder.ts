@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { InputError, messageOf } from "./errors";
@@ -10,6 +10,8 @@ export const WORK = ".typedmark-update";
 export const isWork = (name: string): boolean => name === WORK || name.startsWith(`${WORK}-`);
 /** In the work folder: the process that writes or recovers. */
 const WRITER = "writer";
+/** Longer than any process needs to write its name. */
+const OLD = 10 * 60_000;
 const INTERRUPTED = "An earlier write was interrupted; put the old files back with update <collection> --recover";
 const MOVED_ON = "Another write or recovery came first. Make the plan again; nothing was written";
 
@@ -17,31 +19,50 @@ interface Owner {
   text: string;
   pid?: number;
   host?: string;
+  /** Windows and Linux on one machine have one host name, and each its own processes. */
+  platform?: string;
 }
 const token = () => `${process.pid}-${randomUUID().slice(0, 8)}`;
-const identity = (more = {}) => JSON.stringify({ pid: process.pid, host: hostname(), ...more });
-const isOwn = ({ pid, host }: Owner) => pid === process.pid && host === hostname();
+const identity = (more = {}) => JSON.stringify({ pid: process.pid, host: hostname(), platform: process.platform, ...more });
+const isOwn = (owner: Owner) => owner.pid === process.pid && owner.host === hostname() && !isUnseen(owner);
 
 /** The process in a work folder; undefined when no file names one. Another text than JSON is an owner that nobody can find. */
 function ownerOf(work: string): Owner | undefined {
+  const named = namedIn(work, WRITER);
+  if (named) return named;
+  // Written by version 0.6.1, or a recovery took the name away and stopped. It can have been the name of a writer that lives.
+  try {
+    for (const name of readdirSync(work)) {
+      const taken = name.startsWith(`${WRITER}-`) ? namedIn(work, name) : undefined;
+      if (taken && (isAlive(taken) || isUnseen(taken))) return taken;
+    }
+  } catch {
+    // The folder went away.
+  }
+  return undefined;
+}
+function namedIn(work: string, name: string): Owner | undefined {
   let text: string;
   try {
-    text = readFileSync(join(work, WRITER), "utf8");
+    text = readFileSync(join(work, name), "utf8");
   } catch {
-    // Written by version 0.6.1, stopped before the first step, or between two owners.
     return undefined;
   }
   try {
-    const { pid, host, done } = JSON.parse(text) as { pid?: number; host?: string; done?: boolean };
-    return done ? { text } : { text, pid, host };
+    const { pid, host, platform, done } = JSON.parse(text) as Omit<Owner, "text"> & { done?: boolean };
+    return done ? { text } : { text, pid, host, platform };
   } catch {
     return { text };
   }
 }
 
+/** Whether the owner is on another system of this machine, whose processes this one cannot see. */
+const isUnseen = ({ pid, host, platform }: Owner) => pid !== undefined && host === hostname() && platform !== undefined && platform !== process.platform;
+
 /** Whether another process of this machine has the folder now. */
-function isAlive({ pid, host }: Owner): boolean {
-  if (typeof pid !== "number" || host !== hostname() || pid === process.pid) return false;
+function isAlive(owner: Owner): boolean {
+  const { pid, host } = owner;
+  if (typeof pid !== "number" || host !== hostname() || pid === process.pid || isUnseen(owner)) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -70,7 +91,10 @@ function holder(work: string): Owner | "nobody" | undefined {
 export function interruption(collectionRoot: string): string | undefined {
   const owner = holder(join(collectionRoot, WORK));
   if (!owner) return undefined;
-  return owner !== "nobody" && isAlive(owner)
+  if (owner === "nobody") return INTERRUPTED;
+  if (isUnseen(owner))
+    return `Another write started in process ${owner.pid} of ${owner.platform}, and this system cannot see whether it still runs; wait for it. If it stopped, recover there, or remove ${WORK}/${WRITER} and recover`;
+  return isAlive(owner)
     ? `Another write is running in process ${owner.pid}; wait for it. If that process is something else, remove ${WORK}/${WRITER} and recover`
     : INTERRUPTED;
 }
@@ -105,7 +129,7 @@ export function takeOver(collectionRoot: string): void {
   const writer = join(work, WRITER);
   const owner = found === "nobody" ? undefined : found;
   if (owner && isOwn(owner)) return;
-  if (owner && isAlive(owner)) throw new InputError(interruption(collectionRoot) ?? MOVED_ON);
+  if (owner && (isAlive(owner) || isUnseen(owner))) throw new InputError(interruption(collectionRoot) ?? MOVED_ON);
   const taken = `${writer}-${token()}`;
   const late = (error: unknown) =>
     ["ENOENT", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "") ? new InputError(MOVED_ON, {}, { cause: error }) : error;
@@ -138,23 +162,28 @@ export function release(collectionRoot: string): void {
     remove(aside);
   } catch {
     // Another program holds a file in it. This process can live on, so its name must not stay there as the one of a writer.
+    // Nothing more: from this moment the folder can be of a recovery, and then of another writer.
     try {
       writeFileSync(join(work, WRITER), identity({ done: true }));
     } catch {
       // Then the next writer says so.
     }
-    remove(work);
   }
 }
 
-/** Folders that a stopped process prepared, or that nobody could remove at the time. None of them has a journal. */
+/**
+ * Folders that a stopped process prepared, or that nobody could remove at the time. None of them has a
+ * journal. One without a readable name can be of a process that writes its name now, so it has to be old.
+ */
 function sweep(collectionRoot: string): void {
   try {
     for (const name of readdirSync(collectionRoot)) {
       if (name === WORK || !isWork(name)) continue;
       const folder = join(collectionRoot, name);
-      const owner = ownerOf(folder);
-      if (owner && !isAlive(owner) && !existsSync(join(folder, "journal.json"))) remove(folder);
+      if (existsSync(join(folder, "journal.json"))) continue;
+      const owner = namedIn(folder, WRITER);
+      const seen = owner?.pid !== undefined && owner.host === hostname() && !isUnseen(owner);
+      if (seen ? !isAlive(owner) : Date.now() - statSync(folder).mtimeMs > OLD) remove(folder);
     }
   } catch {
     // They only take some space.
