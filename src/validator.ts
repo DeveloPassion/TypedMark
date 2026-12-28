@@ -80,12 +80,12 @@ const RESULT_ORDER = [
 
 export const validateCollection = (input: ValidateCollectionInput): ValidationReport => validatedModel(input).report;
 
-/** The model behind a validation report, read from one stable snapshot. */
-export function validatedModel(input: ValidateCollectionInput): CollectionModel {
+/** The model behind a validation report, read from one stable snapshot. `registry` is for a caller that reads more than once. */
+export function validatedModel(input: ValidateCollectionInput, registry?: SchemaRegistry): CollectionModel {
   const mode = validationMode(input.mode);
   return readStableCollection(
     input.collectionRoot,
-    (root, info) => readCollectionModel({ ...input, mode, collectionRoot: root }, { blockedPaths: info.blockedPaths }),
+    (root, info) => readCollectionModel({ ...input, mode, collectionRoot: root }, { blockedPaths: info.blockedPaths, registry }),
     { artifactsOnly: mode === "system_definition", rejectMetadataLinks: mode !== "instantiated_collection" },
   );
 }

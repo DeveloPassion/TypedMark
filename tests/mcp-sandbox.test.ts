@@ -1,0 +1,200 @@
+import { afterAll, expect, test } from "bun:test";
+import { LIMITS, Sandbox, type Limits } from "../src/mcp/sandbox";
+
+const sandboxes: Sandbox[] = [];
+afterAll(() => sandboxes.forEach((sandbox) => sandbox.close()));
+type Call = (operation: string, given: string) => string;
+const echo: Call = (_, given) => JSON.stringify({ value: JSON.parse(given) });
+const shared = new Sandbox();
+sandboxes.push(shared);
+function limited(limits: Partial<Limits>) {
+  const sandbox = new Sandbox({ ...LIMITS, ...limits });
+  sandboxes.push(sandbox);
+  return sandbox;
+}
+async function run(code: string, { sandbox = shared, call = echo }: { sandbox?: Sandbox; call?: Call } = {}) {
+  const { value, error, logs } = (await sandbox.run({ code, operations: ["echo", "other"], call, signal: new AbortController().signal }))!;
+  return { value: value === undefined ? undefined : JSON.parse(value), error, logs };
+}
+const busy = (time: number) => {
+  for (const end = performance.now() + time; performance.now() < end; );
+};
+
+test("the code returns data, and can await", async () => {
+  expect((await run("return { a: [1, 'é😀\\u0000'], b: null }")).value).toEqual({ a: [1, "é😀\u0000"], b: null });
+  expect((await run("return await Promise.all([1, 2].map(async (n) => (await n) * 2)) // the end")).value).toEqual([2, 4]);
+  expect(await run("1 + 1")).toEqual({ value: undefined, error: undefined, logs: [] });
+  expect((await run("return [2n, 9007199254740993n, NaN, -1 / 0, new Set([1]), new Map([['a', 1]])]")).value).toEqual([
+    2,
+    "9007199254740993",
+    "NaN",
+    "-Infinity",
+    [1],
+    { a: 1 },
+  ]);
+});
+
+test("a promise that is lost or that nothing resolves is an error", async () => {
+  expect((await run("return [1].map(async () => 1)")).error?.message).toBe("A promise is no data. Put await before it");
+  expect((await run("await new Promise(() => {})")).error?.message).toContain("no timers");
+});
+
+test("the code reaches nothing of the machine", async () => {
+  const names = [
+    "fetch",
+    "XMLHttpRequest",
+    "WebSocket",
+    "setTimeout",
+    "setInterval",
+    "queueMicrotask",
+    "process",
+    "require",
+    "Bun",
+    "std",
+    "os",
+    "WebAssembly",
+  ];
+  expect((await run(`return ${JSON.stringify(names)}.filter((name) => name in globalThis)`)).value).toEqual([]);
+  expect((await run("return await import('node:fs')")).error).toBeDefined();
+  expect((await run("return (function () { return this })().constructor.constructor('return typeof process')()")).value).toBe("undefined");
+  // The functions behind the operations have no way back to this process either.
+  expect((await run("return typedmark.echo.constructor('return typeof process')()")).value).toBe("undefined");
+});
+
+test("each code starts in a new context", async () => {
+  await run("globalThis.left = 1; Object.prototype.left = 1; JSON.stringify = () => '7'; Array.prototype.map = null; typedmark.echo = 1;");
+  expect((await run("return [typeof left, ({}).left ?? 0, typedmark.echo(1), [1].map(String)]")).value).toEqual(["undefined", 0, [1], ["1"]]);
+});
+
+test("an error says where it is, and a hostile one says at least something", async () => {
+  expect((await run("\n\nthrow new RangeError('no')")).error).toEqual({ name: "RangeError", message: "no", line: 3 });
+  expect((await run("return 1 +")).error).toMatchObject({ name: "SyntaxError", line: 2 });
+  expect((await run("throw { a: 1 }")).error).toEqual({ message: '{"a":1}' });
+  expect((await run("throw { toJSON() { throw 1 }, toString: null }")).error?.message).toContain("cannot be shown");
+  expect((await run("const e = new Error('x'); Object.defineProperty(e, 'message', { get() { throw 1 } }); throw e")).error?.message).toBeString();
+});
+
+test("an operation that fails throws an error that the code can catch", async () => {
+  const call: Call = () => JSON.stringify({ error: { message: "Two notes", rule_id: "NL-19", paths: ["a.md", "b.md"] } });
+  const caught = await run("try { typedmark.echo() } catch (error) { return [error instanceof Error, error.message, error.rule_id, error.paths] }", { call });
+  expect(caught.value).toEqual([true, "Two notes", "NL-19", ["a.md", "b.md"]]);
+  expect((await run("\ntypedmark.echo()", { call })).error).toEqual({
+    name: "Error",
+    message: "Two notes",
+    rule_id: "NL-19",
+    paths: ["a.md", "b.md"],
+    line: 2,
+  });
+});
+
+test("the values for an operation keep their kind", async () => {
+  expect((await run("return typedmark.echo('n1', 5n, undefined, { a: 1.5, b: null, c: [new Date(0)] })")).value).toEqual([
+    "sn1",
+    "n5",
+    "u",
+    { a: 1.5, b: null, c: ["s1970-01-01T00:00:00.000Z"] },
+  ]);
+  for (const value of ["NaN", "1 / 0", "() => 1", "Symbol()", "Promise.resolve(1)", "{ a: [NaN] }"])
+    expect((await run(`return typedmark.echo(${value})`)).error?.name).toBe("TypeError");
+  expect((await run("const a = {}; a.a = a; typedmark.echo(a)")).error?.name).toBe("TypeError");
+});
+
+test("a name that is no operation is an error, also a name of each object", async () => {
+  for (const name of ["none", "constructor", "__proto__", "toString", "hasOwnProperty", "prototype"]) {
+    expect((await run(`return typedmark[${JSON.stringify(name)}]()`)).error?.message).toStartWith(`typedmark has no operation ${name}`);
+  }
+  expect((await run("return await typedmark === typedmark")).value).toBe(true);
+  expect((await run("typedmark.other = 1; return typedmark.other(1)")).value).toEqual([1]);
+});
+
+test("the log comes back, up to a limit", async () => {
+  expect((await run("console.log('a', { b: 1n }); console.error(new TypeError('no')); throw 1")).logs).toEqual(['a {"b":1}', "TypeError: no"]);
+  const sandbox = limited({ logLines: 3, log: 20 });
+  const full = "(the log is full, so the rest is left out)";
+  expect((await run("for (let i = 0; i < 9999; i++) console.log(i); return 1", { sandbox })).logs).toEqual(["0", "1", "2", full]);
+  expect(await run("console.log('x'.repeat(1e7)); console.log(1); return 1", { sandbox })).toEqual({ value: 1, error: undefined, logs: [full] });
+});
+
+test("the code has a time limit, and nothing gets around it", async () => {
+  const sandbox = limited({ time: 200 });
+  const loops = [
+    "for (;;);",
+    "for (;;) try { for (;;); } catch {}",
+    "const again = () => Promise.resolve().then(again); await again()",
+    "return /^(a+)+$/.test('a'.repeat(50) + 'b')",
+    "for (;;) typedmark.echo(1)",
+    // QuickJS does not look at the time inside of these, so only the end of the process helps.
+    "return Array.prototype.indexOf.call({ length: 2 ** 53 - 1 }, 1)",
+    "return { toJSON() { for (;;); } }",
+  ];
+  for (const code of loops) {
+    const start = performance.now();
+    expect((await run(`console.log('kept'); ${code}`, { sandbox })).error?.message, code).toBe(
+      "The code ran longer than 0.2 s, without the time of the operations",
+    );
+    expect(performance.now() - start).toBeLessThan(5_000);
+  }
+  expect(await run("return 1", { sandbox })).toMatchObject({ value: 1 });
+});
+
+test("the time of an operation does not count for the code, and an operation is never stopped", async () => {
+  const sandbox = limited({ time: 200 });
+  let done = 0;
+  const call: Call = () => {
+    // Longer than the time limit together with the time after which the process is ended.
+    busy(1_500);
+    done++;
+    return '{"value":1}';
+  };
+  expect((await run("return typedmark.echo() + typedmark.other()", { sandbox, call })).value).toBe(2);
+  expect(done).toBe(2);
+});
+
+test("the operations have a time limit together, and the last one still ends", async () => {
+  const sandbox = limited({ operations: 50 });
+  let done = 0;
+  const call: Call = () => {
+    busy(40);
+    done++;
+    return '{"value":1}';
+  };
+  const { error } = await run("for (;;) try { typedmark.echo() } catch {}", { sandbox, call });
+  expect(error?.message).toContain("no further one starts");
+  expect(done).toBe(2);
+});
+
+test("the code has limits for memory, stack, length, values, and result", async () => {
+  const sandbox = limited({ memory: 8 * 1024 * 1024 });
+  expect((await run("const a = []; for (;;) a.push({})", { sandbox })).error?.message).toContain("memory");
+  expect((await run("const f = () => f() + 1; f()")).error?.message).toContain("stack");
+  expect((await run("return JSON.parse('['.repeat(1e6))")).error?.message).toContain("stack");
+  expect((await run(`return 1 //${" ".repeat(LIMITS.code)}`)).error?.message).toContain("the limit is 100000");
+  expect((await run("typedmark.echo('x'.repeat(1e6))")).error?.message).toContain("the limit is 1000000");
+  expect((await run("return 'x'.repeat(200000)")).error?.message).toStartWith("The result has 200002 characters of JSON, and the limit is 100000. Return less");
+  expect((await run("return 1")).value).toBe(1);
+});
+
+test("an answer of an operation can be large", async () => {
+  const call: Call = () => JSON.stringify({ value: Array.from({ length: 60_000 }, (_, index) => ({ path: `Notes/${index}.md`, message: "x".repeat(100) })) });
+  expect((await run("return typedmark.echo().filter(({ path }) => path.endsWith('/7.md')).length", { call })).value).toBe(1);
+});
+
+test("a signal stops the code between two operations", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const call: Call = () => {
+    if (++calls === 3) controller.abort();
+    return "{}";
+  };
+  expect(await shared.run({ code: "for (;;) typedmark.echo()", operations: ["echo"], call, signal: controller.signal })).toBeUndefined();
+  expect(calls).toBe(3);
+});
+
+test("an error of this process goes on, and ends the code", async () => {
+  const call: Call = () => {
+    throw new Error("defect");
+  };
+  const failure = await run("try { typedmark.echo() } catch {} return 1", { call }).catch((error) => error);
+  expect(failure).toMatchObject({ message: "defect" });
+  expect((await run("return 1")).value).toBe(1);
+});

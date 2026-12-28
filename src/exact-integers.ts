@@ -1,6 +1,6 @@
 import { isAlias, isNode, isScalar, parseDocument, visit, type Document, type Scalar } from "yaml";
 import { digitsOf } from "./canonical";
-import { equalValues, holdsItself } from "./cycles";
+import { equalValues, holdsItself, withoutCycles } from "./cycles";
 import { InputError } from "./errors";
 import { isMapping, type FieldDefinition } from "./field-values";
 import { deepYaml } from "./nesting";
@@ -160,6 +160,14 @@ export function withDigits(value: unknown, source: unknown): { value: unknown } 
   const restored = restore(value, source);
   return largeIntegers(restored).length === given.length ? { value: restored } : undefined;
 }
+
+/** An answer as JSON. JSON has no type for a large integer, so one that a number would write with other digits is text. A value that holds itself has no end there. */
+export const answerJson = (value: unknown, indent?: number): string =>
+  JSON.stringify(
+    withoutCycles(value),
+    (_, item) => (typeof item !== "bigint" ? item : Number.isSafeInteger(Number(item)) ? Number(item) : String(item)),
+    indent,
+  );
 
 /** A value as JSON, with each digit of its integers. */
 export const exactJson = (value: unknown): string =>

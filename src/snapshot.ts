@@ -42,8 +42,13 @@ export function readStableCollection<T>(root: string, read: (snapshotRoot: strin
   }
 }
 
-function capture(root: string, options: SnapshotOptions): Capture {
+/** No operation reads a collection behind a link, so a caller can ask before it starts anything. */
+export function refuseLinkedRoot(root: string): void {
   if (lstatSync(root).isSymbolicLink()) throw new SnapshotChangedError("A query collection root cannot be a symbolic link or junction");
+}
+
+function capture(root: string, options: SnapshotOptions): Capture {
+  refuseLinkedRoot(root);
   const files = new Map<string, Buffer>();
   const blockedPaths = new Set<string>();
   const includedDirectories = new Set<string>();

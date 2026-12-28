@@ -8,7 +8,6 @@ import { sharedNotes } from "./names-on-disk";
 import { followsLine02, isImplementedVersion } from "./specification-lines";
 import { validatedModel } from "./validator";
 import { queryCollection } from "./query";
-import { withoutCycles } from "./cycles";
 import { readJson } from "./utf8";
 import { InputError, messageOf, reasonOf } from "./errors";
 import { applyRetype, planRetype } from "./retype";
@@ -26,9 +25,10 @@ import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "./read";
 import type { ValidationMode } from "./types";
-import { parseUntyped, parseValue } from "./exact-integers";
+import { answerJson, parseUntyped, parseValue } from "./exact-integers";
 import type { FieldDefinition } from "./field-values";
 import type { GivenValues, TypedValues } from "./writer-values";
+import { serveMcp } from "./mcp/server";
 
 const call = parsed();
 const { command, has, option, needed, all } = call;
@@ -86,6 +86,9 @@ async function main(): Promise<void> {
   } else if (command === "read") {
     // Read-only: one note, with its links in both directions and its findings.
     console.log(json(readNote({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }, first)));
+  } else if (command === "mcp") {
+    // A server for an MCP client. It ends when the client closes standard input.
+    await serveMcp({ collectionRoot: collectionAt(target), schemaDirectory: schemas(), writes: has("--write") });
   } else if (command === "run-vector") {
     const edition = option("--edition");
     if (edition !== undefined && !isImplementedVersion(edition)) fail(`This tool does not implement edition ${edition}`);
@@ -264,11 +267,7 @@ function languageTag(): string | undefined {
 
 /** Integers of a source are exact, and JSON has no type for the large ones. A value that holds itself has no end in JSON. */
 function json(value: unknown): string {
-  return JSON.stringify(
-    withoutCycles(value),
-    (_, item) => (typeof item !== "bigint" ? item : Number.isSafeInteger(Number(item)) ? Number(item) : String(item)),
-    2,
-  );
+  return answerJson(value, 2);
 }
 /** A folder that a command reads. */
 function folderAt(path: string): string {

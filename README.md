@@ -26,6 +26,9 @@ bun run validate describe <collection-directory> --schemas <specification-schema
 # Read one note with its values, links in both directions, and findings
 bun run validate read <collection-directory> <note> --schemas <specification-schema-directory>
 
+# Serve one collection to an AI assistant over MCP; add --write to allow writes
+bun run validate mcp <collection-directory> --schemas <specification-schema-directory>
+
 # Execute a standalone portable query without altering collection declarations
 bun run validate query <collection-directory> --query <descriptor.json> --query-version 0.1.0 --schemas <specification-schema-directory>
 
@@ -388,6 +391,28 @@ validation now also implements Queries and Views for datasets, saved views,
 and their embedded queries over supported note models. Reuse, Expressions, and
 Content Expansion, Authoring declarations, Template Tracking, and Automation
 artifact validation are implemented. Writer and executor capabilities remain separate.
+
+## MCP server
+
+`mcp` serves one collection to an AI assistant over the Model Context Protocol. An MCP client starts
+the server itself. Most clients take a configuration like this one, with absolute paths:
+
+```json
+{
+  "mcpServers": {
+    "typedmark": {
+      "command": "bun",
+      "args": ["/path/to/TypedMark/src/cli.ts", "mcp", "/path/to/collection", "--schemas", "/path/to/TypedMarkSpecification/schema/json-schema"]
+    }
+  }
+}
+```
+
+The server has two tools. `search` finds an operation, and `execute` runs JavaScript that calls
+the operations and returns only what the assistant needs. The server is read-only. Add `"--write"` to
+`args` to let it write. A change is then still a plan first, and a second call writes it.
+The [server documentation](docs/mcp.md) has the operations and the limits. See also the
+[server decision](docs/decisions/080-mcp-server.md).
 
 ## Translations
 

@@ -11,6 +11,7 @@ const FORMS: ReadonlyArray<readonly [command: string, syntax: string]> = [
   ["validate", "<collection> --schemas <directory> [--mode system_definition|instantiated_collection|both] [--scope core|full] [--note <note> | --summary]"],
   ["describe", "<collection> --schemas <directory> [--language <tag>]"],
   ["read", "<collection> <note> --schemas <directory>"],
+  ["mcp", "<collection> --schemas <directory> [--write]"],
   ["run-vector", "<vector> --schemas <directory> [--edition <version>]"],
   ["instantiate", "<system> <target> --name <collection-name> [--description <text>] --schemas <directory>"],
   ["compose", "<target> --name <collection-name> --description <text> --source <system> --source <system>... --schemas <directory>"],
