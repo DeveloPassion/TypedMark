@@ -295,8 +295,9 @@ In these commands, a value that is not YAML and a field that is given twice end 
 In every command, so do an option that the command does not have, an option without its value, an
 option with one value that is given twice, and an argument too much. One line says which one, with the
 option that is near. The value of an option is the next argument: `--set status=done`, not `--set=status=done`.
-A path that starts with `--` goes after a separate `--` at the end, or is written with `./`:
-`bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`.
+That value cannot start with `--`, so a path is written with `./` there: `--note ./--x.md`. As a note or a target,
+a path that starts with `--` is written the same way, or goes after a separate `--` at the end:
+`bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`. All options go before that `--`.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `create`, `edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
@@ -327,8 +328,8 @@ check the complete collection and give its result under `collection`. The functi
 See the [read-commands decision](docs/decisions/077-read-commands.md).
 In every command, a missing folder, a wrong `--schemas`, an unreadable file, and an unknown name give one
 line of JSON with `message` on standard error, and exit code 1. Wrong arguments give exit code 2.
-So does a note whose body has more than 500 quotes and list items inside each other, because its links
-cannot be read safely: exit code 1, with the path of the note in `paths`. Frontmatter with more than 100
+A note or a template whose body has more than 500 quotes and list items inside each other gives such a line of JSON
+too, with its path in `paths` and exit code 1, because its links cannot be read safely. Frontmatter with more than 100
 mappings and lists inside each other is a finding of its note. When `typedmark.md` cannot be used, the plan
 of `create`, `edit`, `rename`, and `retype` says so in `unresolved`. A YAML value that holds itself, behind
 an alias, keeps its text in `edit` and `rename`, and an answer shows `(this value holds itself)` in its place.

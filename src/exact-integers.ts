@@ -1,7 +1,6 @@
-import { isDeepStrictEqual } from "node:util";
 import { isAlias, isNode, isScalar, parseDocument, visit, type Document, type Scalar } from "yaml";
 import { digitsOf } from "./canonical";
-import { holdsItself } from "./cycles";
+import { equalValues, holdsItself } from "./cycles";
 import { InputError } from "./errors";
 import { isMapping, type FieldDefinition } from "./field-values";
 import { deepYaml } from "./nesting";
@@ -50,7 +49,7 @@ export function digitTexts(document: Document): unknown {
 
 /** A value that this tool completed, with the parts that did not change as `texts` has them. `read` is the value before that. */
 export function withTexts(value: unknown, read: unknown, texts: unknown): unknown {
-  if (isDeepStrictEqual(value, read)) return texts;
+  if (equalValues(value, read)) return texts;
   if (Array.isArray(value) && Array.isArray(read) && Array.isArray(texts)) return value.map((item, index) => withTexts(item, read[index], texts[index]));
   if (!isMapping(value) || !isMapping(read) || !isMapping(texts)) return value;
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, Object.hasOwn(read, key) ? withTexts(item, read[key], texts[key]) : item]));

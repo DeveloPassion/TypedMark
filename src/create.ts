@@ -140,6 +140,11 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const first = materialize();
   if ("rule" in first) return refuse(first);
   const { base, taken } = first;
+  const endlessDefault = Object.keys(base).find((field) => holdsItself(base[field]));
+  if (endlessDefault !== undefined) {
+    const which = Object.hasOwn(given, endlessDefault) ? "A default inside" : "The default of";
+    return refuse({ rule: "ER-28", message: `${which} ${endlessDefault} holds itself, and this tool cannot write that, so it needs a value` });
+  }
   const wanting = "and this tool would round it, so it needs a value";
   for (const [field, definition] of Object.entries(fields)) {
     const own = Object.hasOwn(given, field);

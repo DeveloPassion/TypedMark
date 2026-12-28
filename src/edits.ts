@@ -1,13 +1,12 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
 import { InputError, messageOf } from "./errors";
 import { addedFindings, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
 import { configurationIssues, noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
-import { holdsItself } from "./cycles";
+import { equalValues, holdsItself } from "./cycles";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expansion-refresh";
 import type { FieldDefinition } from "./field-values";
@@ -316,7 +315,7 @@ export function editFrontmatter(text: string, changes: Record<string, unknown>, 
   // An anchor, or a form this editor does not know, can tie one entry to another. Prove that only the assigned keys changed.
   const result = valuesByKey(split);
   const untouched = (values: Data | undefined) => values && Object.fromEntries(Object.entries(values).filter(([key]) => !Object.hasOwn(changes, key)));
-  if (!result || !isDeepStrictEqual(untouched(original), untouched(result)))
+  if (!result || !equalValues(untouched(original), untouched(result)))
     throw new EditError("ER-1", `Changing ${Object.keys(changes).join(", ")} would also change another key of the frontmatter`);
   return joinNote(split);
 }
@@ -336,7 +335,7 @@ export function editNestedScalar(text: string, path: readonly string[], value: u
   const original = valuesByKey(split);
   entry.lines = `${source.slice(0, node.range[0])}${stringify(value, { version: "1.2", lineWidth: 0 }).trimEnd()}${source.slice(node.range[1])}`.split("\n");
   const result = valuesByKey(split);
-  if (!original || !result || !isDeepStrictEqual(withNested(original, path, value), result)) return undefined;
+  if (!original || !result || !equalValues(withNested(original, path, value), result)) return undefined;
   return joinNote(split);
 }
 

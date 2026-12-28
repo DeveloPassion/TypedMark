@@ -1,7 +1,6 @@
 import { posix } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { refuseConfiguration, type CollectionModel, type CollectionNote, type ManagedNote } from "./collection-model";
-import { INSIDE_ITSELF } from "./cycles";
+import { equalValues, INSIDE_ITSELF } from "./cycles";
 import { InputError } from "./errors";
 import { withTexts } from "./exact-integers";
 import { present } from "./field-needs";
@@ -322,7 +321,7 @@ export function readNote(source: CollectionSource, note: string): NoteReading {
 function effectiveOnly({ stored, exact }: CollectionNote, { values }: ManagedNote): Data {
   return Object.fromEntries(
     Object.entries(values).flatMap(([field, value]) => {
-      if (Object.hasOwn(stored, field) ? isDeepStrictEqual(value, stored[field]) : (value ?? null) === null) return [];
+      if (Object.hasOwn(stored, field) ? equalValues(value, stored[field]) : (value ?? null) === null) return [];
       // The defaults inside an object stand beside values of the file, which keep their digits.
       return [[field, exact && Object.hasOwn(exact, field) ? withTexts(value, stored[field], exact[field]) : value]];
     }),

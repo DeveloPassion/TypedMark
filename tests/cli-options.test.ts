@@ -63,6 +63,22 @@ test("a value stands behind its option, and can start with one dash", () => {
   expect([call.option("--name"), call.all("--set"), call.has("--write")]).toEqual(["-5", ["a=--write"], false]);
 });
 
+test("a value cannot start with two dashes, and the refusal gives the form that works", () => {
+  const dashes = "cannot start with two dashes";
+  for (const given of [["--name=--n"], ["--name", "--n"]]) expect(refusal("create", "c", "t", ...S, ...given)).toBe(`create: the value of --name ${dashes}`);
+  for (const given of [["--note", "--x.md"], ["--note=--x.md"]])
+    expect(refusal("validate", "c", ...S, ...given)).toBe(`validate: the value of --note ${dashes}. Write the path as ./--x.md`);
+  expect(refusal("validate", "c", "--schemas", "--s")).toEndWith("Write the path as ./--s");
+  expect(parseCall(["validate", "c", ...S, "--note", "./--x.md"])!.option("--note")).toBe("./--x.md");
+});
+
+test("an option after the separate -- is refused with its right place", () => {
+  const why = "is after the separate --, where each argument is a path or a name. Options go before it";
+  expect(refusal("edit", "c", "n", ...S, "--set", "t=x", "--", "--write")).toBe(`edit: --write ${why}`);
+  expect(refusal("rename", "c", ...S, "--", "--a.md", "b.md", "--write")).toBe(`rename: --write ${why}`);
+  expect(refusal("validate", "c", "--", ...S)).toBe(`validate: --schemas ${why}`);
+});
+
 test("the places can stand anywhere, and after a separate -- each argument is one", () => {
   expect(parseCall(["rename", ...S, "c", "a", "--only-note", "b"])!.places).toEqual(["c", "a", "b"]);
   const call = parseCall(["rename", "c", ...S, "--", "--write", "--"])!;

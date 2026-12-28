@@ -7,7 +7,7 @@ import { stringify } from "yaml";
 import { parseBodyRegions } from "../src/body-regions";
 import { sameData } from "../src/canonical";
 import { planCreate } from "../src/create";
-import { holdsItself, INSIDE_ITSELF, withoutCycles } from "../src/cycles";
+import { equalValues, holdsItself, INSIDE_ITSELF, withoutCycles } from "../src/cycles";
 import { applyEdit, planEdit } from "../src/edits";
 import { reasonOf } from "../src/errors";
 import { parseValue } from "../src/exact-integers";
@@ -121,6 +121,26 @@ test("a value that holds itself can be replaced and removed", () => {
   }
 });
 
+test("a set and an ordered map that hold themselves keep their text too", () => {
+  for (const frontmatter of ["o: &r !!set {? a, ? *r}\n", "o: &r !!omap [a: *r]\n", "o: {b: &r !!set {? *r}}\n"]) {
+    const root = collection({ "N/A.md": note("A", `${frontmatter}t: old\n`) });
+    const plan = planEdit(root, schemaDirectory, { path: "N/A.md", set: { t: "new" } });
+    expect(messages(plan)).toEqual([]);
+    applyEdit(root, plan);
+    expect(content(root, "N/A.md")).toBe(note("A", `${frontmatter}t: new\n`));
+  }
+  const set = (...parts: unknown[]) => {
+    const value = new Set<unknown>(parts);
+    return value.add(value);
+  };
+  expect([equalValues(set("a"), set("a")), equalValues(set("a"), set("b")), equalValues(new Set(), new Map()), equalValues(new Set(), [])]).toEqual([
+    true,
+    false,
+    false,
+    false,
+  ]);
+});
+
 test("a link in a value that holds itself cannot be written again, and the plan says it", () => {
   const root = collection({ "N/A.md": note("A", 'a: &r [*r, "[[B]]"]\n') });
   const plan = planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" });
@@ -145,6 +165,22 @@ test("a given value that holds itself is refused, and so is a template with one"
   mkdirSync(join(root, ".typedmark/templates"));
   writeFileSync(join(root, ".typedmark/templates/one.md"), `---\ntitle: ""\n${LOOP}---\n`);
   expect(messages(planCreate(root, schemaDirectory, { noteType: "one", values: { title: "C" } }))[0]).toContain("gives o a value that holds itself");
+});
+
+test("a default that holds itself needs a value", () => {
+  const why = "holds itself, and this tool cannot write that, so it needs a value";
+  const loop = "{type: any, nullable: true, default_value: &r {self: *r}}";
+  for (const [definition, given, message] of [
+    [loop, {}, `The default of o ${why}`],
+    [`{type: object, nullable: true, fields: {p: ${loop}}}`, { o: {} }, `A default inside o ${why}`],
+  ] as const) {
+    const root = collection({});
+    const schema = join(root, ".typedmark/schemas/one.md");
+    writeFileSync(schema, readFileSync(schema, "utf8").replace(/^  o: &a1\n(?: {4}.*\n)+ {2}a: \*a1$/mu, `  o: ${definition}`));
+    const create = (values: Record<string, unknown>) => planCreate(root, schemaDirectory, { noteType: "one", values: { title: "C", ...values } });
+    expect(create(given).unresolved).toEqual([{ rule: "ER-28", message }]);
+    expect(messages(create({ o: null }))).toEqual([]);
+  }
 });
 
 test("query and view show a value that holds itself", () => {
@@ -223,6 +259,23 @@ test("a line of many quote signs as a decoration stops no command", () => {
   applyEdit(root, planEdit(root, schemaDirectory, { path: "N/A.md", set: { t: "new" } }));
   applyEdit(root, planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" }));
   expect(content(root, "N/A.md")).toBe(note("A", "t: new\n", `[[C]]\n\n${line}\n${line}[[C]]\n${MARKER}`));
+});
+
+test("a body that only the parser of the markers reads as deep is refused too", () => {
+  const texts = [`[a]: b\n${"2. ".repeat(12_000)}a\n`, `<!X\n${"> ".repeat(12_000)}a\n`];
+  for (const text of texts) {
+    expect(reason(() => refuseDeepBody("A.md", text + MARKER))).toMatchObject({ paths: ["A.md"] });
+    expect(reason(() => refuseDeepBody("A.md", text.replaceAll("\n", "\r\n") + MARKER))).toMatchObject({ paths: ["A.md"] });
+    // Without a marker, only the other parser reads the body.
+    expect(() => refuseDeepBody("A.md", text)).not.toThrow();
+  }
+  const expected = (path: string) => ({ message: expect.stringContaining(`${path} cannot be read: its body has more than`), paths: [path] });
+  const root = collection({ "N/A.md": note("A", "", texts[0] + MARKER) });
+  expect(reason(() => planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" }))).toEqual(expected("N/A.md"));
+  const template = ".typedmark/templates/one.md";
+  const templated = collection({ [template]: `---\ntitle: ""\n---\n${texts[1]}${MARKER}` });
+  expect(reason(() => validateCollection({ collectionRoot: templated, schemaDirectory }))).toEqual(expected(template));
+  expect(reason(() => planCreate(templated, schemaDirectory, { noteType: "one", values: { title: "C" } }))).toEqual(expected(template));
 });
 
 test("a body with as many levels as are allowed is read in full", () => {

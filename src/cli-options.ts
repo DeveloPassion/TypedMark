@@ -40,6 +40,8 @@ const FORMS: ReadonlyArray<readonly [command: string, syntax: string]> = [
 ];
 
 interface Option {
+  /** The value is a path that a caller can write with `./`. */
+  path: boolean;
   /** It takes a value; `values` are the only ones. */
   valued: boolean;
   values?: string[];
@@ -75,6 +77,7 @@ function formOf(command: string, syntax: string): Form {
   const pattern = /(\[|\| )?(--[a-z-]+)(?: (<[^>]+>|[a-z_]+(?:\|[a-z_]+)+))?\]?(\.\.\.)?/gu;
   for (const [, optional, name, value, more] of syntax.matchAll(pattern))
     options.set(name!, {
+      path: /note>|directory>|system>|\.json>/u.test(value ?? ""),
       valued: value !== undefined,
       ...(value?.includes("|") ? { values: value.split("|") } : {}),
       required: !optional,
@@ -130,7 +133,8 @@ export function parseCall([command = "", ...args]: readonly string[]): Call | un
     }
     const value = given[++index];
     // Another option is no value. The value of a field can start with two dashes, after its `=`.
-    if (!value || value.startsWith("--")) return refuse(`${form.name}: ${argument} needs a value`);
+    if (!value || value === "--" || form.options.has(value)) return refuse(`${form.name}: ${argument} needs a value`);
+    if (value.startsWith("--")) return refuseDashes(argument, option, value);
     if (option.values && !option.values.includes(value)) refuse(`${form.name}: ${argument} must be ${listed(option.values)}`);
     if (earlier && !option.many) refuse(`${form.name} takes ${argument} only once`);
     values.set(argument, [...(earlier ?? []), value]);
@@ -138,6 +142,8 @@ export function parseCall([command = "", ...args]: readonly string[]): Call | un
   if (end >= 0) places.push(...args.slice(end + 1));
   if (places.length > form.places) {
     const surplus = places[form.places]!;
+    const late = end < 0 ? undefined : args.slice(end + 1).find((argument) => form.options.has(argument));
+    if (late) refuse(`${form.name}: ${late} is after the separate --, where each argument is a path or a name. Options go before it`);
     const meant = surplus.startsWith("-") ? nearby(surplus) : undefined;
     const why = meant ? `Did you mean ${meant}?` : "A value with a space needs quotes around it";
     refuse(`${form.name} does not take the argument ${JSON.stringify(oneLine(surplus))}. ${form.places ? why : takes}`);
@@ -158,9 +164,13 @@ export function parseCall([command = "", ...args]: readonly string[]): Call | un
     all: (name) => read(name) ?? [],
   };
 
+  function refuseDashes(name: string, { path }: Option, value: string): never {
+    return refuse(`${form.name}: the value of ${name} cannot start with two dashes${path ? `. Write the path as ${oneLine(`./${value}`)}` : ""}`);
+  }
   function refuseOption(argument: string): never {
     const [name, value] = argument.split(/=(.*)/su) as [string, string | undefined];
     const option = form.options.get(name);
+    if (option?.valued && value!.startsWith("--")) return refuseDashes(name, option, value!);
     if (option?.valued) return refuse(`${form.name}: ${name} takes its value as the next argument: ${name} ${JSON.stringify(oneLine(value!))}`);
     if (option) return refuse(`${form.name}: ${name} takes no value`);
     const meant = nearby(name);

@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 /**
  * Tarjan's strongly connected components of a directed graph. The loop keeps its own
  * stack, so a chain of thousands of notes cannot overflow the call stack.
@@ -63,6 +65,21 @@ export function holdsItself(value: unknown, open = new Set<unknown>(), done = ne
   open.delete(value);
   done.add(value);
   return false;
+}
+
+/** Whether two values of YAML are equal, also when they hold themselves. The parts of a set and of a map have to be in one order. */
+export const equalValues = (left: unknown, right: unknown): boolean => isDeepStrictEqual(inLists(left), inLists(right));
+/** Sets and maps as lists: the comparison of those does not end when they hold themselves, and the one of lists does. */
+function inLists(value: unknown, known = new Map<unknown, unknown>()): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (known.has(value)) return known.get(value);
+  const list = Array.isArray(value) || value instanceof Map || value instanceof Set;
+  if (!list && ![null, Object.prototype].includes(Object.getPrototypeOf(value))) return value;
+  const result: Record<string, unknown> | unknown[] = list ? [value.constructor.name] : Object.create(null);
+  known.set(value, result);
+  if (Array.isArray(result)) for (const part of value as Iterable<unknown>) result.push(inLists(part, known));
+  else for (const [key, part] of Object.entries(value)) result[key] = inLists(part, known);
+  return result;
 }
 
 /** The value, with a text in each place where it is inside itself. */

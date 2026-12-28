@@ -1,11 +1,12 @@
 import { Parser as MarkdownParser, type Node } from "commonmark";
+import { Lexer, type Token } from "marked";
 import { Parser as YamlParser, type CST } from "yaml";
 import { InputError } from "./errors";
 
 /*
  * The parsers of Markdown and YAML and the check of a schema call themselves for each level. Some
  * thousands of levels end their stack, and some hundreds can take them long. The limits are far
- * above what a person writes and far below what they can read. The checks here use no recursion.
+ * above what a person writes and far below what they can read. The checks here stop at the limit.
  */
 
 /**
@@ -20,6 +21,20 @@ export const MAX_COLLECTIONS = 100;
 const DEEP_LINE = new RegExp(`^[ \\t>*+\\-\\d.)]{${MAX_BLOCKS / 2}}`, "mu");
 
 class TooDeep extends Error {}
+
+/** Count the levels of the parser that finds the markers of regions: it calls itself for each quote and each list item. */
+function countMarked(body: string): void {
+  const lexer = new Lexer({ gfm: false });
+  const read = lexer.blockTokens.bind(lexer) as (...given: unknown[]) => Token[];
+  let level = -1;
+  lexer.blockTokens = ((...given: unknown[]) => {
+    if (++level > MAX_BLOCKS) throw new TooDeep();
+    const tokens = read(...given);
+    level--;
+    return tokens;
+  }) as typeof lexer.blockTokens;
+  lexer.blockTokens(body.replace(/\r\n?/gu, "\n"));
+}
 
 /** Refuse a body that the Markdown parsers cannot read safely. Without its links, a move or a finding would be wrong. */
 export function refuseDeepBody(path: string, body: string): void {
@@ -39,6 +54,8 @@ export function refuseDeepBody(path: string, body: string): void {
   parser.processInlines = () => {};
   try {
     parser.parse(body);
+    // The two parsers do not agree on every text, as on a list after a link definition. This one reads only a body with markers.
+    if (/typedmark:(?:expansion|template-region)/u.test(body)) countMarked(body);
   } catch (error) {
     if (!(error instanceof TooDeep)) throw error;
     const message = `${path} cannot be read: its body has more than ${MAX_BLOCKS} quotes and list items inside each other`;

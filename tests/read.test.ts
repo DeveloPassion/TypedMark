@@ -409,6 +409,7 @@ test("a path that starts with two dashes goes after a separate --, or starts wit
   expect(call("rename", "x.md", "--write").exitCode).toBe(2);
   expect(JSON.parse(call("read", "--", "--x").stdout).path).toBe("--x.md");
   expect(JSON.parse(call("read", "./--x").stdout).path).toBe("--x.md");
+  expect(JSON.parse(call("validate", "--note", "./--x.md").stdout).path).toBe("--x.md");
   expect(JSON.parse(call("edit", "--set", "a=b", "--", "--x.md").stdout).unresolved[0].message).toContain("--x.md");
   expect(JSON.parse(call("retype", "--to", "task", "--", "--x.md").stdout).unresolved[0].message).toContain("--x.md");
   for (const option of ["--write", "--only-note", "--set"]) expect(call("edit", option).exitCode).toBe(2);
