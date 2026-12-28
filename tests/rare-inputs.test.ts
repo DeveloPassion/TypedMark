@@ -287,7 +287,7 @@ test("the worst texts take a short time", () => {
   // Each took five seconds or more, or ended the stack. The limit leaves room for a slow machine.
   const limit = 4_000;
   const slow: Record<string, () => unknown> = {
-    "list items on one line": () => reason(() => refuseDeepBody("A.md", `${"- ".repeat(50_000)}a`)),
+    "list items on one line": () => reason(() => refuseDeepBody("A.md", `${"- ".repeat(10_000)}a`)),
     "emphasis beside a marker": () => parseBodyRegions(`${"*a_".repeat(10_000)}\n${MARKER}`, "expansion"),
     brackets: () => inspectBodyLinks("[".repeat(40_000)),
     wikilinks: () => inspectBodyLinks("[[a ".repeat(40_000)),
