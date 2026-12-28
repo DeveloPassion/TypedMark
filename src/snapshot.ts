@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { InputError } from "./errors";
 import { parseMarkdown } from "./frontmatter";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
+import { isWork } from "./work-folder";
 
 export class SnapshotChangedError extends InputError {}
 export interface SnapshotInfo {
@@ -62,6 +63,7 @@ function capture(root: string, options: SnapshotOptions): Capture {
   const selections = (options.includePaths ?? []).map((path) => path.normalize("NFC"));
   const visit = (directory: string, prefix = "", onlyGoverned = options.artifactsOnly === true) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (!prefix && isWork(entry.name)) continue;
       const path = prefix + entry.name;
       const absolute = join(directory, entry.name);
       const logicalPath = path.normalize("NFC");

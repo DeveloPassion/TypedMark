@@ -43,6 +43,7 @@ import { authoringKeys, hasAuthoring, validateAuthoringFields } from "./authorin
 import { validateTemplateTracking } from "./template-tracking";
 import { checkStoragePath, titleFallback, usesLinkedNotes, type LinkedNotePath } from "./storage";
 import { digest } from "./journal";
+import { isWork } from "./work-folder";
 import { linkedNotePath } from "./note-links";
 import { validateHistoryOrder, validateHistoryShape } from "./history";
 import { resolveTemplate, validateTemplateFields } from "./templates";
@@ -1136,7 +1137,7 @@ function validateCounts(notes: Array<{ noteType: string }>, schemas: Map<string,
 }
 
 const discoverFiles = (root: string, metadataDirectory: string, excludes: string[]): string[] =>
-  filesBelow(root, "", excludes, (name) => name.normalize("NFC") === metadataDirectory.normalize("NFC") || name === "typedmark.md");
+  filesBelow(root, "", excludes, (name) => name.normalize("NFC") === metadataDirectory.normalize("NFC") || name === "typedmark.md" || isWork(name));
 
 /** Every file below a folder, without links, excluded paths, and nested collections. `skip` leaves out entries of the folder itself. */
 function filesBelow(root: string, folder: string, excludes: string[], skip: (name: string) => boolean = () => false): string[] {

@@ -223,6 +223,26 @@ test("a plan of retype stops when its copy is not what the model read", async ()
   }
 });
 
+test("a plan of retype stops when its copy has a text that another write took back", async () => {
+  const root = await collection(system(), BASE);
+  const real = fs.cpSync;
+  const spy = spyOn(fs, "cpSync").mockImplementation(((from: string, to: string, options: fs.CopySyncOptions) => {
+    write(root, "Tasks/Late.md", task("Late"));
+    const old = read(root, "People/Bob.md");
+    write(root, "People/Bob.md", person("Bob", "email: b\n"));
+    real(from, to, options);
+    write(root, "People/Bob.md", old);
+    rmSync(join(root, "Tasks/Late.md"));
+  }) as typeof fs.cpSync);
+  try {
+    expect(planRetype(root, schemaDirectory, "Tasks/Call.md", "person").unresolved.map(({ message }) => message)).toEqual([
+      "The collection changed after the plan: People/Bob.md, Tasks/Late.md. Make the plan again; nothing was written",
+    ]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 test("the comparison runs with the lock, before anything changes", async () => {
   const root = await collection(system(), BASE);
   const before = snapshot(root);

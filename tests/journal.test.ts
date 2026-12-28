@@ -24,7 +24,9 @@ function state(root: string): Record<string, string> {
     const path = join(entry.parentPath, entry.name);
     return [path.slice(root.length + 1).replaceAll("\\", "/"), entry.isFile() ? fs.readFileSync(path, "utf8") : entry.isDirectory() ? "folder" : "link"];
   });
-  return Object.fromEntries(entries.sort(([left], [right]) => (left < right ? -1 : 1)));
+  // A process that stops while it takes or gives back the lock can leave a folder beside it. The next write removes that one.
+  const own = entries.filter(([path]) => !path.startsWith(`${WORK}-`));
+  return Object.fromEntries(own.sort(([left], [right]) => (left < right ? -1 : 1)));
 }
 
 const OLD = { "a.md": "a", "b.md": "b", "P/P.md": "p", "P/one.png": "1", "P/two.png": "2", "P/In/three.png": "3", "Q/Q.md": "q" };

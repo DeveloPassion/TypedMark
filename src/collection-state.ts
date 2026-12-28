@@ -3,8 +3,9 @@ import { join } from "node:path";
 import type { CollectionModel } from "./collection-model";
 import { InputError, reasonOf } from "./errors";
 import { parseMarkdown } from "./frontmatter";
-import { digest, WORK } from "./journal";
+import { digest } from "./journal";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
+import { isWork, retry } from "./work-folder";
 
 /**
  * What a plan depends on, by normalized path: the digest of the configuration, of each Markdown
@@ -54,7 +55,7 @@ export function collectionState(root: string, { notes = true } = {}): Collection
     for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
       const path = folder + entry.name;
       const own = governed || (!folder && entry.name.normalize("NFC") === metadata);
-      if (!folder && (entry.name === CONFIGURATION || entry.name === WORK)) continue;
+      if (!folder && (entry.name === CONFIGURATION || isWork(entry.name))) continue;
       if (!own && (entry.isDirectory() ? isSubtreeExcluded(path, excludes) : isExcluded(path, excludes))) continue;
       attempt(path, () => {
         // The model reads no links and no nested collections (CM-545 to CM-547).
@@ -63,7 +64,11 @@ export function collectionState(root: string, { notes = true } = {}): Collection
         if (entry.isDirectory()) {
           if (own || !existsSync(join(root, path, CONFIGURATION))) visit(`${path}/`, own, inGit);
         } else if (!entry.isFile()) return;
-        else if (path.endsWith(".md")) add(path, own || notes ? digest(readFileSync(join(root, path))) : NAMED);
+        else if (path.endsWith(".md")) {
+          // A lock of a moment must not look like a file that nobody may read.
+          const read = () => digest(readFileSync(join(root, path)));
+          add(path, own ? retry(read) : notes ? read() : NAMED);
+        }
         // Git writes its own files all the time. A note there is one for the model, when no pattern excludes it.
         else if (!inGit) add(path, NAMED);
       });
@@ -85,9 +90,22 @@ export function differences(before: CollectionState, now: CollectionState): stri
   return [...new Set([...before.keys(), ...now.keys()])].filter((path) => before.get(path) !== now.get(path)).sort();
 }
 
+/**
+ * What a copy of the collection has in another way than the state of the collection. The copy
+ * has neither `.git` nor links, so a nested collection whose configuration is a link looks like
+ * a part of it.
+ */
+export function copyDifferences(state: CollectionState, copy: string, root: string): string[] {
+  const nested = (path: string) =>
+    path.split("/").some((_, index, segments) => index > 0 && lstatSync(join(root, ...segments.slice(0, index), CONFIGURATION), { throwIfNoEntry: false }));
+  return differences(state, collectionState(copy)).filter((path) => !path.split("/").includes(".git") && (state.has(path) || !nested(path)));
+}
+
 /** Stop when the collection is not as the plan read it (ER-14). */
 export function refuseChanged(before: CollectionState, now: CollectionState): void {
-  const paths = differences(before, now);
+  refuse(differences(before, now));
+}
+export function refuse(paths: readonly string[]): void {
   if (!paths.length) return;
   const named = paths.slice(0, 5).join(", ");
   const rest = paths.length > 5 ? ` and ${paths.length - 5} more` : "";

@@ -1,16 +1,16 @@
 import { chmodSync, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import { InputError, messageOf } from "./errors";
 import { addedFindings } from "./added-findings";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { markerArchived } from "./archive-markers";
-import { collectionState, refuseChanged, withNotesOf, type CollectionState } from "./collection-state";
+import { collectionState, copyDifferences, refuse, withNotesOf, type CollectionState } from "./collection-state";
 import { applyEdit, blockedTargets, frontmatterDocument, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { asRead, exactData, inexactDecimal, withDigits } from "./exact-integers";
-import { digest } from "./journal";
+import { digest, interruption } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
 import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
@@ -19,6 +19,7 @@ import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./sto
 import type { Severity, ValidationResult } from "./types";
 import { sameData } from "./canonical";
 import { readCollectionModel, validateCollection } from "./validator";
+import { isWork } from "./work-folder";
 import {
   derivedChanges,
   derivedConflicts,
@@ -112,6 +113,7 @@ export interface RetypePlan {
  */
 export function planRetype(collectionRoot: string, schemaDirectory: string, notePath: string, to: string, options: RetypeOptions = {}): RetypePlan {
   const path = logicalPath(notePath);
+  const interrupted = interruption(collectionRoot);
   // Taken before the note is read, so that each later change of the note stops the write.
   const read = digestAt(collectionRoot, path);
   const seen = collectionState(collectionRoot, { notes: false });
@@ -140,6 +142,11 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
+  // The copy that the plan works on does not have the work folder.
+  if (interrupted) {
+    unresolved("ER-14", interrupted);
+    return plan;
+  }
   const target = model.schemas.get(to);
   const { values: given, unclear } = givenValues(options.values, target && noteFieldDefinitions(target));
   plan.unresolved.push(...roundingIssues(given), ...unclearIssues(unclear, model, to));
@@ -400,11 +407,12 @@ function stageAndValidate(
   const stage = mkdtempSync(join(tmpdir(), "typedmark-retype-"));
   try {
     // The model reads no links (CM-547), and Windows asks for a privilege to create one.
-    const filter = (source: string) => !source.split(/[\\/]/u).includes(".git") && !lstatSync(source).isSymbolicLink();
-    cpSync(realpathSync(root), stage, { recursive: true, filter });
+    const real = realpathSync(root);
+    const filter = (source: string) => !source.split(/[\\/]/u).includes(".git") && !lstatSync(source).isSymbolicLink() && !isWork(relative(real, source));
+    cpSync(real, stage, { recursive: true, filter });
     try {
-      // The new text comes from the model, and the rest of the plan from this copy, so nothing may change between the two.
-      refuseChanged(state, collectionState(root));
+      // The new text comes from the model, and the rest of the plan from this copy, so both must be the same collection.
+      refuse(copyDifferences(state, stage, root));
     } catch (error) {
       return unresolved("ER-14", messageOf(error));
     }

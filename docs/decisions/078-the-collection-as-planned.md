@@ -12,10 +12,11 @@ Extends the [safe-writes decision](068-safe-writes.md).
 - **Each plan keeps the state of the collection** (`src/collection-state.ts`): the digest of
   `typedmark.md`, of each Markdown file in the metadata directory, and of each note, and the path
   of each other file. An attachment counts only by its path, because links reach it and no rule
-  reads what is in it. A file that nobody may read counts as such, and does not stop a plan.
+  reads what is in it. A file of the metadata directory that nobody may read counts as such. Only a command that
+  needs it stops.
 - **The plan takes the state before it reads anything else.** A change during the plan is then a
   change after it. The digests of the notes come from the model itself. `retype` plans on a copy,
-  and compares once more after it made that copy.
+  and stops when that copy is not what the model read.
 - **The write compares when it has the lock.** `writeFiles` calls `check` after the work folder
   keeps each other writer out, and before anything changes. Any difference stops the write with
   `ER-14` and the first five paths, and the message says to make the plan again. This applies to
@@ -30,9 +31,13 @@ Extends the [safe-writes decision](068-safe-writes.md).
   the old text back after an error, also over a text that somebody had saved since. It now
   validates the note in memory, and writes through the journal with the same comparison. It still
   writes one note at a time, so a refusal leaves the types that it wrote before.
-- **A work folder gets a moment to change** before it counts as an interrupted write. A writer that
-  starts or ends has one without its name for an instant, and another process then gave the wrong
-  advice to recover.
+- **The lock comes and goes in one step** (`src/work-folder.ts`). A writer prepares the work folder
+  beside its place with its name in it, and a rename makes it the lock. After the write, a rename
+  takes it away. Before, the folder had no name for an instant at the start and the end. Another
+  process then gave the wrong advice to recover, and a recovery at that moment could take the
+  folder of a running write. A recovery now takes the name of the stopped process away first, and
+  puts it back when it is the name of another one. A folder that a stopped process left beside the
+  lock goes with the next write.
 
 ## Cost
 
@@ -50,12 +55,15 @@ write reads each note once more: 0.08 s and 0.8 s. Reading the model takes 1.3 s
 - When another write fails during the plan and puts its files back, the state is the same again.
   The digest of each note shows a text of that time, but not a schema that `update` had replaced.
 - The model reads schemas and property sets through a link on the metadata directory's folders. The
-  state does not follow that link, so a change behind it is not seen. `retype`, `update`, `add`, and
-  `upgrade` do not accept such a collection.
+  state does not follow that link, so a change behind it is not seen. This concerns `create`, `edit`,
+  `rename`, and `suggest-types`, and with a link on `property-sets` also `retype`.
+- When another program holds a file of the work folder at the end of a write, that folder stays. The
+  write is complete, and `update --recover` only removes the folder.
 - On another machine, a write in a synced folder is seen only when its files arrive.
 
 ## Verification
 
+`tests/work-folder.test.ts` has the lock, with writers and a recovery in several processes.
 `tests/collection-state.test.ts` has the three cases of #106, three processes that create notes
 at the same time, and for each writer a change of each kind of file.
 No golden vectors: writer behavior is outside the vector contract, as in

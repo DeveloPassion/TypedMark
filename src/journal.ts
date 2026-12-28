@@ -14,16 +14,12 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { InputError, messageOf, reasonOf } from "./errors";
 import { beforeRecasing, listedName, obstacles, occupied, type Recased } from "./names-on-disk";
+import { interruption, lock, release, retry, takeOver, WORK } from "./work-folder";
 
-/** Holds the new files, the old files, and the journal while a change is written. */
-export const WORK = ".typedmark-update";
-const INTERRUPTED = "An earlier write was interrupted; put the old files back with update <collection> --recover";
-/** In the work folder: the process that writes or recovers. */
-const WRITER = "writer";
+export { interruption, WORK };
 /** In the work folder from the moment that every moved file waits there: a file that is not there has its new place. */
 const PLACING = "placing";
 
@@ -63,16 +59,6 @@ export interface Recovery {
 
 export const digest = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 
-/** Why no write can start now: another one is running, or was interrupted. */
-export function interruption(collectionRoot: string): string | undefined {
-  const work = join(collectionRoot, WORK);
-  if (!settled(work)) return undefined;
-  const pid = running(work);
-  return pid === undefined
-    ? INTERRUPTED
-    : `Another write is running in process ${pid}; wait for it. If that process is something else, remove ${WORK}/${WRITER} and recover`;
-}
-
 const CONFIGURATION = "typedmark.md";
 
 /**
@@ -88,16 +74,9 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
   // A disk that ignores case finds `TypedMark.md` under the name of the format, and a rename onto it would change its name.
   const files = change.files.map((file) => (file.path === CONFIGURATION ? { ...file, path: listedName(at(CONFIGURATION)) ?? CONFIGURATION } : file));
   const content = contentOf(at);
+  // The folder keeps every other writer out, so it comes before the first look at a file.
+  lock(collectionRoot);
   try {
-    // The folder keeps every other writer out, so it comes before the first look at a file.
-    mkdirSync(work);
-  } catch (error) {
-    const reason = messageOf(error);
-    const ended = (error as NodeJS.ErrnoException).code === "EEXIST" ? "Another write ended at this moment. Make the plan again; nothing was written" : reason;
-    throw new InputError(interruption(collectionRoot) ?? ended, {}, { cause: error });
-  }
-  try {
-    claim(work);
     const journal = prepare();
     // Nothing in the collection changes before the journal is complete.
     writeFileSync(join(work, "journal.tmp"), JSON.stringify(journal));
@@ -152,7 +131,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     }
     throw error;
   }
-  clear(work);
+  release(collectionRoot);
   removeEmptied(collectionRoot, [...removed.map(({ path }) => path), ...moved.map(({ from }) => from)]);
 
   /** Look at every file and every place once, and fill the work folder. */
@@ -197,9 +176,7 @@ export function recoverFiles(collectionRoot: string): Recovery {
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
   const content = contentOf(at);
-  if (!settled(work)) throw new InputError("There is no interrupted write to recover");
-  if (running(work) !== undefined) throw new InputError(interruption(collectionRoot)!);
-  claim(work);
+  takeOver(collectionRoot);
   const result: Recovery = { kept: [], missing: [], lost: [] };
   const { kept, missing, lost } = result;
   if (existsSync(join(work, "journal.json"))) {
@@ -293,7 +270,7 @@ export function recoverFiles(collectionRoot: string): Recovery {
     for (const folder of journal.folders) removeFolder(at(folder));
     commit(work);
   }
-  clear(work);
+  release(collectionRoot);
   return result;
 }
 
@@ -317,37 +294,6 @@ function readJournal(work: string): Journal {
   }
 }
 
-const claim = (work: string) => writeFileSync(join(work, WRITER), JSON.stringify({ pid: process.pid, host: hostname() }));
-
-/**
- * Whether a work folder is there. A writer that starts or ends has one without its name for a
- * moment, and that is no interrupted write, so such a folder gets the time to change.
- */
-function settled(work: string): boolean {
-  for (let attempt = 0; existsSync(work); attempt++) {
-    if (attempt === 5 || existsSync(join(work, WRITER)) || existsSync(join(work, "journal.json"))) return true;
-    pause(20 << attempt);
-  }
-  return false;
-}
-
-/** The other process of this machine that uses the work folder now. */
-function running(work: string): number | undefined {
-  try {
-    const { pid, host } = JSON.parse(readFileSync(join(work, WRITER), "utf8")) as { pid: number; host: string };
-    if (host !== hostname() || pid === process.pid) return undefined;
-    try {
-      process.kill(pid, 0);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EPERM") return undefined;
-    }
-    return pid;
-  } catch {
-    // Written by version 0.6.1, or stopped before the first step.
-    return undefined;
-  }
-}
-
 function flush(path: string): void {
   const file = openSync(path, "r+");
   try {
@@ -360,35 +306,7 @@ function flush(path: string): void {
 /** Without its journal the work folder restores nothing, so removing the journal commits the result. */
 const commit = (work: string) => retry(() => rmSync(join(work, "journal.json"), { force: true }));
 
-/** The result is complete here. A work folder that stays blocks the next write, and a recovery then only removes it. */
-function clear(work: string): void {
-  try {
-    // Windows does not remove a read-only file.
-    for (const name of readdirSync(work)) {
-      chmodSync(join(work, name), 0o600);
-      // The name of the writer goes last, so that nobody takes the rest for an interrupted write.
-      if (name !== WRITER) retry(() => rmSync(join(work, name), { recursive: true, force: true }));
-    }
-    retry(() => rmSync(work, { recursive: true, force: true }));
-  } catch {
-    // Another program holds a file in it.
-  }
-}
-
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** Sync tools, editors, and virus scanners hold files for a moment on Windows. */
-function retry(action: () => void): void {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return action();
-    } catch (error) {
-      if (attempt === 5 || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      pause(20 << attempt);
-    }
-  }
-}
-const pause = (milliseconds: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 
 /** Folders that the change emptied go too, up to the collection root. */
 function removeEmptied(root: string, paths: string[]): void {
