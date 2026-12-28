@@ -1,6 +1,6 @@
-import { readCollectionModel } from "./validator";
+import { validatedModel } from "./validator";
 import { SchemaRegistry } from "./schema-registry";
-import { readStableCollection, SnapshotChangedError } from "./snapshot";
+import { SnapshotChangedError } from "./snapshot";
 import { evaluateQuery, parseQuery, QueryError, QUERY_VERSION, type Descriptor, type QueryResult } from "./query-engine";
 export { QueryError, QUERY_VERSION } from "./query-engine";
 export type { QueryResult } from "./query-engine";
@@ -29,10 +29,7 @@ export function readQuery(input: Pick<QueryInput, "query" | "queryVersion">, reg
 export function queryCollection(input: QueryInput): QueryResult {
   const query = readQuery(input, () => new SchemaRegistry(input.schemaDirectory));
   try {
-    const model = readStableCollection(input.collectionRoot, (snapshotRoot, info) =>
-      readCollectionModel({ ...input, collectionRoot: snapshotRoot }, { blockedPaths: info.blockedPaths }),
-    );
-    return evaluateQuery(model, query);
+    return evaluateQuery(validatedModel(input), query);
   } catch (error) {
     if (error instanceof SnapshotChangedError) throw new QueryError("CM-305", error.message);
     throw error;

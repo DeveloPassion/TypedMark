@@ -12,7 +12,7 @@ import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expa
 import type { FieldDefinition } from "./field-values";
 import { collectionState, refuseChanged, withNotesOf, type CollectionState } from "./collection-state";
 import { digest, interruption, message, WORK, writeFiles } from "./journal";
-import { admittedBy, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
+import { admittedBy, bodyLinksOf, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
 import {
   beforeRecasing,
   ignoresCase,
@@ -32,9 +32,8 @@ import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallbac
 import { followsLine04 } from "./specification-lines";
 import { exactData, exactJson, inexactDecimal, withDigits } from "./exact-integers";
 import type { MaterializationRuntime } from "./materialization";
-import { SchemaRegistry } from "./schema-registry";
 import type { ValidationResult } from "./types";
-import { candidateTypes, readCollectionModel, selectNoteType } from "./validator";
+import { candidateTypes, readCollectionModel, reusing, selectNoteType, type Reuse } from "./validator";
 import {
   derivedChanges,
   derivedConflicts,
@@ -605,13 +604,14 @@ function typedValues(model: CollectionModel, note: ManagedNote | undefined, set:
  * Plan an edit, rename, or move with every re-filing and link rewrite it needs
  * (ER-7 to ER-14). Nothing is written; `files` is empty when anything is unresolved.
  */
-export function planEdit(collectionRoot: string, schemaDirectory: string, asked: EditRequest): EditPlan {
+export function planEdit(collectionRoot: string, schemaDirectory: string, asked: EditRequest, reuse: Reuse = {}): EditPlan {
   // Half of an interrupted write is no state to plan on.
   const interrupted = interruption(collectionRoot);
   const { created } = asked;
   // Before the model, so that a change during the reading is one after the plan.
   const seen = created?.state ?? collectionState(collectionRoot, { notes: false });
-  const model = created?.model ?? readCollectionModel({ collectionRoot, schemaDirectory });
+  const kept = reusing(schemaDirectory, reuse);
+  const model = created?.model ?? readCollectionModel({ collectionRoot, schemaDirectory }, kept);
   // The model has normalized paths, and a caller can take a name from the disk.
   const path = logicalPath(asked.path);
   const note = model.notes.find((candidate) => candidate.path === path);
@@ -953,13 +953,14 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     }
     return undefined;
   };
+  const managedNotes = new Map([...model.notes].reverse().map((managed) => [managed.path, managed]));
   for (const candidate of model.documents) {
     const isNew = created !== undefined && candidate.path === request.path;
     const bytes = isNew ? Buffer.from(created.content) : readFileSync(join(collectionRoot, disk.of(candidate.path)));
     const text = bytes.toString("utf8");
     if (candidate.digest !== digest(bytes)) unresolved("ER-14", `${candidate.path} changed while the plan was made; make the plan again`);
     let rewrites = 0;
-    const managedNote = model.notes.find((managed) => managed.path === candidate.path);
+    const managedNote = managedNotes.get(candidate.path);
     const relink = (raw: string, targets?: string[], origin = linking(candidate.path)): string => {
       const link = parseNoteLink(raw);
       if (!link) return raw;
@@ -1080,16 +1081,14 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     // Body links, replaced through their exact source spans from the end.
     const body = text.slice(bodyStart(text));
     let rewrittenBody = body;
-    for (const link of inspectBodyLinks(body).links.reverse()) {
+    for (const link of [...bodyLinksOf({ stored: candidate.stored, body }).links].reverse()) {
       // A link in a body has no field, so the new type does not matter. The re-typed note can have another name now.
       const next = relink(link.source.raw, undefined, request.before ?? earlier);
       if (next !== link.source.raw) rewrittenBody = rewrittenBody.slice(0, link.source.start) + next + rewrittenBody.slice(link.source.end);
     }
     let content = text;
     if (Object.keys(changes).length) {
-      const order = Object.keys(
-        note && candidate.path === request.path ? note.fields : (model.notes.find((managed) => managed.path === candidate.path)?.fields ?? {}),
-      );
+      const order = Object.keys(note && candidate.path === request.path ? note.fields : (managedNote?.fields ?? {}));
       try {
         content = editFrontmatter(text, changes, order);
       } catch (error) {
@@ -1133,13 +1132,13 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         plan.notRewritten.push(mapped(path));
     }
   plan.notRewritten.sort();
-  if (!plan.unresolved.length) refresh(plan, model, request, collectionRoot, schemaDirectory);
+  if (!plan.unresolved.length) refresh(plan, model, request, collectionRoot, schemaDirectory, kept);
   // The change of the other side can also break a rule that only a whole validation knows, such as a condition (ER-26).
   // A creation is judged on each new error, wherever it is (ER-34).
   if ((created || inverse?.changes.size) && !plan.unresolved.length) {
     const restored = !created && note!.values.deleted === true;
     if (created && plan.files.length === 1 && plan.files[0]!.content === created.content) plan.after ??= model.report.results;
-    plan.after ??= readCollectionModel({ collectionRoot, schemaDirectory }, { planned: plannedFiles(plan) }).report.results;
+    plan.after ??= readCollectionModel({ collectionRoot, schemaDirectory }, { ...kept, planned: plannedFiles(plan) }).report.results;
     // An expansion that is still out of date never stops a write (ER-47).
     for (const { path, rule_id, code, severity, expansion, message: text } of addedFindings(plan.before, plan.after, plan.moves))
       if ((created || path !== request.path) && severity === "error" && code !== "expansion_drift" && !(restored && code === "inverse_mismatch"))
@@ -1157,7 +1156,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
  * Bring the expansions that the plan makes stale up to date, as a part of the plan (ER-47), and name the links that
  * reach another note. A collection without an expansion that can change is not read again.
  */
-function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, collectionRoot: string, schemaDirectory: string): void {
+function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, collectionRoot: string, schemaDirectory: string, reuse: Reuse): void {
   // A re-typed note is in the model already, so its change is no file of the plan.
   const changed = request.before ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
   const { created } = request;
@@ -1167,7 +1166,6 @@ function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, c
   const origins = new Map(plan.moves.map(({ from, to }) => [to, from]));
   const targets = new Map(plan.moves.map(({ from, to }) => [from, to]));
   const before = request.before ?? created?.before ?? model;
-  const registry = new SchemaRegistry(schemaDirectory);
   const planned = new Map(plan.files.map((file) => [file.path, file]));
   const { files, after, refreshed, notEvaluated, unfilled } = refreshExpansions({
     before: before.expansions ?? [],
@@ -1181,7 +1179,7 @@ function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, c
     read: (files) =>
       readCollectionModel(
         { collectionRoot, schemaDirectory },
-        { planned: plannedFiles({ ...plan, files: [...files].map(([path, content]) => ({ path, content })) }), fill: created?.fill, registry },
+        { planned: plannedFiles({ ...plan, files: [...files].map(([path, content]) => ({ path, content })) }), fill: created?.fill, ...reuse },
       ),
   });
   for (const [path, content] of files) {

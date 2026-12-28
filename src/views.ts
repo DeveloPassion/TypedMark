@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
+import type { CollectionFiles } from "./collection-files";
 import { frontmatterFailureRule, parseMarkdown } from "./frontmatter";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import {
@@ -50,7 +50,7 @@ export function newerQuery(query: unknown): boolean {
   return isSpecificationVersion(version) && !isImplementedVersion(version);
 }
 
-export function validateViews(root: string, metadata: string, model: CollectionModel, registry: SchemaRegistry): ViewValidation {
+export function validateViews(files: CollectionFiles, metadata: string, model: CollectionModel, registry: SchemaRegistry): ViewValidation {
   const outcome: ViewValidation = { results: [], blocked: new Map(), incomplete: false, sources: new Map() };
   const required = model.report.required_extensions;
   const evaluated = model.report.evaluated_extensions;
@@ -65,20 +65,20 @@ export function validateViews(root: string, metadata: string, model: CollectionM
     for (const extension of ["typedmark:queries", "typedmark:views"]) if (evaluated[extension]) outcome.blocked.set(extension, reason);
   };
   const read = (directory: "datasets" | "views", identity: "dataset" | "view"): Artifact[] => {
-    const parent = join(root, metadata, directory);
-    if (!existsSync(parent) || !lstatSync(parent).isDirectory()) return [];
+    const parent = `${metadata}/${directory}`;
+    if (files.kind(parent) !== "folder") return [];
     const artifacts: Artifact[] = [];
-    for (const entry of readdirSync(parent, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+    for (const entry of files.list(parent)) {
+      if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
       hasOwnedArtifacts = true;
-      const path = `${metadata}/${directory}/${entry.name}`;
+      const path = `${parent}/${entry.name}`;
       const id = basename(entry.name, ".md");
       const unavailable = new QueryError("CM-421", "Artifact could not be interpreted");
       const source: TabularSource = { path, version: "", error: unavailable, contractError: unavailable };
       outcome.sources.set(`${identity}:${id}`, source);
       const context = /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) ? { [identity]: id } : {};
       try {
-        const parsed = parseMarkdown(readFileSync(join(parent, entry.name)));
+        const parsed = parseMarkdown(files.read(path));
         const data = parsed.data as Data;
         const version = data.specification_version;
         source.version = String(version);

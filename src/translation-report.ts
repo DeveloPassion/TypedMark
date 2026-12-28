@@ -6,7 +6,7 @@ import { parseMarkdown } from "./frontmatter";
 import { namesOnDisk } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
 import { lookupTags, TRANSLATIONS, translator, trimmed, type Translation } from "./translations";
-import { readCollectionModel } from "./validator";
+import { readCollectionModel, type Reuse } from "./validator";
 
 type Data = Record<string, any>;
 
@@ -33,8 +33,8 @@ export function usableTranslations(model: CollectionModel): { artifacts: Transla
 }
 
 /** What a translation file of one language still needs, and what it no longer needs. */
-export function reportTranslations(collectionRoot: string, schemaDirectory: string, language: string): TranslationReport {
-  const model = readCollectionModel({ collectionRoot, schemaDirectory });
+export function reportTranslations(collectionRoot: string, schemaDirectory: string, language: string, reuse: Reuse = {}): TranslationReport {
+  const model = readCollectionModel({ collectionRoot, schemaDirectory }, reuse);
   refuseConfiguration(model);
   const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
   const metadata = namesOnDisk(collectionRoot).forms(declared, "folder")[0]!;

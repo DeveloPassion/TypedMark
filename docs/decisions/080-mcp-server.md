@@ -88,14 +88,15 @@ with the functions of the [read-commands decision](077-read-commands.md).
 
 ## Limits
 
-- Each `execute` that needs the collection reads all of it. On 2,000 notes, a read or a plan took about 2.5
-  seconds on a Windows machine, and `retype` about 6.5, because it validates a copy of the collection. Code
-  without an operation took less than 20 milliseconds. #98 can keep the collection between calls.
+- Each `execute` that needs the collection reads all files, and parses only the notes that changed
+  ([decision 081](081-open-collection.md)). On 2,000 notes, a read takes about 0.2 seconds on a Windows machine, and a plan
+  of an edit about 0.6. `retype` takes longer, because it validates a copy of the collection. Code
+  without an operation took less than 20 milliseconds.
 - `apply` refuses after any change of the collection since the plan, as `--write` does
   ([decision 078](078-the-collection-as-planned.md)). While somebody works in the collection, a plan that waits
   long is refused. A plan and its `apply` in one code have the smallest risk of that.
 - The JSON Schemas of TypedMark are read once, at the start. After a change of that folder, the server has to
-  start again. The planners, `view`, `translations`, and `suggestTypes` read them each time.
+  start again.
 - A single operation has no time limit. A regular expression in a query can take very long, as in the
   CLI, and the server answers nothing in that time.
 - An operation runs to its end also when the client gave up waiting. A client that lost an answer has
@@ -103,8 +104,8 @@ with the functions of the [read-commands decision](077-read-commands.md).
 - When the server is killed, an idle sandbox ends with it. On Windows, one that runs code ends with it too. On Linux, a
   loop ends at its time limit, and an endless call such as `indexOf` on a huge object goes on until somebody ends
   the process. When the server ends by itself, it always ends the sandbox.
-- A server that is killed in the middle of an operation can leave a copy of the notes in the temporary folder of the
-  system, in `typedmark-query-snapshot-*` or `typedmark-retype-*`. Nothing removes it later.
+- A server that is killed in the middle of a `retype` can leave a copy of the notes in the temporary folder of the
+  system, in `typedmark-retype-*`. Nothing removes it later.
 - A promise with a name that the code never waits for, such as `const p = change()`, can still fail without a word.
   So can the one of `void change()`, and one that a callback which is not `async` returns to `forEach`.
 - `query` and `view` round an integer above 2^53, also for a comparison. A query compares with the default of a field,

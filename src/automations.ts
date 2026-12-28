@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
+import type { CollectionFiles } from "./collection-files";
 import { FrontmatterError, frontmatterFailureRule, parseMarkdown } from "./frontmatter";
 import { ORDERING_OPERATORS, validateAutomationRule } from "./automation-rules";
 import { QueryError } from "./query-engine";
@@ -55,7 +55,7 @@ function projectKnownStructure(data: Data, unknown: (path: string) => void) {
     });
 }
 
-export function validateAutomations(root: string, metadata: string, model: CollectionModel, registry: SchemaRegistry) {
+export function validateAutomations(files: CollectionFiles, metadata: string, model: CollectionModel, registry: SchemaRegistry) {
   const results: ValidationResult[] = [];
   let incomplete = false;
   let blocked = false;
@@ -63,16 +63,16 @@ export function validateAutomations(root: string, metadata: string, model: Colle
     const severity = model.config.validation_defaults?.[code] ?? "error";
     if (severity !== "off") results.push({ code, severity, path, rule_id, message, ...context });
   };
-  const directory = join(root, metadata, "automations");
-  if (!existsSync(directory) || !lstatSync(directory).isDirectory()) return { results, incomplete, blocked };
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-    const path = `${metadata}/automations/${entry.name}`;
+  const directory = `${metadata}/automations`;
+  if (files.kind(directory) !== "folder") return { results, incomplete, blocked };
+  for (const entry of files.list(directory)) {
+    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
+    const path = `${directory}/${entry.name}`;
     if (!model.report.required_extensions["typedmark:automation"])
       finding("invalid_extension_declaration", path, "EXT-16", "Automation artifact requires typedmark:automation", { extension: "typedmark:automation" });
     if (!model.report.evaluated_extensions["typedmark:automation"]) continue;
     try {
-      const parsed = parseMarkdown(readFileSync(join(directory, entry.name)));
+      const parsed = parseMarkdown(files.read(path));
       const data = parsed.data;
       const version = data.specification_version;
       const bestEffort = isBestEffortVersion(version);

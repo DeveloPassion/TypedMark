@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { diskFiles } from "../src/collection-files";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
 import { exportCollectionEffectiveSchema } from "../src/effective-schema";
@@ -44,7 +45,8 @@ function collection(files: Record<string, string> = {}, extensions = `${EXTENSIO
 }
 const validate = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory });
 const findings = (root: string) => validate(root).results.map(({ rule_id, path }) => `${rule_id} ${path.replace(`${TRANSLATIONS}/`, "")}`);
-const artifacts = (root: string) => readTranslations(root, ".typedmark", new SchemaRegistry(schemaDirectory)).artifacts.map(({ translation }) => translation);
+const artifacts = (root: string) =>
+  readTranslations(diskFiles(root), ".typedmark", new SchemaRegistry(schemaDirectory)).artifacts.map(({ translation }) => translation);
 const french = artifact("garden-fr", "fr", [
   ["Task", "Tâche"],
   ["board", "Tableau"],

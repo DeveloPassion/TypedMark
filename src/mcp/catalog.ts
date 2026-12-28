@@ -8,18 +8,17 @@ import { applyEdit, planEdit, type EditPlan, type EditRequest } from "../edits";
 import { exportEffectiveSchema } from "../effective-schema";
 import { InputError, reasonOf } from "../errors";
 import { sharedNotes } from "../names-on-disk";
+import type { OpenCollection } from "../open-collection";
 import { presentView } from "../present";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "../read";
 import { applyRetype, planRetype } from "../retype";
-import type { SchemaRegistry } from "../schema-registry";
 import { SnapshotChangedError } from "../snapshot";
 import { followsLine02 } from "../specification-lines";
 import { suggestTypes } from "../suggest-types";
 import { reportTranslations } from "../translation-report";
 import { LANGUAGE_TAG } from "../translations";
-import { validatedModel } from "../validator";
 import { interruption } from "../work-folder";
 import { signatureOf, type Signature } from "./arguments";
 import { diffOf } from "./diff";
@@ -32,8 +31,8 @@ import { diffOf } from "./diff";
 export interface ServedCollection {
   collectionRoot: string;
   schemaDirectory: string;
-  /** The compiled schemas of that folder. Compiling them takes longer than reading a small collection. */
-  registry: SchemaRegistry;
+  /** What the server keeps between two calls: the compiled schemas, the last model, and the work on each note. */
+  open: OpenCollection;
   /** Whether the person who started the server allows writes. */
   writes: boolean;
 }
@@ -108,8 +107,8 @@ export class Session {
 
   /** The collection with its report, read once. It is the model behind `validate`, `describe`, `read`, `query`, and `effective-schema` of the CLI. */
   model(): CollectionModel {
-    const { collectionRoot, schemaDirectory, registry } = this.collection;
-    return (this.#model ??= validatedModel({ collectionRoot, schemaDirectory }, registry));
+    const { collectionRoot, open } = this.collection;
+    return (this.#model ??= open.load(collectionRoot).model());
   }
 
   /**
@@ -167,9 +166,9 @@ const slashed = (paths: string[] = []) => paths.map(slash);
 
 /** The plan of an edit or a rename, with the same data as the CLI prints. */
 function edited(session: Session, operation: string, request: EditRequest, fields: string[]): Answer {
-  const { collectionRoot, schemaDirectory } = session.collection;
-  const plan = planEdit(collectionRoot, schemaDirectory, request);
-  const findings = findingsOfEdit(collectionRoot, schemaDirectory, request.path, plan, fields);
+  const { collectionRoot, schemaDirectory, open } = session.collection;
+  const plan = planEdit(collectionRoot, schemaDirectory, request, open.reuse);
+  const findings = findingsOfEdit(collectionRoot, schemaDirectory, request.path, plan, fields, false, open.reuse);
   const { files, read, state, before, after, ...summary } = plan;
   const path = plan.moves[0]?.to ?? request.path;
   return session.planned(operation, { ...summary, ...(findings ? { findings } : {}) }, { path, edit: plan, write: () => applyEdit(collectionRoot, plan) });
@@ -374,7 +373,7 @@ ${REASONS}`,
 }, "0.1.0");
 return rows;`,
     run: (session, { query, version }) => {
-      const descriptor = readQuery({ queryVersion: version, query }, () => session.collection.registry);
+      const descriptor = readQuery({ queryVersion: version, query }, () => session.collection.open.reuse.registry);
       try {
         return evaluateQuery(session.model(), descriptor);
       } catch (error) {
@@ -407,7 +406,14 @@ ${REASONS}`,
     example: `${SAMPLE}const { layout, rows = [] } = typedmark.view("open");\nreturn { layout, paths: rows.map(({ path }) => path) };`,
     run: ({ collection }, { view, language }) => {
       const notices: string[] = [];
-      const presentation = presentView(collection.collectionRoot, collection.schemaDirectory, view, languageOf(language), (notice) => notices.push(notice));
+      const presentation = presentView(
+        collection.collectionRoot,
+        collection.schemaDirectory,
+        view,
+        languageOf(language),
+        (notice) => notices.push(notice),
+        collection.open.reuse,
+      );
       return notices.length ? { ...presentation, notices } : presentation;
     },
   },
@@ -423,7 +429,8 @@ ${REASONS}`,
   problems: Array<{ path: string; rule_id: string; message: string }>;
 }`,
     example: 'return typedmark.translations("fr").missing.map(({ text }) => text).slice(0, 20);',
-    run: ({ collection }, { language }) => reportTranslations(collection.collectionRoot, collection.schemaDirectory, languageOf(language)!),
+    run: ({ collection }, { language }) =>
+      reportTranslations(collection.collectionRoot, collection.schemaDirectory, languageOf(language)!, collection.open.reuse),
   },
   {
     name: "suggestTypes",
@@ -437,7 +444,7 @@ ${REASONS}`,
   candidates: Array<{ type: string; score: number; reasons: string[] }>;
 }`,
     example: 'return typedmark.suggestTypes().filter(({ confidence }) => confidence !== "low").map(({ path, candidates }) => [path, candidates[0].type]);',
-    run: ({ collection }) => suggestTypes(collection.collectionRoot, collection.schemaDirectory),
+    run: ({ collection }) => suggestTypes(collection.collectionRoot, collection.schemaDirectory, collection.open.reuse),
   },
   {
     name: "create",
@@ -463,7 +470,7 @@ interface CreatePlan extends Partial<Changes>, Plan {
 return { path: plan.path, needs: plan.needs, unresolved: plan.unresolved, plan: plan.plan };`,
     run: (session, { type, values, name }) => {
       const { collectionRoot, schemaDirectory } = session.collection;
-      const plan = planCreate(collectionRoot, schemaDirectory, { noteType: type, values, name });
+      const plan = planCreate(collectionRoot, schemaDirectory, { noteType: type, values, name }, session.collection.open.reuse);
       const { edit, findings, unresolved, ...summary } = plan;
       const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind } = edit ?? {};
       const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind };
@@ -543,7 +550,7 @@ return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolve
       const { collectionRoot, schemaDirectory } = session.collection;
       // This planner looks at the file before it knows whether the path is a note, and `..` could leave the collection.
       if (/\0|(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(path)) throw new InputError(`${JSON.stringify(path)} is no path of a note in the collection`);
-      const plan = planRetype(collectionRoot, schemaDirectory, path, to, { map, values, accept: slashed(accept) });
+      const plan = planRetype(collectionRoot, schemaDirectory, path, to, { map, values, accept: slashed(accept) }, session.collection.open.reuse);
       const { content, edit, ...summary } = plan;
       return session.planned("retype", summary, { path: plan.targetPath, edit, write: () => applyRetype(collectionRoot, plan) });
     },

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlink
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { diskFiles } from "../src/collection-files";
 import { parseMarkdown } from "../src/frontmatter";
 import { analyzeQuery, parseQuery } from "../src/query-engine";
 import { SchemaRegistry } from "../src/schema-registry";
@@ -327,7 +328,7 @@ test("static query and view analysis never read note inventories or manufacture 
   const contract = analyzeQuery(model, parseQuery(query, registry));
   expect(contract.evaluation).toBe("complete");
   expect([...contract.columns.keys()]).toEqual(["path", "priority"]);
-  const views = validateViews(root, ".typedmark", model, registry);
+  const views = validateViews(diskFiles(root), ".typedmark", model, registry);
   expect(views.results).toEqual([]);
   for (const source of views.sources.values()) {
     expect(source.contract?.evaluation).toBe("complete");

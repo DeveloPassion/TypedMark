@@ -6,6 +6,7 @@ import { matchesNoteType, type SchemaIssue } from "./reuse";
 import { markdownBlockSources, type MarkdownBlockSource } from "./markdown-block-sources";
 import { markdownLinkDestination } from "./markdown-link-destination";
 import { hasUriScheme, isUriReference } from "./uri-syntax";
+import { ofBody } from "./note-cache";
 import { createNoteLinkLexer, type NoteLinkLexer } from "./markdown-inline-lexer";
 import { RELATIONSHIP_KINDS, type RelationshipKind } from "./types";
 
@@ -265,6 +266,7 @@ type Resolution = { kind: "note" | "asset"; path: string } | { kind: "unresolved
 interface LinkIndex {
   size: string;
   paths: Set<string>;
+  managed: Set<string>;
   documentNames: Map<string, string[]>;
   noteNames: Map<string, ManagedNote[]>;
   ids: Map<string, ManagedNote[]>;
@@ -284,6 +286,7 @@ function linkIndex(model: CollectionModel): LinkIndex {
   const index: LinkIndex = {
     size,
     paths: new Set(),
+    managed: new Set(),
     documentNames: new Map(),
     noteNames: new Map(),
     ids: new Map(),
@@ -295,6 +298,7 @@ function linkIndex(model: CollectionModel): LinkIndex {
     push(index.documentNames, posix.basename(document.path, ".md"), document.path);
   }
   for (const note of model.notes) {
+    index.managed.add(note.path);
     push(index.noteNames, posix.basename(note.path, ".md"), note);
     if (typeof note.stored.id === "string") push(index.ids, note.stored.id.normalize("NFC"), note);
     if (Array.isArray(note.stored.aliases)) {
@@ -362,6 +366,9 @@ export function resolveNoteLink(
     (target.includes(".") ? choose(index.assetNames.get(target) ?? [], "asset") : undefined) ?? { kind: "unresolved" }
   );
 }
+
+/** The links in the body of a note that was read. The answer is kept, so nobody may change it. */
+export const bodyLinksOf = ofBody(inspectBodyLinks);
 
 export interface RelationshipGraph {
   targets: Map<string, Record<RelationshipKind, Set<string>>>;
@@ -479,7 +486,7 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
         definition.relationship_kind,
       );
     }
-    const body = inspectBodyLinks(note.body);
+    const body = bodyLinksOf(note);
     for (const failure of body.failures) recordFailure(failure.error);
     for (const link of body.links) attempt(() => record(link, "related_to"));
   }
@@ -506,7 +513,7 @@ export function linkedNotePath(model: CollectionModel, source: LinkingNote) {
     const targets = Object.hasOwn(source.stored, field) && Object.hasOwn(source.fields, field) ? source.fields[field]!.targets : undefined;
     try {
       const resolution = resolveNoteLink(link, source.path, model, admittedBy(model, targets));
-      return resolution.kind === "note" && model.notes.some((note) => note.path === resolution.path) ? resolution.path : undefined;
+      return resolution.kind === "note" && linkIndex(model).managed.has(resolution.path) ? resolution.path : undefined;
     } catch {
       return undefined;
     }

@@ -6,7 +6,7 @@ import { checkMigrationReadiness, instantiateSystem } from "./system";
 import { composeSystems, CompositionError } from "./compose";
 import { sharedNotes } from "./names-on-disk";
 import { followsLine02, isImplementedVersion } from "./specification-lines";
-import { validatedModel } from "./validator";
+import { reusing, validatedModel } from "./validator";
 import { queryCollection } from "./query";
 import { readJson } from "./utf8";
 import { InputError, messageOf, reasonOf } from "./errors";
@@ -232,7 +232,9 @@ async function main(): Promise<void> {
       const { values, unclear } = given(fields, only);
       return { values: { ...values, ...unset }, unclear };
     };
-    const plan = planEdit(collectionAt(target), schemas(), { path: first, set, renameTo: second, onlyNote: has("--only-note") });
+    const [root, directory] = [collectionAt(target), schemas()];
+    const kept = reusing(directory);
+    const plan = planEdit(root, directory, { path: first, set, renameTo: second, onlyNote: has("--only-note") }, kept);
     const write = has("--write") && !plan.unresolved.length;
     if (write) applyEdit(resolve(target), plan);
     // What the change makes worse. It does not stop the write: a repair can need several edits.
@@ -243,6 +245,7 @@ async function main(): Promise<void> {
       plan,
       [...all("--unset"), ...pairs("--set").map(([field]) => field)],
       write,
+      kept,
     );
     const { files, read, state, before, after, ...summary } = plan;
     console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));

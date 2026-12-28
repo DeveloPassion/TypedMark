@@ -3,12 +3,15 @@ import { regionDigest, classifyRegion } from "./template-drift";
 import type { CollectionModel, CollectionNote } from "./collection-model";
 import type { ExpansionTemplate } from "./expansions";
 import type { ValueFailure } from "./field-values";
+import { ofBody } from "./note-cache";
 import type { SchemaRegistry } from "./schema-registry";
 import { isImplementedLine, isImplementedVersion } from "./specification-lines";
 import type { ValidationResult } from "./types";
 
 type Data = Record<string, any>;
 const isObject = (value: unknown): value is Data => !!value && typeof value === "object" && !Array.isArray(value);
+const templateRegionsOf = ofBody((body) => parseBodyRegions(body, "template-region"));
+const expansionRangesOf = ofBody((body) => parseBodyRegions(body, "expansion").ranges);
 const slug = (value: unknown): value is string => typeof value === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
 
 function crossingIndex(ranges: RegionRange[]) {
@@ -66,7 +69,7 @@ export function validateTemplateTracking(model: CollectionModel, registry: Schem
     }
   };
   const inspect = (document: CollectionNote, version: string, template = false) => {
-    const parsed = parseBodyRegions(document.body, "template-region");
+    const parsed = templateRegionsOf(document);
     const enrolled = Object.hasOwn(document.stored, "template_regions");
     declaration(document, parsed.used || enrolled);
     const regions = new Map<string, string>();
@@ -85,7 +88,7 @@ export function validateTemplateTracking(model: CollectionModel, registry: Schem
     // only suppress classification for that identifier.
     let valid = !parsed.failures.some((failure) => !failure.id);
     for (const failure of parsed.failures) finding(document.path, failure.rule, failure.message, failure.id);
-    const crossing = crossingIndex(parseBodyRegions(document.body, "expansion").ranges);
+    const crossing = crossingIndex(expansionRangesOf(document));
     for (const region of parsed.regions) {
       const descriptor = structuredClone(region.descriptor) as Data;
       if (!isImplementedVersion(version))

@@ -2,7 +2,7 @@ import type { PlannedFiles } from "./collection-model";
 import type { EditPlan } from "./edits";
 import { logicalPath } from "./names-on-disk";
 import type { Severity, ValidationResult } from "./types";
-import { readCollectionModel } from "./validator";
+import { readCollectionModel, type Reuse } from "./validator";
 
 export interface AddedFinding {
   /** The path of the note after the change. */
@@ -79,6 +79,7 @@ export function findingsOfEdit(
   plan: EditPlan,
   set: readonly string[] = [],
   written = false,
+  reuse: Reuse = {},
 ): AddedFinding[] | undefined {
   if (plan.unresolved.length || !plan.before) return undefined;
   const note = logicalPath(notePath);
@@ -86,7 +87,9 @@ export function findingsOfEdit(
   let after: ValidationResult[];
   try {
     const known = written ? undefined : plan.after;
-    after = visible(known ?? readCollectionModel({ collectionRoot, schemaDirectory }, written ? {} : { planned: plannedFiles(plan) }).report.results);
+    after = visible(
+      known ?? readCollectionModel({ collectionRoot, schemaDirectory }, written ? reuse : { ...reuse, planned: plannedFiles(plan) }).report.results,
+    );
   } catch {
     return undefined;
   }

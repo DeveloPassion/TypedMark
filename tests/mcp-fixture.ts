@@ -5,6 +5,7 @@ import { stringify } from "yaml";
 import type { Written } from "../src/mcp/catalog";
 import { LIMITS, Sandbox, type CodeError, type Limits } from "../src/mcp/sandbox";
 import { toolsOf } from "../src/mcp/tools";
+import { OpenCollection } from "../src/open-collection";
 import { SchemaRegistry } from "../src/schema-registry";
 
 export const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -85,7 +86,7 @@ export function served(collectionRoot: string, { writes = false, ...limits }: { 
   const sandbox = new Sandbox({ ...LIMITS, ...limits });
   sandboxes.push(sandbox);
   const logged: string[] = [];
-  const [search, execute] = toolsOf({ collectionRoot, schemaDirectory, registry, writes }, sandbox, (text) => logged.push(text));
+  const [search, execute] = toolsOf({ collectionRoot, schemaDirectory, open: new OpenCollection(registry), writes }, sandbox, (text) => logged.push(text));
   const never = new AbortController().signal;
   return {
     logged,

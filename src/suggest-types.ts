@@ -8,7 +8,7 @@ import { EditError } from "./edits";
 import { collectionState, refuseChanged } from "./collection-state";
 import { digest, interruption, writeFiles } from "./journal";
 import { namesOnDisk } from "./names-on-disk";
-import { readCollectionModel } from "./validator";
+import { readCollectionModel, type Reuse } from "./validator";
 
 type Data = Record<string, unknown>;
 export type Confidence = "high" | "medium" | "low";
@@ -36,8 +36,8 @@ const MEDIUM = 0.4;
  * Suggestions are advice, never conformance: the specification stays
  * deterministic through note-type mappings, and nothing is written here.
  */
-export function suggestTypes(collectionRoot: string, schemaDirectory: string): TypeSuggestion[] {
-  const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" });
+export function suggestTypes(collectionRoot: string, schemaDirectory: string, reuse: Reuse = {}): TypeSuggestion[] {
+  const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, reuse);
   refuseConfiguration(model);
   const managed = new Set(model.notes.map((note) => note.path));
   const timezone = String(model.config.timezone ?? "UTC");

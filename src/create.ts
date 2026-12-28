@@ -1,3 +1,4 @@
+import { diskFiles } from "./collection-files";
 import { addedFindings, findingsOfEdit, type AddedFinding } from "./added-findings";
 import { configurationIssues, type CollectionModel, type PlannedFiles } from "./collection-model";
 import { collectionState, withNotesOf } from "./collection-state";
@@ -15,13 +16,12 @@ import { ignoresCase, namesOnDisk, sharedNotes } from "./names-on-disk";
 import { linkedNotePath, parseNoteLink, storedLinks } from "./note-links";
 import { isRelative, startsOf } from "./relative-links";
 import { followsLine04 } from "./specification-lines";
-import { SchemaRegistry } from "./schema-registry";
 import { eolOf, regionReceipts, withHeadings } from "./starter-body";
 import { resolveStoragePath, storageFields, titleFallback, validateStorageDefinition, type StorageDefinition, type StoragePatterns } from "./storage";
 import { serializeMarkdown } from "./system";
 import { deriveStarter, resolveTemplate } from "./templates";
 import type { ValidationResult } from "./types";
-import { noteFieldDefinitions, readCollectionModel } from "./validator";
+import { noteFieldDefinitions, readCollectionModel, reusing, type Reuse } from "./validator";
 import { cycleIssues, derivedChanges, derivedConflicts, givenValues, isDerived, unclearIssues, type GivenValues } from "./writer-values";
 
 type Data = Record<string, any>;
@@ -75,7 +75,7 @@ const concrete = (value: unknown) => value !== undefined && value !== null;
  * Plan one new note, with every change that it brings to other notes (ER-28 to ER-34). Nothing
  * is written. A plan that cannot be written says why, and `needs` says what to give next time.
  */
-export function planCreate(collectionRoot: string, schemaDirectory: string, request: CreateRequest): CreatePlan {
+export function planCreate(collectionRoot: string, schemaDirectory: string, request: CreateRequest, reuse: Reuse = {}): CreatePlan {
   const { noteType, name } = request;
   const plan: CreatePlan = { noteType, needs: { fields: [] }, findings: [], unresolved: [] };
   const refuse = (...issues: EditIssue[]) => {
@@ -84,9 +84,9 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   };
   const interrupted = interruption(collectionRoot);
   if (interrupted) return refuse({ rule: "ER-14", message: interrupted });
-  const registry = new SchemaRegistry(schemaDirectory);
+  const kept = reusing(schemaDirectory, reuse);
   const seen = collectionState(collectionRoot, { notes: false });
-  const before = readCollectionModel({ collectionRoot, schemaDirectory }, { registry });
+  const before = readCollectionModel({ collectionRoot, schemaDirectory }, kept);
   const state = withNotesOf(seen, before);
   const type = before.schemas.get(noteType);
   const declared = type && (noteFieldDefinitions(type) as Fields);
@@ -116,7 +116,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const runtime: MaterializationRuntime = { instant: () => instant, uuid };
 
   const metadata = typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark";
-  const template = resolveTemplate(collectionRoot, disk.forms(metadata, "folder")[0]!, noteType, schema);
+  const template = resolveTemplate(diskFiles(collectionRoot), disk.forms(metadata, "folder")[0]!, noteType, schema);
   if (template.kind === "invalid") return refuse({ rule: template.rule, message: template.message });
   const document = template.kind === "file" ? template.document : undefined;
   const exact = document?.frontmatter ? { ...document, data: (exactData(document.frontmatter) ?? {}) as Data } : document;
@@ -211,7 +211,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   /** The collection with the note, as it would be on the disk. */
   const read = (draft: Draft, path: string): CollectionModel => {
     const planned: PlannedFiles = { content: new Map([[path, Buffer.from(contentOf(draft))]]), removed: new Set(), moved: new Map(), folders: [] };
-    return readCollectionModel({ collectionRoot, schemaDirectory }, { planned, fill: { path, instant }, registry });
+    return readCollectionModel({ collectionRoot, schemaDirectory }, { planned, fill: { path, instant }, ...kept });
   };
   /** Errors of the note itself, as far as the caller can do something about them. */
   const errorsOf = (model: CollectionModel, path: string) =>
@@ -256,7 +256,12 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   plan.content = contentOf(draft);
   if (taken) refuse(taken);
   for (const issue of derivedConflicts(fields, asRead(given) as Data, draft.values, timezone)) refuse(issue);
-  const edit = planEdit(collectionRoot, schemaDirectory, { path, runtime, created: { content: plan.content, before, state, model, fill: { path, instant } } });
+  const edit = planEdit(
+    collectionRoot,
+    schemaDirectory,
+    { path, runtime, created: { content: plan.content, before, state, model, fill: { path, instant } } },
+    kept,
+  );
   refuse(...edit.unresolved);
   if (plan.unresolved.length) {
     const errors = errorsOf(model, path);
@@ -271,7 +276,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   if (missing.size || plan.unresolved.length) return incomplete(draft);
   plan.edit = edit;
   plan.content = edit.files.find((file) => file.path === path)!.content;
-  plan.findings = findingsOfEdit(collectionRoot, schemaDirectory, path, edit, Object.keys(given)) ?? [];
+  plan.findings = findingsOfEdit(collectionRoot, schemaDirectory, path, edit, Object.keys(given), false, kept) ?? [];
   plan.needs.fields = needsOf(draft);
   return plan;
 

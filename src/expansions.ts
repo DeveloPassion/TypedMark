@@ -2,6 +2,7 @@ import type { CollectionModel, CollectionNote, ExpansionFill, ExpansionState } f
 import { parseExpansions, type ExpansionMarker } from "./expansion-markers";
 import { compileExpression, evaluateExpression, ExpressionError } from "./expressions";
 import { expansionSources, ExpansionError, validatePendingSource, validateSourceContract } from "./expansion-sources";
+import { ofBody } from "./note-cache";
 import { NoteLinkError } from "./note-links";
 import { QueryError } from "./query-engine";
 import type { SchemaRegistry } from "./schema-registry";
@@ -16,6 +17,8 @@ export interface ExpansionTemplate extends CollectionNote {
   available?: boolean;
   canonical?: boolean;
 }
+const expansionsOf = ofBody(parseExpansions);
+
 /**
  * Check every expansion, and give the state of each one that has a current text. Only a writer
  * has a note to fill: a validation reads no clock (MN-297).
@@ -43,7 +46,7 @@ export function validateExpansions(
     const candidate = note?.noteType ?? (document.candidates?.length === 1 ? document.candidates[0] : undefined);
     const schema = candidate ? model.schemas.get(candidate) : undefined;
     const version = template?.version ?? (schema && !schema.abstract ? schema.specification_version : model.config.specification_version);
-    const parsed = parseExpansions(document.body);
+    const parsed = expansionsOf(document);
     if (!parsed.used) continue;
     const requireDeclaration = (extension: string) => {
       if (!model.report.required_extensions[extension])

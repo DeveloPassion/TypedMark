@@ -1,3 +1,4 @@
+import { diskFiles } from "./collection-files";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import { InputError } from "./errors";
@@ -87,7 +88,7 @@ export function prepareStarters(
     if (Object.hasOwn(entry, "values") && !isMapping(entry.values)) throw new MaterializationError("SCE-128", "Scaffold values must be a mapping");
     const schema = model.schemas.get(entry.note_type)!;
     const selected = resolveTemplate(
-      input.root,
+      diskFiles(input.root),
       input.metadataDirectory,
       entry.note_type,
       schema,

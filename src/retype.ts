@@ -20,7 +20,7 @@ import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./storage";
 import type { Severity, ValidationResult } from "./types";
 import { sameData } from "./canonical";
-import { readCollectionModel, validateCollection } from "./validator";
+import { readCollectionModel, reusing, validatedModel, type Reuse } from "./validator";
 import { isWork } from "./work-folder";
 import {
   derivedChanges,
@@ -113,13 +113,21 @@ export interface RetypePlan {
  * information (Note Re-typing, RT-1..RT-20). The plan is validated on a staged
  * copy of the collection; nothing is written here.
  */
-export function planRetype(collectionRoot: string, schemaDirectory: string, notePath: string, to: string, options: RetypeOptions = {}): RetypePlan {
+export function planRetype(
+  collectionRoot: string,
+  schemaDirectory: string,
+  notePath: string,
+  to: string,
+  options: RetypeOptions = {},
+  reuse: Reuse = {},
+): RetypePlan {
   const path = logicalPath(notePath);
   const interrupted = interruption(collectionRoot);
   // Taken before the note is read, so that each later change of the note stops the write.
   const read = digestAt(collectionRoot, path);
   const seen = collectionState(collectionRoot, { notes: false });
-  const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" });
+  const shared = reusing(schemaDirectory, reuse);
+  const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, shared);
   const note = model.notes.find((candidate) => candidate.path.normalize("NFC") === path);
   const plan: RetypePlan = {
     path,
@@ -378,7 +386,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     return [name, digits?.value];
   });
   plan.content = `---\n${stringify(Object.fromEntries(written), { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
-  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, withNotesOf(seen, model), read, options, unresolved);
+  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, withNotesOf(seen, model), read, options, unresolved, shared);
   if (plan.unresolved.length) delete plan.content;
   return plan;
 }
@@ -412,6 +420,7 @@ function stageAndValidate(
   read: string | undefined,
   { accept = [], runtime }: RetypeOptions,
   unresolved: (rule: string, message: string) => void,
+  reuse: Reuse,
 ) {
   const stage = mkdtempSync(join(tmpdir(), "typedmark-retype-"));
   try {
@@ -431,7 +440,7 @@ function stageAndValidate(
     writeFileSync(name, plan.content!);
     // A path change is an edit-planner rename of the re-typed note: dependents move and links are rewritten (RT-9, ER-7 to ER-14).
     // Without one, a link of another note can still need its full path, because the note has another type now (ER-10).
-    const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before, runtime });
+    const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before, runtime }, reuse);
     for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
     // The copy has no links, so the collection itself shows what is at a target.
     const leaving = new Set([...edit.moves, ...edit.carried].map(({ from }) => from));
@@ -449,7 +458,7 @@ function stageAndValidate(
     edit.state = state;
     const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted } = edit;
     Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted });
-    const validate = (collectionRoot: string) => validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results;
+    const validate = (collectionRoot: string) => validatedModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, reuse).report.results;
     const results = validate(stage);
     for (const { path, severity, rule_id, code, message } of results)
       if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);

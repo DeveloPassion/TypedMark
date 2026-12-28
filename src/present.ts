@@ -1,3 +1,4 @@
+import { diskFiles } from "./collection-files";
 import { Temporal } from "@js-temporal/polyfill";
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -11,13 +12,12 @@ import { namesOnDisk } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
 import { evaluateQueryWithColumns, folderRegex, type Descriptor, type LeftOutReason, type QueryEvaluation } from "./query-engine";
 import { matchesNoteType } from "./reuse";
-import { SchemaRegistry } from "./schema-registry";
 import { followsLine02 } from "./specification-lines";
 import { inNoteFolder, namePart } from "./storage";
 import { usableTranslations } from "./translation-report";
 import { translator } from "./translations";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
-import { readCollectionModel } from "./validator";
+import { readCollectionModel, reusing, type Reuse } from "./validator";
 import { validateViews } from "./views";
 
 type Data = Record<string, any>;
@@ -87,12 +87,14 @@ export function presentView(
   viewId: string,
   language?: string,
   notice: (message: string) => void = () => {},
+  reuse: Reuse = {},
 ): Presentation {
-  const model = readCollectionModel({ collectionRoot, schemaDirectory });
+  const kept = reusing(schemaDirectory, reuse);
+  const model = readCollectionModel({ collectionRoot, schemaDirectory }, kept);
   const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
   // The folder can have the other Unicode form on the disk; a finding has the normalized path.
   const metadata = namesOnDisk(collectionRoot).forms(declared, "folder")[0]!;
-  const views = validateViews(collectionRoot, metadata, model, new SchemaRegistry(schemaDirectory));
+  const views = validateViews(diskFiles(collectionRoot), metadata, model, kept.registry);
   const path = `${metadata}/views/${viewId}.md`;
   const finding = views.results.find((result) => result.severity === "error" && result.path.normalize("NFC") === path.normalize("NFC"));
   if (finding) throw new ViewPresentationError(finding.rule_id, finding.message);

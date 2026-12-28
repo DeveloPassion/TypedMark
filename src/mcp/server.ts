@@ -1,3 +1,4 @@
+import { OpenCollection } from "../open-collection";
 import { SchemaRegistry } from "../schema-registry";
 import { refuseLinkedRoot } from "../snapshot";
 import { decodeUtf8 } from "../utf8";
@@ -29,14 +30,10 @@ const standard = (): Streams => ({
  * to its end, so no write stops in the middle, and nothing else starts.
  * https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio
  */
-export async function serveMcp(
-  served: Omit<ServedCollection, "registry">,
-  { input, write, log }: Streams = standard(),
-  sandbox = new Sandbox(),
-): Promise<void> {
+export async function serveMcp(served: Omit<ServedCollection, "open">, { input, write, log }: Streams = standard(), sandbox = new Sandbox()): Promise<void> {
   refuseLinkedRoot(served.collectionRoot);
   // A folder of schemas that cannot be used stops the server here, before a client waits for an answer.
-  const collection: ServedCollection = { ...served, registry: new SchemaRegistry(served.schemaDirectory) };
+  const collection: ServedCollection = { ...served, open: new OpenCollection(new SchemaRegistry(served.schemaDirectory)) };
   // A dependency that prints something must not break the messages.
   console.log = console.info = console.debug = console.error;
   process.stdout.on("error", () => {});

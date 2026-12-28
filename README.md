@@ -472,9 +472,10 @@ code point order wins, so `0-fr` changes one word of `garden-fr` without editing
 `queryCollection` in `src/query.ts` evaluates portable queries over effective
 concrete note models. It supports boolean, path, field, and relationship
 predicates; direct and converted projections; ordering, limiting, and grouping.
-It captures file bytes, builds an isolated temporary snapshot, and rejects
-detected source changes during the read. Model construction and query evaluation
-use the captured snapshot, which is removed afterward.
+It reads the files into memory two times and rejects a change between both.
+Model construction and query evaluation use these bytes. A program that asks
+again and again can keep a collection open: see the
+[open-collection decision](docs/decisions/081-open-collection.md).
 
 Results contain `evaluation`, ordered `rows`, per-column `provenance`, and
 optional `groups`. Provenance's `source_backed` classification is informational

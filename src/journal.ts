@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   closeSync,
@@ -15,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { digest } from "./digest";
 import { InputError, messageOf, reasonOf } from "./errors";
 import { beforeRecasing, listedName, obstacles, occupied, type Recased } from "./names-on-disk";
 import { interruption, lock, release, retry, takeOver, WORK } from "./work-folder";
@@ -57,7 +57,7 @@ export interface Recovery {
   lost: string[];
 }
 
-export const digest = (content: Buffer) => createHash("sha256").update(content).digest("hex");
+export { digest };
 
 const CONFIGURATION = "typedmark.md";
 

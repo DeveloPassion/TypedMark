@@ -1,5 +1,4 @@
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import type { CollectionFiles } from "./collection-files";
 import { frontmatterFailureRule, parseMarkdownWithNodes, type MarkdownDocument } from "./frontmatter";
 import type { Document } from "yaml";
 import { isTemplatePlaceholder, templateValueFailures, type FieldDefinition, type ValueFailure, type Vocabularies } from "./field-values";
@@ -27,7 +26,7 @@ export type TemplateResolution =
 
 /** Read a template from a caller-owned stable snapshot; never derive clock/random values. */
 export function resolveTemplate(
-  root: string,
+  files: CollectionFiles,
   metadataDirectory: string,
   noteType: string,
   schema: TemplateSchema,
@@ -54,23 +53,21 @@ export function resolveTemplate(
   if ([...(blockedPaths ?? [])].some((blocked) => path.normalize("NFC") === blocked || path.normalize("NFC").startsWith(`${blocked}/`))) {
     return invalid("RHT-73", "Template path traverses a symbolic link omitted from the snapshot");
   }
-  let current = root;
+  let current = "";
   const segments = [metadataDirectory, "templates", ...parts];
-  // lstat does not follow the final link; inspect every ancestor before reading.
-  // https://nodejs.org/docs/latest-v22.x/api/fs.html#fslstatsyncpath-options
+  // The kind of an entry does not follow a link; inspect every ancestor before reading.
   for (const [index, segment] of segments.entries()) {
-    const parent = lstatSync(current);
-    if (parent.isSymbolicLink() || !parent.isDirectory()) return invalid("RHT-73", "Template ancestors must be ordinary directories");
-    const matches = readdirSync(current).filter((entry) => entry.normalize("NFC") === segment.normalize("NFC"));
+    if (files.kind(current) !== "folder") return invalid("RHT-73", "Template ancestors must be ordinary directories");
+    const matches = files.list(current).filter(({ name }) => name.normalize("NFC") === segment.normalize("NFC"));
     if (!matches.length) return missing();
     if (matches.length !== 1) return invalid("RHT-73", "Template path is ambiguous under NFC comparison");
-    current = join(current, matches[0]!);
-    const entry = lstatSync(current);
-    if (entry.isSymbolicLink()) return invalid("RHT-73", "Template path must not traverse a symbolic link");
-    if (index === segments.length - 1 && !entry.isFile()) return invalid("RHT-73", "Template must be an ordinary file");
+    const { name: found, kind } = matches[0]!;
+    current = current ? `${current}/${found}` : found;
+    if (kind === "link") return invalid("RHT-73", "Template path must not traverse a symbolic link");
+    if (index === segments.length - 1 && kind !== "file") return invalid("RHT-73", "Template must be an ordinary file");
   }
   try {
-    const document = parseMarkdownWithNodes(readFileSync(current), { preserveBodyLineEndings: true });
+    const document = parseMarkdownWithNodes(files.read(current), { preserveBodyLineEndings: true });
     if (![null, Object.prototype].includes(Object.getPrototypeOf(document.data))) return invalid("RHT-67", "Template frontmatter must be a mapping");
     return { kind: "file", path, document };
   } catch (error) {

@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
+import type { CollectionFiles } from "./collection-files";
 import { frontmatterFailureRule, parseMarkdown } from "./frontmatter";
 import { compareUnicodeCodePoints } from "./order";
 import type { SchemaRegistry } from "./schema-registry";
@@ -36,22 +36,22 @@ const RULES: Record<string, string> = { translation: "TRN-4", description: "TRN-
 
 /** The artifacts of a collection that can be used (TRN-17), and why the others cannot. */
 export function readTranslations(
-  root: string,
+  files: CollectionFiles,
   metadataDirectory: string,
   registry: SchemaRegistry,
 ): { artifacts: Translation[]; failures: TranslationFailure[]; incomplete: boolean } {
   const artifacts: Translation[] = [];
   const failures: TranslationFailure[] = [];
   let incomplete = false;
-  const directory = join(root, metadataDirectory, "translations");
-  const entries = existsSync(directory) && lstatSync(directory).isDirectory() ? readdirSync(directory, { withFileTypes: true }) : [];
+  const directory = `${metadataDirectory}/translations`;
+  const entries = files.kind(directory) === "folder" ? files.list(directory) : [];
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-    const path = `${metadataDirectory}/translations/${entry.name}`;
+    if (entry.kind !== "file" || !entry.name.endsWith(".md")) continue;
+    const path = `${directory}/${entry.name}`;
     const found: TranslationFailure[] = [];
     const fail = (rule: string, message: string) => void found.push({ code: "invalid_translation", path, rule, message });
     try {
-      const parsed = parseMarkdown(readFileSync(join(directory, entry.name)));
+      const parsed = parseMarkdown(files.read(path));
       const data = parsed.data as Record<string, any>;
       const version = data.specification_version;
       if (isSpecificationVersion(version) && !isImplementedVersion(version)) incomplete = true;

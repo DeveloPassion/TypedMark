@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { diskFiles } from "../src/collection-files";
 import { deriveStarter, resolveTemplate, validateTemplateFields } from "../src/templates";
 
 const roots: string[] = [];
@@ -21,29 +22,29 @@ afterEach(() => {
 
 test("template resolution distinguishes derived state from a broken explicit reference", () => {
   const directory = root();
-  expect(resolveTemplate(directory, ".typedmark", "note", {})).toMatchObject({ kind: "derived" });
-  expect(resolveTemplate(directory, ".typedmark", "note", { template: { file: "missing.md" } })).toMatchObject({ kind: "invalid", rule: "RHT-73" });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", {})).toMatchObject({ kind: "derived" });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", { template: { file: "missing.md" } })).toMatchObject({ kind: "invalid", rule: "RHT-73" });
 });
 
 test("scaffold override precedes effective explicit and conventional templates", () => {
   const directory = root();
   for (const name of ["note.md", "explicit.md", "override.md"]) file(directory, name, name);
   const schema = { template: { file: "explicit.md" } };
-  expect(resolveTemplate(directory, ".typedmark", "note", schema)).toMatchObject({ kind: "file", document: { body: "explicit.md" } });
-  expect(resolveTemplate(directory, ".typedmark", "note", schema, "override.md")).toMatchObject({ kind: "file", document: { body: "override.md" } });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", schema)).toMatchObject({ kind: "file", document: { body: "explicit.md" } });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", schema, "override.md")).toMatchObject({ kind: "file", document: { body: "override.md" } });
 });
 
 test("template resolution uses case-sensitive NFC names on every platform", () => {
   const directory = root();
   file(directory, "e\u0301/Starter.md", "Text");
-  expect(resolveTemplate(directory, ".typedmark", "note", {}, "é/Starter.md")).toMatchObject({ kind: "file" });
-  expect(resolveTemplate(directory, ".typedmark", "note", {}, "é/starter.md")).toMatchObject({ kind: "invalid" });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", {}, "é/Starter.md")).toMatchObject({ kind: "file" });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", {}, "é/starter.md")).toMatchObject({ kind: "invalid" });
 });
 
 test.each(["../outside.md", "/outside.md", "templates/note.md", ".typedmark/templates/note.md", "dir\\note.md"])(
   "template path %s cannot escape or restate its base",
   (name) => {
-    expect(resolveTemplate(root(), ".typedmark", "note", {}, name)).toMatchObject({ kind: "invalid", rule: "NTS-45" });
+    expect(resolveTemplate(diskFiles(root()), ".typedmark", "note", {}, name)).toMatchObject({ kind: "invalid", rule: "NTS-45" });
   },
 );
 
@@ -53,7 +54,7 @@ test("template resolution rejects linked ancestor directories", () => {
   mkdirSync(join(directory, ".typedmark/templates"), { recursive: true });
   writeFileSync(join(outside, "note.md"), "Outside");
   symlinkSync(outside, join(directory, ".typedmark/templates/linked"), "junction");
-  expect(resolveTemplate(directory, ".typedmark", "note", {}, "linked/note.md")).toMatchObject({ kind: "invalid", rule: "RHT-73" });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", {}, "linked/note.md")).toMatchObject({ kind: "invalid", rule: "RHT-73" });
 });
 
 test("derived starters preserve declared order without inventing optional Core fields", () => {
@@ -129,26 +130,26 @@ test.each([{ not_empty: true }, { const_value: { status: "open" } }])("template 
 test.each(["null", "~", "!!null null", "!!set {key: null}"])("explicit scalar/set frontmatter %s is not an empty template mapping", (value) => {
   const directory = root();
   file(directory, "note.md", `---\n${value}\n---\n`);
-  expect(resolveTemplate(directory, ".typedmark", "note", {})).toMatchObject({ kind: "invalid", rule: "RHT-67" });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", {})).toMatchObject({ kind: "invalid", rule: "RHT-67" });
 });
 
 test.each(["", "# comment"])("an empty/comment-only template mapping remains valid: %j", (value) => {
   const directory = root();
   file(directory, "note.md", `---\n${value}\n---\n`);
-  expect(resolveTemplate(directory, ".typedmark", "note", {})).toMatchObject({ kind: "file", document: { data: {} } });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", {})).toMatchObject({ kind: "file", document: { data: {} } });
 });
 
 test.each(["./note.md", "nested/./note.md", "nested//note.md"])("redundant relative template segments remain supported: %s", (name) => {
   const directory = root();
   file(directory, "note.md", "Body");
   file(directory, "nested/note.md", "Body");
-  expect(resolveTemplate(directory, ".typedmark", "note", {}, name)).toMatchObject({ kind: "file" });
+  expect(resolveTemplate(diskFiles(directory), ".typedmark", "note", {}, name)).toMatchObject({ kind: "file" });
 });
 
 test.each(["!!set {extra: null}", "!!omap [{priority: bad}]"])("tagged nested %s values cannot become empty object fields", (value) => {
   const directory = root();
   file(directory, "note.md", `---\ndetails: ${value}\n---\n`);
-  const selected = resolveTemplate(directory, ".typedmark", "note", {});
+  const selected = resolveTemplate(diskFiles(directory), ".typedmark", "note", {});
   expect(selected.kind).toBe("file");
   if (selected.kind !== "file") throw new Error("Fixture template did not parse");
   expect(validateTemplateFields(selected.document.data, { frontmatter: { details: { type: "object", fields: {} } } }, {}, "note")).toEqual([

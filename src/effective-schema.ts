@@ -1,7 +1,6 @@
 import { InputError } from "./errors";
 import { noteFieldDefinitions, refuseConfiguration, type CollectionModel } from "./collection-model";
-import { readStableCollection } from "./snapshot";
-import { DEFAULT_SEVERITIES, readCollectionModel } from "./validator";
+import { DEFAULT_SEVERITIES, validatedModel } from "./validator";
 
 type Data = Record<string, any>;
 export const EFFECTIVE_SCHEMA_VERSION = "0.1.0";
@@ -50,8 +49,5 @@ export function exportEffectiveSchema(model: CollectionModel, type: string): Dat
 
 /** Read one collection snapshot and export one type's document. */
 export function exportCollectionEffectiveSchema(input: { collectionRoot: string; schemaDirectory: string }, type: string): Data {
-  const model = readStableCollection(input.collectionRoot, (snapshotRoot, info) =>
-    readCollectionModel({ ...input, collectionRoot: snapshotRoot }, { blockedPaths: info.blockedPaths }),
-  );
-  return exportEffectiveSchema(model, type);
+  return exportEffectiveSchema(validatedModel(input), type);
 }

@@ -1,7 +1,6 @@
 import type { ErrorObject } from "ajv";
 import { extractHeadings } from "./markdown-headings";
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename } from "node:path";
 import { FrontmatterError, frontmatterFailureRule, parseMarkdown, parseMarkdownWithNodes } from "./frontmatter";
 import { refuseDeepBody } from "./nesting";
 import { plainDataViolation } from "./plain-yaml";
@@ -26,12 +25,13 @@ import {
   type ManagedNote,
   type PlannedFiles,
 } from "./collection-model";
+import { diskFiles, type CollectionFiles } from "./collection-files";
 import { ARCHIVE_MARKERS, markerArchived } from "./archive-markers";
 import { pathsOfSeveralFiles } from "./names-on-disk";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
-import { readStableCollection } from "./snapshot";
+import { keyOf, NoteCache } from "./note-cache";
+import { stableFiles } from "./snapshot";
 import { validateViews } from "./views";
-import { digitTexts, mayLoseDigits } from "./exact-integers";
 import { readTranslations, TRANSLATIONS } from "./translations";
 import { resolveSchemas, type FieldOrigin, type SchemaIssue } from "./reuse";
 import { conditionFailures, matchesFrontmatterPredicates, validateConditions } from "./conditions";
@@ -43,7 +43,6 @@ import { validateAutomations } from "./automations";
 import { authoringKeys, hasAuthoring, validateAuthoringFields } from "./authoring";
 import { validateTemplateTracking } from "./template-tracking";
 import { checkStoragePath, titleFallback, usesLinkedNotes, type LinkedNotePath } from "./storage";
-import { digest } from "./journal";
 import { isWork } from "./work-folder";
 import { linkedNotePath } from "./note-links";
 import { validateHistoryOrder, validateHistoryShape } from "./history";
@@ -80,15 +79,28 @@ const RESULT_ORDER = [
 
 export const validateCollection = (input: ValidateCollectionInput): ValidationReport => validatedModel(input).report;
 
-/** The model behind a validation report, read from one stable snapshot. `registry` is for a caller that reads more than once. */
-export function validatedModel(input: ValidateCollectionInput, registry?: SchemaRegistry): CollectionModel {
+/** The model behind a validation report, read from one state of the files. `reuse` is for a caller that reads more than once. */
+export function validatedModel(input: ValidateCollectionInput, reuse: Reuse = {}): CollectionModel {
   const mode = validationMode(input.mode);
-  return readStableCollection(
-    input.collectionRoot,
-    (root, info) => readCollectionModel({ ...input, mode, collectionRoot: root }, { blockedPaths: info.blockedPaths, registry }),
-    { artifactsOnly: mode === "system_definition", rejectMetadataLinks: mode !== "instantiated_collection" },
-  );
+  const { files, blockedPaths } = stableFiles(input.collectionRoot, {
+    artifactsOnly: mode === "system_definition",
+    rejectMetadataLinks: mode !== "instantiated_collection",
+  });
+  return readCollectionModel({ ...input, mode }, { ...reuse, files: files(), blockedPaths });
 }
+
+/** What a caller that reads a collection more than once keeps between two readings. No answer depends on it. */
+export interface Reuse {
+  /** The compiled schemas of `schemaDirectory`. */
+  registry?: SchemaRegistry;
+  /** The work on each note, which stays right as long as the note and its type do not change. */
+  notes?: NoteCache;
+}
+/** For an operation that reads several times: what the caller keeps, and the rest for this operation alone. */
+export const reusing = (schemaDirectory: string, { registry, notes }: Reuse = {}): Required<Reuse> => ({
+  registry: registry ?? new SchemaRegistry(schemaDirectory),
+  notes: notes ?? new NoteCache(),
+});
 
 function validationMode(value: unknown): ValidationReport["mode"] {
   if (value === undefined) return "instantiated_collection";
@@ -98,23 +110,22 @@ function validationMode(value: unknown): ValidationReport["mode"] {
 
 export function readCollectionModel(
   input: ValidateCollectionInput,
-  options: {
+  options: Reuse & {
+    /** The files of the collection when they are not read from `collectionRoot`. */
+    files?: CollectionFiles;
     diagnosticPolicy?: "configured" | "strict";
     blockedPaths?: ReadonlySet<string>;
     planned?: PlannedFiles;
     fill?: ExpansionFill;
-    /** The compiled schemas of `schemaDirectory`, for a caller that reads the collection more than once. */
-    registry?: SchemaRegistry;
   } = {},
 ): CollectionModel {
   if (input.referenceEdition !== undefined && !isImplementedVersion(input.referenceEdition))
     throw new RangeError(`This tool does not implement edition ${input.referenceEdition}`);
   let version = evaluatedVersion(undefined, input.referenceEdition);
-  const root = input.collectionRoot;
+  const files = options.files ?? diskFiles(input.collectionRoot);
   const mode = validationMode(input.mode);
   const registry = options.registry ?? new SchemaRegistry(input.schemaDirectory);
   const results: ValidationResult[] = [];
-  const configPath = join(root, "typedmark.md");
   let config: Data = {};
   let configDocument: Document | null = null;
   let schemas = new Map<string, Data>();
@@ -143,14 +154,14 @@ export function readCollectionModel(
     unsupportedConfigurationVersion,
   });
 
-  if (!existsSync(configPath)) {
+  if (!files.exists("typedmark.md")) {
     configurationIssue = "typedmark.md is missing";
     add(results, {}, "invalid_collection_configuration", "typedmark.md", "CM-1", "typedmark.md is missing");
     return model(report(version, mode, {}, {}, "complete", results));
   }
 
   try {
-    const parsed = parseMarkdownWithNodes(readFileSync(configPath));
+    const parsed = parseMarkdownWithNodes(files.read("typedmark.md"));
     config = parsed.data;
     configDocument = parsed.frontmatter;
   } catch (error) {
@@ -278,10 +289,10 @@ export function readCollectionModel(
 
   validateExtensionDependencies(requiredExtensions, config, results);
   const declaredMetadata = safeMetadataDirectory(config.metadata_directory);
-  const metadataNames = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.name.normalize("NFC") === declaredMetadata.normalize("NFC"));
-  const metadataEntries = metadataNames.filter((entry) => entry.isDirectory() && !entry.isSymbolicLink());
+  const metadataNames = files.list("").filter((entry) => entry.name.normalize("NFC") === declaredMetadata.normalize("NFC"));
+  const metadataEntries = metadataNames.filter(({ kind }) => kind === "folder");
   const metadataDirectory = metadataEntries[0]?.name ?? declaredMetadata;
-  if (metadataEntries.length === 1) validateReuseDeclaration(root, metadataDirectory, config, requiredExtensions, results);
+  if (metadataEntries.length === 1) validateReuseDeclaration(files, metadataDirectory, config, requiredExtensions, results);
   else if (Object.hasOwn(config, "default_property_sets")) requireExtension("typedmark:reuse", "typedmark.md", requiredExtensions, config, results);
   if (Object.hasOwn(config, "automation_defaults")) requireExtension("typedmark:automation", "typedmark.md", requiredExtensions, config, results);
   // Archive markers apply only under their declared extension (ARC-3).
@@ -302,7 +313,7 @@ export function readCollectionModel(
     return model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results));
   }
 
-  const schemaArtifacts = loadArtifacts(join(root, metadataDirectory, "schemas"), root, "invalid_note_type_schema", "CM-538", results, config);
+  const schemaArtifacts = loadArtifacts(files, `${metadataDirectory}/schemas`, "invalid_note_type_schema", "CM-538", results, config);
   // The rule is for a Core Profile collection, which requires no optional contract (CR-19). A collection that requires one
   // can hold reusable parts only.
   if (mode !== "system_definition" && !schemaArtifacts.length && !Object.keys(requiredExtensions).length)
@@ -319,7 +330,7 @@ export function readCollectionModel(
     return { kind: "unavailable", path, message, specificationVersion: version };
   };
   const systemsEnabled = !!evaluatedExtensions["typedmark:systems"];
-  validateSystemContract(root, metadataDirectory, mode, config, requiredExtensions, evaluatedExtensions, registry, results, checkVersion);
+  validateSystemContract(files, metadataDirectory, mode, config, requiredExtensions, evaluatedExtensions, registry, results, checkVersion);
   const shapeErrors = (schema: string, data: Data, path: string): { errors: ErrorObject[]; invalidUnknown: boolean } => {
     const errors = registry.validate(schema, data);
     const bestEffort = isBestEffortVersion(data.specification_version);
@@ -361,19 +372,15 @@ export function readCollectionModel(
     return shape;
   };
   if (evaluatedExtensions["typedmark:reuse"])
-    for (const artifact of loadArtifacts(join(root, metadataDirectory, "property-sets"), root, "invalid_property_set", "CM-146", results, config)) {
+    for (const artifact of loadArtifacts(files, `${metadataDirectory}/property-sets`, "invalid_property_set", "CM-146", results, config)) {
       const name = basename(artifact.path, ".md");
       propertySets.set(name, artifact.data);
-      const unavailable = checkVersion(artifact.data, artifact.relativePath);
+      const unavailable = checkVersion(artifact.data, artifact.path);
       if (unavailable) {
         propertySetIssues.set(name, unavailable);
         continue;
       }
-      const { errors, invalidUnknown } = shapeErrors(
-        "property-set.schema.json",
-        fieldContractShape(artifact.data, artifact.relativePath),
-        artifact.relativePath,
-      );
+      const { errors, invalidUnknown } = shapeErrors("property-set.schema.json", fieldContractShape(artifact.data, artifact.path), artifact.path);
       if (errors.length || invalidUnknown || artifact.data.property_set !== name) {
         const message = errors.length ? schemaError(errors) : invalidUnknown ? "Unrecognized structural key" : `Property set identity differs from ${name}`;
         const first = errors[0];
@@ -392,15 +399,15 @@ export function readCollectionModel(
                       ? "CM-146"
                       : "CM-144";
         if (errors.length || (!invalidUnknown && artifact.data.property_set !== name))
-          add(results, config, "invalid_property_set", artifact.relativePath, rule, message);
-        propertySetIssues.set(name, { kind: "invalid", path: artifact.relativePath, message });
+          add(results, config, "invalid_property_set", artifact.path, rule, message);
+        propertySetIssues.set(name, { kind: "invalid", path: artifact.path, message });
       }
     }
 
   for (const artifact of schemaArtifacts) {
     const inferredName = basename(artifact.path, ".md");
     schemas.set(inferredName, artifact.data);
-    const unavailable = checkVersion(artifact.data, artifact.relativePath);
+    const unavailable = checkVersion(artifact.data, artifact.path);
     if (unavailable) {
       schemaIssues.set(inferredName, unavailable);
       continue;
@@ -409,14 +416,14 @@ export function readCollectionModel(
       artifact.data.abstract === true ||
       ["extends", "property_sets", "exclude_property_sets", "frontmatter_remove", "conditions"].some((key) => Object.hasOwn(artifact.data, key))
     ) {
-      requireExtension("typedmark:reuse", artifact.relativePath, requiredExtensions, config, results);
+      requireExtension("typedmark:reuse", artifact.path, requiredExtensions, config, results);
     }
-    const shape = fieldContractShape(artifact.data, artifact.relativePath);
+    const shape = fieldContractShape(artifact.data, artifact.path);
     if (!evaluatedExtensions["typedmark:reuse"]) {
       for (const key of ["extends", "abstract", "property_sets", "exclude_property_sets", "frontmatter_remove", "conditions"]) delete shape[key];
       if (Object.hasOwn(artifact.data, "extends") || artifact.data.abstract === true) shape.abstract = true;
     }
-    const { errors, invalidUnknown } = shapeErrors("note-type.schema.json", shape, artifact.relativePath);
+    const { errors, invalidUnknown } = shapeErrors("note-type.schema.json", shape, artifact.path);
     const name = typeof artifact.data.note_type === "string" ? artifact.data.note_type : inferredName;
     if (errors.length > 0 || invalidUnknown || name !== inferredName) {
       const message = errors.length
@@ -429,17 +436,17 @@ export function readCollectionModel(
           results,
           config,
           "invalid_note_type_schema",
-          artifact.relativePath,
+          artifact.path,
           !errors.length ? "NTS-4" : errors.every((error) => error.instancePath.startsWith("/mandatory_tags")) ? "NTS-170" : "NTS-23",
           message,
         );
-      schemaIssues.set(inferredName, { kind: "invalid", path: artifact.relativePath, message });
+      schemaIssues.set(inferredName, { kind: "invalid", path: artifact.path, message });
       continue;
     }
     schemas.set(name, artifact.data);
   }
 
-  validateOptionalArtifacts(root, metadataDirectory, requiredExtensions, results, config);
+  validateOptionalArtifacts(files, metadataDirectory, requiredExtensions, results, config);
 
   for (const [name, propertySet] of propertySets) {
     if (propertySetIssues.has(name)) continue;
@@ -497,7 +504,7 @@ export function readCollectionModel(
     if (!schema.abstract) failures.push(...validateConditions(schema.conditions ?? [], noteFieldDefinitions(schema)));
     reportFailures();
     if (!schema.abstract && !schemaIssues.has(name))
-      validateTemplate(root, metadataDirectory, name, schema, results, config, templates, undefined, options.blockedPaths);
+      validateTemplate(files, metadataDirectory, name, schema, results, config, templates, undefined, options.blockedPaths);
   }
 
   if (systemsEnabled && isRecord(config.scaffold)) {
@@ -529,7 +536,7 @@ export function readCollectionModel(
           { note_type: note.note_type },
         );
       else if (typeof note.from_template === "string")
-        validateTemplate(root, metadataDirectory, note.note_type, schema, results, config, templates, note.from_template, options.blockedPaths);
+        validateTemplate(files, metadataDirectory, note.note_type, schema, results, config, templates, note.from_template, options.blockedPaths);
     }
     if (scaffoldUnavailable) {
       delete evaluatedExtensions["typedmark:systems"];
@@ -551,34 +558,33 @@ export function readCollectionModel(
 
   // Publishing checks do not read collection notes. Broken mapping declarations
   // also cannot safely associate notes, but do not prevent static artifact checks.
-  const found = mode === "system_definition" ? [] : discoverFiles(root, metadataDirectory, exclusionPatterns(config.exclude_paths));
-  const { files, read } = withPlanned(root, found, options.planned);
-  const notes = files.filter((path) => path.endsWith(".md"));
-  // A system definition has only its published artifacts, and `files` is empty there (CR-14).
+  const found = mode === "system_definition" ? [] : discoverFiles(files, metadataDirectory, exclusionPatterns(config.exclude_paths));
+  const { paths, read } = withPlanned(files, found, options.planned);
+  const notes = paths.filter((path) => path.endsWith(".md"));
+  // A system definition has only its published artifacts, and `paths` is empty there (CR-14).
   if (followsLine02(declaredVersion))
-    for (const path of pathsOfSeveralFiles([...files, ...(metadataEntries.length ? filesBelow(root, metadataDirectory, []) : [])]))
+    for (const path of pathsOfSeveralFiles([...paths, ...(metadataEntries.length ? filesBelow(files, metadataDirectory, []) : [])]))
       add(results, config, "path", path, "CM-622", "Several files have this path, because their names differ only in their Unicode form");
-  for (const path of files) if (!path.endsWith(".md")) assets.add(path.normalize("NFC"));
+  for (const path of paths) if (!path.endsWith(".md")) assets.add(path.normalize("NFC"));
+  const cache = options.notes ?? new NoteCache();
+  /** What the check of one note reads besides the note, for each type. */
+  const contexts = new Map<string, string | undefined>();
+  const contextOf = (noteType: string, schema: Data): string | undefined => {
+    if (!options.notes) return undefined;
+    if (!contexts.has(noteType)) contexts.set(noteType, keyOf([noteType, schema, schemaIssues.has(noteType), config, trackingDeclared, markersUsable]));
+    return contexts.get(noteType);
+  };
+  const trackingDeclared = !!requiredExtensions["typedmark:template-tracking"];
   for (const name of associationIssue ? [] : notes) {
     // The model and its findings have the normalized path (CR-33). Only the reading needs the name on the disk.
     const notePath = name.normalize("NFC");
-    let document;
-    let bodyLine = 1;
-    let longNumbers = false;
-    const bytes = read(name);
-    try {
-      document = parseMarkdown(bytes, { preserveBodyLineEndings: true });
-      // The body is the file's tail, so its first line follows every line before it (ITM-10).
-      const lines = (text: string) => text.split(/\r\n|\r|\n/u).length;
-      const text = new TextDecoder().decode(bytes);
-      bodyLine = lines(text) - lines(document.body) + 1;
-      longNumbers = document.hasFrontmatter && mayLoseDigits(text.slice(0, text.length - document.body.length));
-    } catch (error) {
+    const text = cache.text(name, read(name));
+    if (!text.document) {
+      const { error } = text;
       add(results, config, "invalid_note_frontmatter", notePath, frontmatterFailureRule(error, "MN-118"), errorMessage(error));
-      if (error instanceof FrontmatterError) refuseDeepBody(notePath, error.body);
       documents.push({
         path: notePath,
-        digest: digest(bytes),
+        digest: text.digest,
         stored: {},
         body: error instanceof FrontmatterError ? error.body : "",
         frontmatterValid: false,
@@ -586,19 +592,19 @@ export function readCollectionModel(
       });
       continue;
     }
-    refuseDeepBody(notePath, document.body);
+    const { document, bodyLine, exact } = text;
     const association = selectNoteType(config, notePath, document.data, document.hasFrontmatter);
     const candidates = candidateTypes(association);
     documents.push({
       path: notePath,
-      digest: digest(bytes),
+      digest: text.digest,
       stored: document.data,
       body: document.body,
       bodyLine,
       hasFrontmatter: document.hasFrontmatter,
       frontmatterValid: true,
       candidates,
-      ...(longNumbers ? { exact: digitTexts(parseMarkdownWithNodes(bytes).frontmatter!) as Data } : {}),
+      ...(exact ? { exact } : {}),
     });
     if (!association.matched) continue;
     if (!candidates.length || !schemas.has(candidates[0]!)) {
@@ -611,16 +617,19 @@ export function readCollectionModel(
       add(results, config, "invalid_note_type_mapping", notePath, "CM-114", `Unknown or abstract note type ${noteType}`);
       continue;
     }
-    const validation = validateNote(
-      notePath,
-      document.data,
-      document.body,
-      noteType,
-      schemaIssues.has(noteType) ? {} : schema,
-      config,
-      schemaIssues.has(noteType),
-      !!requiredExtensions["typedmark:template-tracking"],
-      markersUsable ? markerArchived(config, notePath, document.data, document.hasFrontmatter) : undefined,
+    const partial = schemaIssues.has(noteType);
+    const validation = cache.checked(name, text, contextOf(noteType, schema), () =>
+      validateNote(
+        notePath,
+        document.data,
+        document.body,
+        noteType,
+        partial ? {} : schema,
+        config,
+        partial,
+        trackingDeclared,
+        markersUsable ? markerArchived(config, notePath, document.data, document.hasFrontmatter) : undefined,
+      ),
     );
     results.push(...validation.results);
     effectiveNotes.push({
@@ -634,6 +643,8 @@ export function readCollectionModel(
       problems: validation.results,
     });
   }
+  // The files of a plan are not there yet, and the next reading needs the ones that it replaces.
+  if (!options.planned) options.notes?.keep(notes);
 
   const linkedModel = model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results));
   for (const note of effectiveNotes) {
@@ -656,7 +667,7 @@ export function readCollectionModel(
       ...(finding.relationship ? { relationship: finding.relationship } : {}),
     });
   }
-  const views = validateViews(root, metadataDirectory, model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results)), registry);
+  const views = validateViews(files, metadataDirectory, model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results)), registry);
   results.push(...views.results);
   const expansions = validateExpansions(
     model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results)),
@@ -677,13 +688,13 @@ export function readCollectionModel(
     delete evaluatedExtensions[extension];
     evaluation = "incomplete";
   }
-  const translations = evaluatedExtensions[TRANSLATIONS] ? readTranslations(root, metadataDirectory, registry) : undefined;
+  const translations = evaluatedExtensions[TRANSLATIONS] ? readTranslations(files, metadataDirectory, registry) : undefined;
   if (translations) {
     for (const failure of translations.failures) add(results, config, failure.code, failure.path, failure.rule, failure.message);
     if (translations.incomplete) evaluation = "incomplete";
   }
   const automations = validateAutomations(
-    root,
+    files,
     metadataDirectory,
     model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results)),
     registry,
@@ -760,21 +771,21 @@ function requireExtension(extension: string, path: string, required: ExtensionMa
   }
 }
 
-function validateReuseDeclaration(root: string, metadataDirectory: string, config: Data, required: ExtensionMap, results: ValidationResult[]) {
+function validateReuseDeclaration(files: CollectionFiles, metadataDirectory: string, config: Data, required: ExtensionMap, results: ValidationResult[]) {
   if (Object.hasOwn(config, "default_property_sets")) {
     requireExtension("typedmark:reuse", "typedmark.md", required, config, results);
   }
-  const directory = join(root, metadataDirectory, "property-sets");
-  if (!existsSync(directory) || !lstatSync(directory).isDirectory()) return;
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (entry.isFile() && entry.name.endsWith(".md")) {
+  const directory = `${metadataDirectory}/property-sets`;
+  if (files.kind(directory) !== "folder") return;
+  for (const entry of files.list(directory)) {
+    if (entry.kind === "file" && entry.name.endsWith(".md")) {
       requireExtension("typedmark:reuse", `${metadataDirectory}/property-sets/${entry.name}`, required, config, results);
     }
   }
 }
 
 function validateSystemContract(
-  root: string,
+  files: CollectionFiles,
   metadataDirectory: string,
   mode: ValidationReport["mode"],
   config: Data,
@@ -784,8 +795,8 @@ function validateSystemContract(
   results: ValidationResult[],
   checkVersion: (data: Data, path: string) => SchemaIssue | undefined,
 ) {
-  const historyPath = join(root, metadataDirectory, "history.md");
-  const usesSystems = config.version !== undefined || config.scaffold !== undefined || config.composition !== undefined || existsSync(historyPath);
+  const historyPath = `${metadataDirectory}/history.md`;
+  const usesSystems = config.version !== undefined || config.scaffold !== undefined || config.composition !== undefined || files.exists(historyPath);
   if (usesSystems && !required["typedmark:systems"]) {
     add(results, config, "invalid_extension_declaration", "typedmark.md", "EXT-16", "System fields, composition, and history require typedmark:systems", {
       extension: "typedmark:systems",
@@ -805,10 +816,10 @@ function validateSystemContract(
       names.add(source.name);
     }
   }
-  if (!existsSync(historyPath)) return;
+  if (!files.exists(historyPath)) return;
   try {
-    const history = parseMarkdown(readFileSync(historyPath)).data;
-    const path = normalized(relative(root, historyPath));
+    const history = parseMarkdown(files.read(historyPath)).data;
+    const path = historyPath;
     if (checkVersion(history, path)) {
       delete evaluated["typedmark:systems"];
       return;
@@ -823,47 +834,44 @@ function validateSystemContract(
     const entries = Array.isArray(history.history) ? history.history : [];
     for (const issue of validateHistoryOrder(entries)) add(results, config, issue.code, path, issue.rule, issue.message);
     if (typeof config.version === "string" && entries.at(-1)?.version !== config.version)
-      add(results, config, "invalid_history", normalized(relative(root, historyPath)), "SCE-100", "The last history version must equal the system version");
+      add(results, config, "invalid_history", historyPath, "SCE-100", "The last history version must equal the system version");
   } catch (error) {
-    add(results, config, "invalid_history", normalized(relative(root, historyPath)), frontmatterFailureRule(error, "SCE-95"), errorMessage(error));
+    add(results, config, "invalid_history", historyPath, frontmatterFailureRule(error, "SCE-95"), errorMessage(error));
   }
 }
 
-function loadArtifacts(directory: string, root: string, code: string, rule: string, results: ValidationResult[], config: Data) {
-  if (!existsSync(directory)) return [];
-  return readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
-    .map((entry) => {
-      const path = join(directory, entry.name);
-      const relativePath = normalized(relative(root, path));
+function loadArtifacts(files: CollectionFiles, directory: string, code: string, rule: string, results: ValidationResult[], config: Data) {
+  if (!files.exists(directory)) return [];
+  return files
+    .list(directory)
+    .filter(({ name, kind }) => kind === "file" && name.endsWith(".md"))
+    .map(({ name }) => {
+      const path = `${directory}/${name}`;
       try {
-        return { path, relativePath, data: parseMarkdown(readFileSync(path)).data };
+        return { path, data: parseMarkdown(files.read(path)).data };
       } catch (error) {
-        add(results, config, code, relativePath, frontmatterFailureRule(error, rule), errorMessage(error));
-        return { path, relativePath, data: {} };
+        add(results, config, code, path, frontmatterFailureRule(error, rule), errorMessage(error));
+        return { path, data: {} };
       }
     });
 }
 
-function validateOptionalArtifacts(root: string, metadataDirectory: string, required: ExtensionMap, results: ValidationResult[], config: Data) {
+function validateOptionalArtifacts(files: CollectionFiles, metadataDirectory: string, required: ExtensionMap, results: ValidationResult[], config: Data) {
   const definitions = [
     ["typedmark:views", "datasets"],
     ["typedmark:views", "views"],
     [TRANSLATIONS, "translations"],
   ] as const;
   for (const [extension, directory] of definitions) {
-    const path = join(root, metadataDirectory, directory);
-    const hasArtifacts =
-      existsSync(path) &&
-      lstatSync(path).isDirectory() &&
-      readdirSync(path, { withFileTypes: true }).some((entry) => entry.isFile() && entry.name.endsWith(".md"));
+    const path = `${metadataDirectory}/${directory}`;
+    const hasArtifacts = files.kind(path) === "folder" && files.list(path).some(({ name, kind }) => kind === "file" && name.endsWith(".md"));
     if (hasArtifacts && !required[extension])
       add(results, config, "invalid_extension_declaration", "typedmark.md", "EXT-16", `${directory} requires ${extension}`, { extension });
   }
 }
 
 function validateTemplate(
-  root: string,
+  files: CollectionFiles,
   metadataDirectory: string,
   noteType: string,
   schema: Data,
@@ -873,7 +881,7 @@ function validateTemplate(
   overrideFile?: string,
   blockedPaths?: ReadonlySet<string>,
 ) {
-  const selected = resolveTemplate(root, metadataDirectory, noteType, schema, overrideFile, blockedPaths);
+  const selected = resolveTemplate(files, metadataDirectory, noteType, schema, overrideFile, blockedPaths);
   const misplaced = selected.kind === "invalid" && ["NTS-45", "NTS-47"].includes(selected.rule);
   // The scaffold names its own path, so it has its own finding, also when the schema names the same one.
   if (misplaced && overrideFile !== undefined) add(results, config, "invalid_system", "typedmark.md", "SCE-16", selected.message, { note_type: noteType });
@@ -1140,32 +1148,29 @@ function validateCounts(notes: Array<{ noteType: string }>, schemas: Map<string,
   }
 }
 
-const discoverFiles = (root: string, metadataDirectory: string, excludes: string[]): string[] =>
-  filesBelow(root, "", excludes, (name) => name.normalize("NFC") === metadataDirectory.normalize("NFC") || name === "typedmark.md" || isWork(name));
+const discoverFiles = (files: CollectionFiles, metadataDirectory: string, excludes: string[]): string[] =>
+  filesBelow(files, "", excludes, (name) => name.normalize("NFC") === metadataDirectory.normalize("NFC") || name === "typedmark.md" || isWork(name));
 
 /** Every file below a folder, without links, excluded paths, and nested collections. `skip` leaves out entries of the folder itself. */
-function filesBelow(root: string, folder: string, excludes: string[], skip: (name: string) => boolean = () => false): string[] {
+function filesBelow(files: CollectionFiles, folder: string, excludes: string[], skip: (name: string) => boolean = () => false): string[] {
   const result: string[] = [];
-  const visit = (directory: string, relativeDirectory: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const relativePath = normalized(join(relativeDirectory, entry.name));
-      if (relativeDirectory === folder && skip(entry.name)) continue;
-      if (entry.isDirectory() ? isSubtreeExcluded(relativePath, excludes) : isExcluded(relativePath, excludes)) continue;
-      const absolute = join(directory, entry.name);
-      if (entry.isSymbolicLink() || lstatSync(absolute).isSymbolicLink()) continue;
-      if (entry.isDirectory()) {
-        if (existsSync(join(absolute, "typedmark.md"))) continue;
-        visit(absolute, relativePath);
-      } else if (entry.isFile()) result.push(relativePath);
+  const visit = (directory: string) => {
+    for (const { name, kind } of files.list(directory)) {
+      const path = directory ? `${directory}/${name}` : name;
+      if (directory === folder && skip(name)) continue;
+      if (kind === "folder" ? isSubtreeExcluded(path, excludes) : isExcluded(path, excludes)) continue;
+      if (kind === "folder") {
+        if (!files.exists(`${path}/typedmark.md`)) visit(path);
+      } else if (kind === "file") result.push(path);
     }
   };
-  visit(join(root, folder), folder);
+  visit(folder);
   return result.sort();
 }
 
-/** The files that a change leaves, and how to read each one. A file that is not in the change is read under its name on the disk. */
-function withPlanned(root: string, found: string[], planned: PlannedFiles | undefined): { files: string[]; read: (name: string) => Buffer } {
-  if (!planned) return { files: found, read: (name) => readFileSync(join(root, name)) };
+/** The paths that a change leaves, and how to read each one. A file that is not in the change is read under its name on the disk. */
+function withPlanned(files: CollectionFiles, found: string[], planned: PlannedFiles | undefined): { paths: string[]; read: (name: string) => Uint8Array } {
+  if (!planned) return { paths: found, read: (name) => files.read(name) };
   const source = new Map<string, string>();
   for (const name of found) {
     const path = name.normalize("NFC");
@@ -1175,8 +1180,8 @@ function withPlanned(root: string, found: string[], planned: PlannedFiles | unde
     source.set(target, name);
   }
   return {
-    files: [...new Set([...source.keys(), ...planned.content.keys()])].sort(),
-    read: (name) => planned.content.get(name) ?? readFileSync(join(root, source.get(name)!)),
+    paths: [...new Set([...source.keys(), ...planned.content.keys()])].sort(),
+    read: (name) => planned.content.get(name) ?? files.read(source.get(name)!),
   };
 }
 
@@ -1278,7 +1283,11 @@ function report(
   results: ValidationResult[],
 ): ValidationReport {
   // Artifacts are read under the name that their folder has on the disk (CR-33).
-  for (const result of results) result.path = result.path.normalize("NFC");
+  // A finding of the cache has its path already, and another model can hold it too.
+  for (const result of results) {
+    const path = result.path.normalize("NFC");
+    if (path !== result.path) result.path = path;
+  }
   sortResults(results);
   return {
     specification_version,
