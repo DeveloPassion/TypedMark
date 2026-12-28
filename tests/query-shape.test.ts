@@ -83,7 +83,9 @@ describe("the shape of a query", () => {
     const view = { specification_version: "0.4.0", view: "a", description: "A", presentation: { layout: "table", fields: [{ column: "path" }] } };
     expect(said("view.schema.json", view)).toBe("The top level needs query or dataset");
     expect(said("view.schema.json", { ...view, dataset: "b", query: query(leaf) })).toBe("The top level must have only one of query, dataset");
-    expect(said("view.schema.json", { ...view, dataset: "b", description: Symbol("<<") })).toBe("description is Symbol(<<), and must be string");
+    expect(said("view.schema.json", { ...view, dataset: "b", description: Symbol("<<") })).toBe(
+      "description is Symbol(<<), and must be a text that is not empty",
+    );
     const mapped = (definition: unknown) => ({
       ...query(leaf),
       select: [{ kind: "mapped_field", as: "a", definition, sources: [{ note_types: ["a"], field: "a" }] }],
@@ -91,10 +93,31 @@ describe("the shape of a query", () => {
     expect(said("query.schema.json", mapped({ type: "text", generated: "auto" }))).toBe(
       'select[0].definition.generated is "auto", and must be false, or must be one of now, now_on_write, uuid, ulid, or must be object',
     );
+    const definitions: Array<[definition: unknown, message: string]> = [
+      [{ type: "text", generated: { random: 0 } }, "definition.generated.random is 0, and must be >= 1"],
+      [{ type: "text", items: { type: "text" } }, "definition must not have items here"],
+      [{ type: "text", allowed_values: ["a"], allowed_values_from: "b" }, "definition must not have allowed_values and allowed_values_from here"],
+      [{ type: "list", items: { type: "text", nullable: true } }, "definition.items.nullable is true, and is not allowed here"],
+    ];
+    for (const [definition, message] of definitions) expect(said("query.schema.json", mapped(definition))).toBe(`select[0].${message}`);
+    expect(refusal(query({ kind: "item", operator: "equals", value: 1 }))).toBe(
+      "CM-301: where needs property, which is one of text, status, checked, line, depth, parent_line, heading, links",
+    );
+    expect(refusal({ ...query(leaf), specification_version: "0.4" })).toBe(
+      'CM-301: specification_version is "0.4", and must be a version with three numbers, such as 0.4.0',
+    );
     const odd = said("query.schema.json", mapped({ type: "object", fields: { [`my\n\u202e${"x".repeat(3000)}`]: { type: "text" } } }));
     expect(odd).toStartWith('select[0].definition.fields has the key "my\\n\\u202e');
     expect(odd.length).toBeLessThan(250);
-    expect(said("query.schema.json", query(nested(98, { kind: "field", x: 1, y: 2 }))).length).toBeLessThan(600);
+    expect(said("query.schema.json", query(nested(98, { kind: "field", x: 1, y: 2 }))).length).toBeLessThan(900);
+    // The same mistake at places that look the same when they lose their middle.
+    const far = [1, 2, 3, 4].map((wide) => nested(40, { kind: "all", predicates: [...Array(wide).fill(leaf), nested(40, { ...leaf, operator: "x" })] }));
+    expect(said("query.schema.json", query({ kind: "all", predicates: [{ kind: "all", predicates: far }] }))).toEndWith("; and 1 more");
+    const columns = Array.from({ length: 1000 }, (_, index) => ({ ...mapped({ type: "text", generated: "auto" }).select[0], as: `a${index}` }));
+    const errors = registry.explain("query.schema.json", { ...query(leaf), select: columns });
+    const started = performance.now();
+    expect(schemaMessage(errors, { select: columns })).toEndWith("; and 997 more");
+    expect(performance.now() - started).toBeLessThan(2000);
     expect(refusal(query({ kind: "path", value: "a" }))).toBe("CM-301: where needs operator, which is one of equals, under, regex");
   });
 

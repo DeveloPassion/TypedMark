@@ -62,6 +62,15 @@ export class SchemaRegistry {
     return validate(shapeValue(value)) ? [] : [...(validate.errors ?? [])];
   }
 
+  /** The values that a key can have, also when its definition stands in another place under one name. */
+  #choices(definition: unknown): unknown[] | undefined {
+    if (!isMapping(definition)) return undefined;
+    if (Array.isArray(definition.enum)) return definition.enum;
+    const name = typeof definition.$ref === "string" ? /#\/\$defs\/([^/]+)$/u.exec(definition.$ref)?.[1] : undefined;
+    const named = this.#schemas.flatMap(({ $defs }) => (name !== undefined && isMapping($defs) && Object.hasOwn($defs, name) ? [$defs[name]] : []));
+    return named.length === 1 && isMapping(named[0]) && Array.isArray(named[0].enum) ? named[0].enum : undefined;
+  }
+
   /** The errors with the part of the schema that each one comes from, for a message. Its validator takes long to make, so only a wrong value makes it. */
   explain(schemaName: string, value: unknown): ErrorObject[] {
     if (!this.#explaining) {
@@ -71,7 +80,13 @@ export class SchemaRegistry {
     const id = this.#schemaIds.get(schemaName);
     const validate = id === undefined ? undefined : this.#explaining.getSchema(id);
     if (!validate) throw new InputError(`Unknown TypedMark schema: ${schemaName}`);
-    return validate(shapeValue(value)) ? [] : [...(validate.errors ?? [])];
+    if (validate(shapeValue(value))) return [];
+    return (validate.errors ?? []).map((error) => {
+      if (error.keyword !== "required") return error;
+      const properties: unknown = error.parentSchema?.properties;
+      const choices = isMapping(properties) ? this.#choices(properties[error.params.missingProperty]) : undefined;
+      return choices ? { ...error, params: { ...error.params, choices } } : error;
+    });
   }
 }
 

@@ -211,9 +211,10 @@ function tagsFailure(value: unknown): ValueFailure | undefined {
 }
 
 /** Text in a message: on one line, without characters that hide or turn text, and not too long. The end of a link tells it apart, so the middle is cut. */
-export function oneLine(text: string): string {
+export function oneLine(text: string, most = 80): string {
   const characters = [...text];
-  const cut = characters.length > 80 ? `${characters.slice(0, 49).join("")}…${characters.slice(-30).join("")}` : text;
+  const start = Math.floor(most * 0.62);
+  const cut = characters.length > most ? `${characters.slice(0, start).join("")}…${characters.slice(start + 1 - most).join("")}` : text;
   return cut.replace(
     /[\p{Cc}\u00ad\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/gu,
     (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
