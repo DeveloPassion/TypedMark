@@ -97,7 +97,7 @@ not matter:
   a vocabulary, the format, the pattern, the bounds, and the fields of an object.
 - **An integer keeps its digits,** also above 2^53, from `--set`, the template, a default, or a
   sequence (since [083](083-exact-integers.md)). A decimal with more digits than a number keeps,
-  such as `9007199254740993.0`, stops the plan when the template or a default gives it.
+  such as `9007199254740993.5`, stops the plan when the template or a default gives it.
 - **A value that is written again keeps its digits** (`ER-1`, `RT-3`). A new link, a link
   back, or a new time in an object or a list writes the whole value again, and a re-typing
   writes the whole frontmatter. The planner takes the integers from the text of the note. A

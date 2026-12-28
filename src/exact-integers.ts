@@ -9,8 +9,9 @@ import { deepYaml } from "./nesting";
 /** An integer in JSON, which has no type for a large one: a text when a number would write it with other digits. */
 export const inJson = (integer: bigint): number | string => (String(Number(integer)) === String(integer) ? Number(integer) : String(integer));
 
-/** Whether a decimal has digits that a number does not keep. */
-const losesDigits = ({ value, source = "" }: Scalar) =>
+/** Whether a decimal has digits that this tool does not keep. An integer such as `9007199254740993.0` keeps them as a bigint. */
+const losesDigits = (scalar: Scalar) => changesDigits(scalar) && largeInteger(scalar) === undefined;
+const changesDigits = ({ value, source = "" }: Scalar) =>
   typeof value === "number" && /^[-+.0-9e]+$/iu.test(source) && /[.e]/iu.test(source) && digitsOf(String(value)) !== digitsOf(source);
 
 /** Whether a text can have a number that this tool reads with other digits: a long one, or a large exponent. */

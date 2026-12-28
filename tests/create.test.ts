@@ -693,7 +693,7 @@ test("a creation names the note_field links that it takes, and refuses an ambigu
 test("a decimal above 2^53 in a default or in the template is asked for, and an integer is not (ER-28)", () => {
   const big = "9007199254740993";
   // The schema is text, because a number of this file would be rounded already.
-  const root = collection({}, { templates: { "decimal.md": `---\na: ${big}.0\n---\n`, "partly.md": "---\no: {t: x}\n---\n" } });
+  const root = collection({}, { templates: { "decimal.md": `---\na: ${big}.5\n---\n`, "partly.md": "---\no: {t: x}\n---\n" } });
   const schema = (type: string, frontmatter: string) => {
     const kinds = "{belongs_to: {allowed_note_types: {}}, related_to: {allowed_note_types: {}}}";
     write(
@@ -702,14 +702,14 @@ test("a decimal above 2^53 in a default or in the template is asked for, and an 
       `---\nspecification_version: 0.4.0\ndescription: T.\nstorage: {folder_pattern: N}\nrelationships: ${kinds}\nfrontmatter: ${frontmatter}\n---\n`,
     );
   };
-  const object = `{o: {type: object, fields: {t: {type: text}, i: {type: number, default_value: ${big}.0}}}}`;
+  const object = `{o: {type: object, fields: {t: {type: text}, i: {type: number, default_value: ${big}.5}}}}`;
   schema("long", "{a: {type: integer, default_value: 1000000000000000000001}}");
   schema("exact", `{a: {type: any, default_value: {deep: [${big}]}}}`);
   schema("inner", object);
   schema("partly", object);
   schema("items", `{l: {type: list, items: ${object.slice(4, -1)}}}`);
   schema("decimal", "{a: {type: number}}");
-  schema("whole", `{a: {type: any, default_value: {deep: [${big}.0]}}}`);
+  schema("whole", `{a: {type: any, default_value: {deep: [${big}.5]}}}`);
   const asked = (type: string, values: Data = {}) => {
     const { needs, unresolved } = plan(root, type, values, { name: type });
     expect(unresolved.map(({ rule }) => rule)).toEqual(["ER-28"]);
@@ -718,11 +718,13 @@ test("a decimal above 2^53 in a default or in the template is asked for, and an 
   const rounded = (field: string) => `The default of ${field} is a decimal above 2^53, which this tool would round, so it needs a value`;
   expect(create(root, "long", {}, { name: "long" }).content).toContain("a: 1000000000000000000001\n");
   expect(create(root, "exact", {}, { name: "exact" }).content).toContain(`    - ${big}\n`);
+  schema("point", `{a: {type: any, default_value: [${big}.0, 1e23]}}`);
+  expect(create(root, "point", {}, { name: "point" }).content).toContain(`a:\n  - ${big}\n  - 1e+23\n`);
   expect(asked("inner", { o: { t: "x" } })).toEqual([["o", rounded("o.i")]]);
   expect(asked("partly")).toEqual([["o", rounded("o.i")]]);
   expect(asked("items", { l: [{ t: "x", i: 1 }, { t: "y" }] })).toEqual([["l", rounded("l.i")]]);
   expect(asked("whole")).toEqual([["a", rounded("a.deep")]]);
-  expect(asked("decimal")).toEqual([["a", `The template gives a the number ${big}.0, which this tool would round, so it needs a value`]]);
+  expect(asked("decimal")).toEqual([["a", `The template gives a the number ${big}.5, which this tool would round, so it needs a value`]]);
   // A given value makes the default harmless.
   expect(create(root, "inner", { o: { t: "x", i: BigInt(big) } }, { name: "given" }).content).toContain(`  i: ${big}\n`);
   expect(create(root, "decimal", { a: 2 }, { name: "decimal" }).content).toContain("a: 2\n");

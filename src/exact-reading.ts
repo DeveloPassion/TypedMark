@@ -10,7 +10,10 @@ function integerIn(source: string): bigint | undefined {
   const parts = /^([-+]?)(\d*)\.?(\d*)(?:e([-+]?\d+))?$/iu.exec(source);
   if (!parts) return undefined;
   const [, sign, whole = "", fraction = "", exponent = "0"] = parts;
-  const digits = `${whole}${fraction}`.replace(/0+$/u, "");
+  const all = whole + fraction;
+  let end = all.length;
+  while (all[end - 1] === "0") end--;
+  const digits = all.slice(0, end);
   const zeros = Number(exponent) + whole.length - digits.length;
   if (zeros < 0) return digits ? undefined : 0n;
   const integer = BigInt(digits + "0".repeat(digits ? zeros : 0));
@@ -102,5 +105,13 @@ export function parseJson(text: string): unknown {
 }
 
 /** A value as JSON, with each digit of its integers. */
-export const exactJson = (value: unknown, indent?: number): string =>
-  JSON.stringify(value, (_, item) => (typeof item === "bigint" ? `\u0000${item}` : item), indent).replace(/"\\u0000(-?[0-9]+)"/gu, "$1");
+export function exactJson(value: unknown, indent?: number): string {
+  let large = false;
+  const write = (mark: string) => JSON.stringify(value, (_, item) => (typeof item === "bigint" ? ((large = true), `${mark}${item}`) : item), indent);
+  const plain = write("");
+  if (!large) return plain;
+  // A mark that no text of the value has.
+  let mark = "#";
+  while (plain.includes(mark)) mark += "#";
+  return write(mark).replace(new RegExp(`"${mark}(-?[0-9]+)"`, "gu"), "$1");
+}

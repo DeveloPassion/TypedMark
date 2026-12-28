@@ -238,7 +238,8 @@ function grown(lines: readonly string[], key: string, value: unknown, width: num
     for (const [name, item] of Object.entries(next)) {
       if (sameData(old[name], item)) continue;
       const present = node.get(name, true);
-      if (isScalar(present) && (item === null || typeof item !== "object")) present.value = item;
+      // An explicit tag is the type of the old value, so it goes with that value.
+      if (isScalar(present) && !present.tag && (item === null || typeof item !== "object")) present.value = item;
       else node.set(name, document.createNode(item));
     }
     if (!node.items.length) return undefined;

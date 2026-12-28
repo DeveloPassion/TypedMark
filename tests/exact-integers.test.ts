@@ -182,7 +182,7 @@ test("an answer without a large integer has no numbers_as_text", () => {
 });
 
 test("a rollup is exact for integers, and a mean is a number", () => {
-  const values: Record<string, Integer> = { a: BigInt(big), b: 2, c: -BigInt(big) - 4n, d: 0.5 };
+  const values: Record<string, Integer> = { a: BigInt(big), b: 2, c: -BigInt(big) - 4n, d: 0.5, e: 1e23, f: 99999999999999995000000n };
   const roll = (aggregate: string, paths: string[], more: Data = {}) =>
     rollUp(
       [{ path: "top", context: false, children: paths.map((path) => ({ path, context: false, children: [] })) }] as never,
@@ -193,6 +193,7 @@ test("a rollup is exact for integers, and a mean is a number", () => {
   expect(roll("sum", ["a", "b"])).toBe(9007199254740995n);
   expect(roll("sum", ["a", "b", "c"])).toBe(-2);
   expect([roll("min", ["a", "b", "c", "d"]), roll("max", ["a", "b", "c", "d"])]).toEqual([values.c!, values.a!]);
+  expect([roll("min", ["e", "f"]), roll("max", ["e", "f"]), roll("max", ["f", "e"])]).toEqual([values.f!, 1e23, 1e23]);
   expect(roll("sum", ["b", "d"])).toBe(2.5);
   expect(typeof roll("weighted_mean", ["a", "b"], { weight: "w" })).toBe("number");
 });
@@ -411,4 +412,53 @@ test("a board names a column whose own value is text in JSON, and effective-sche
   expect(answer.numbers_as_text).toEqual(["size"]);
   const shown = Bun.spawnSync(["bun", cli, "effective-schema", root, "item", "--schemas", schemaDirectory]);
   expect(shown.stdout.toString()).toContain(`"min": ${big}`);
+});
+
+test("the largest integers stay different in a list, and are checked in a short time", () => {
+  const huge = 10n ** 300n;
+  const errors = (values: unknown[]) => registry.validate("defs.schema.json#/$defs/field_definition", { type: "number", allowed_values: values });
+  expect(errors([huge, huge + 1n, huge + 2n, -huge, 10n ** 400n, 1e300 * 2, Number.MAX_VALUE])).toEqual([]);
+  expect(errors([huge, 1e300])).not.toEqual([]);
+  expect(errors([huge, huge + 1n, huge])).not.toEqual([]);
+});
+
+test("the order compares a decimal and an integer by their digits", () => {
+  const near = 99999999999999995000000n;
+  const root = collection(
+    { item: { frontmatter: "{size: {type: number, unique: true}}" } },
+    {
+      "N/A.md": "---\nnote_type: item\nsize: 1e23\n---\n",
+      "N/B.md": `---\nnote_type: item\nsize: ${near}\n---\n`,
+    },
+  );
+  expect(
+    pathsOf(
+      query(root, {
+        select: [
+          { kind: "path", as: "path" },
+          { kind: "field", field: "size", as: "size" },
+        ],
+        order_by: [{ column: "size" }],
+      }),
+    ),
+  ).toEqual(["N/B.md", "N/A.md"]);
+});
+
+test("exact JSON changes no text, and a long decimal is read in a short time", () => {
+  const value = { a: "\u0000123", b: "#5", c: '"##7"', d: BigInt(big) };
+  expect(exactJson(value)).toBe(`{"a":"\\u0000123","b":"#5","c":"\\"##7\\"","d":${big}}`);
+  const started = performance.now();
+  expect(parseMarkdown(`---\nn: 1.${"0".repeat(200_000)}1e300\n---\n`).data.n).toBe(1e300);
+  expect(performance.now() - started).toBeLessThan(2000);
+});
+
+test("a value with an explicit tag gets the type of its new value", () => {
+  const root = collection(
+    { item: { frontmatter: "{o: {type: object, fields: {a: {type: any}, b: {type: any}}}}" } },
+    {
+      "N/A.md": "---\nnote_type: item\no:\n  a: !!str 5\n  b: 1\n---\n",
+    },
+  );
+  applyEdit(root, planEdit(root, schemaDirectory, { path: "N/A.md", set: { o: { a: 7, b: 1 } } }));
+  expect(text(root, "N/A.md")).toContain("  a: 7\n  b: 1\n");
 });

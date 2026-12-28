@@ -1,5 +1,5 @@
 import { digitsOfInteger, integerOf, type Integer } from "./exact-reading";
-import { isInteger, isNumber } from "./field-values";
+import { compareNumbers, isInteger, isNumber } from "./field-values";
 import type { CollectionModel } from "./collection-model";
 import type { FieldDefinition } from "./field-values";
 import { admittedBy, parseNoteLink, resolveNoteLink } from "./note-links";
@@ -296,8 +296,8 @@ export function rollUp(
       let value: Integer | null = null;
       if (numbers.length) {
         if (rollup.aggregate === "sum") value = sumOf(numbers);
-        if (rollup.aggregate === "min") value = numbers.reduce((low, next) => (next < low ? next : low));
-        if (rollup.aggregate === "max") value = numbers.reduce((high, next) => (next > high ? next : high));
+        if (rollup.aggregate === "min") value = numbers.reduce((low, next) => (compareNumbers(next, low) < 0 ? next : low));
+        if (rollup.aggregate === "max") value = numbers.reduce((high, next) => (compareNumbers(next, high) > 0 ? next : high));
         if (rollup.aggregate === "weighted_mean") {
           const total = entries.reduce((sum, entry) => sum + entry.weight, 0);
           value = total === 0 ? Number(sumOf(numbers)) / numbers.length : entries.reduce((sum, entry) => sum + Number(entry.value) * entry.weight, 0) / total;

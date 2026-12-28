@@ -114,34 +114,21 @@ function shapeValue(value: unknown): unknown {
   const seen = new WeakMap<object, unknown>();
   const pending: Array<{ source: object; target: object }> = [];
   // AJV has no bigint. Two integers must stay different there, and equal to the same decimal, because a list can ask for that.
+  // Only the sign and the size above 2^53 count for the shape, so each integer gets the next number that nothing else has.
   let numbers: Map<bigint, number> | undefined;
-  /** For a number that an integer has, where to look for a free one. */
-  const taken = new Map<number, number>();
-  const take = (number: number) =>
-    // Away from zero, so that it never gets the number of a small integer. Only the largest ones go back.
-    void taken.set(number, number * (Math.abs(number) > 1e300 ? 1 - Number.EPSILON : 1 + Number.EPSILON));
-  const free = (number: number): number => {
-    const passed: number[] = [];
-    for (let next = taken.get(number); next !== undefined; next = taken.get(number)) {
-      passed.push(number);
-      number = next;
-    }
-    for (const other of passed) taken.set(other, number);
-    return number;
-  };
+  let decimals = new Set<number>();
+  let last = 2 ** 53;
   const numberOf = (integer: bigint): number => {
     if (!numbers) {
-      numbers = new Map();
-      for (const decimal of largeDecimals(value)) {
-        numbers.set(digitsOfInteger(decimal), decimal);
-        take(decimal);
-      }
+      decimals = largeDecimals(value);
+      numbers = new Map([...decimals].map((decimal) => [digitsOfInteger(decimal), decimal]));
     }
     let number = numbers.get(integer);
     if (number === undefined) {
-      number = free(Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, Number(integer))));
+      do last += 2;
+      while (decimals.has(last) || decimals.has(-last));
+      number = integer < 0n ? -last : last;
       numbers.set(integer, number);
-      take(number);
     }
     return number;
   };
