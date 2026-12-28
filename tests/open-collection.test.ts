@@ -275,7 +275,8 @@ test("files in memory answer as a disk does", () => {
       try {
         return files.list(path).map(({ name, kind }) => [name, kind]);
       } catch (error) {
-        return (error as NodeJS.ErrnoException).code;
+        // Below a file, Windows says that nothing is there, and Linux that the file is no folder.
+        return reasonOf(error) && "refused";
       }
     };
     expect(names(memory), path).toEqual(names(disk));
