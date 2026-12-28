@@ -1,5 +1,6 @@
 import { isMap, parseDocument, type Document } from "yaml";
 import { InputError } from "./errors";
+import { deepYaml } from "./nesting";
 
 export interface MarkdownDocument {
   data: Record<string, unknown>;
@@ -71,6 +72,8 @@ export function parseMarkdownWithNodes(
     // The newline before the closing delimiter still belongs to YAML content;
     // dropping it changes a final keep-chomp scalar (FND-25/FND-33/FND-36).
     const yaml = lines.slice(1, end).join("\n") + (end > 1 ? "\n" : "");
+    const deep = deepYaml(yaml);
+    if (deep) throw new Error(deep);
     document = parseDocument(yaml, {
       version: "1.2",
       schema: "core",

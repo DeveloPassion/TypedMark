@@ -4,6 +4,7 @@ import { join, posix } from "node:path";
 import { InputError } from "./errors";
 import { arrangeCalendar, arrangeTimeline } from "./calendar-views";
 import type { CollectionModel, ManagedNote } from "./collection-model";
+import { withoutCycles } from "./cycles";
 import { compareFieldValues, equalFieldValues, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
 import { namesOnDisk } from "./names-on-disk";
@@ -345,11 +346,12 @@ export function arrangeBoard(
   });
 }
 
-const show = (value: unknown): string =>
+const show = (value: unknown): string => shownValue(withoutCycles(value));
+const shownValue = (value: unknown): string =>
   value === null || value === undefined
     ? ""
     : Array.isArray(value)
-      ? value.map(show).join(", ")
+      ? value.map(shownValue).join(", ")
       : typeof value === "object"
         ? JSON.stringify(value)
         : String(value);

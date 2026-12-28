@@ -6,7 +6,7 @@ import { matchesNoteType, type SchemaIssue } from "./reuse";
 import { markdownBlockSources, type MarkdownBlockSource } from "./markdown-block-sources";
 import { markdownLinkDestination } from "./markdown-link-destination";
 import { hasUriScheme, isUriReference } from "./uri-syntax";
-import { createNoteLinkLexer } from "./markdown-inline-lexer";
+import { createNoteLinkLexer, type NoteLinkLexer } from "./markdown-inline-lexer";
 import { RELATIONSHIP_KINDS, type RelationshipKind } from "./types";
 
 export interface ParsedNoteLink {
@@ -151,8 +151,8 @@ const wikilinks: TokenizerExtension = {
   // Marked's text rule already stops at '['/'!'; a start callback would
   // repeatedly scan a long remaining suffix before every plain-text token.
   tokenizer(source) {
-    const match = /^!?\[\[[^\]\r\n]+\]\]/u.exec(source);
-    return match ? { type: "typedmarkWikilink", raw: match[0] } : undefined;
+    const raw = (this.lexer as NoteLinkLexer).wikilink(source);
+    return raw === undefined ? undefined : { type: "typedmarkWikilink", raw };
   },
 };
 const markdown = new Marked({ gfm: false });
@@ -521,14 +521,20 @@ export interface FieldLink {
 
 /** Every link stored in the frontmatter of a note, with the `targets` of its field, and the path of that field without positions in a list. */
 export function storedLinks(stored: Record<string, unknown>, fields: Record<string, FieldDefinition> = {}): Array<FieldLink & { field: string }> {
+  // A value can hold itself, behind an alias. Its links are found once.
+  const open = new Set<unknown>();
   const visit = (value: unknown, field: string, definition?: FieldDefinition): Array<FieldLink & { field: string }> => {
     if (typeof value === "string") {
       const link = parseNoteLink(value);
       return link ? [{ link, field, targets: definition?.targets }] : [];
     }
-    if (Array.isArray(value)) return value.flatMap((item) => visit(item, field, definition?.items));
-    if (value === null || typeof value !== "object") return [];
-    return Object.entries(value).flatMap(([key, child]) => visit(child, `${field}.${key}`, own(definition?.fields, key)));
+    if (value === null || typeof value !== "object" || open.has(value)) return [];
+    open.add(value);
+    const links = Array.isArray(value)
+      ? value.flatMap((item) => visit(item, field, definition?.items))
+      : Object.entries(value).flatMap(([key, child]) => visit(child, `${field}.${key}`, own(definition?.fields, key)));
+    open.delete(value);
+    return links;
   };
   const own = (definitions: Record<string, FieldDefinition> | undefined, key: string) =>
     definitions && Object.hasOwn(definitions, key) ? definitions[key] : undefined;

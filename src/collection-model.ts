@@ -116,9 +116,22 @@ export function aliasValueFailure(value: unknown): ValueFailure | undefined {
     return { rule: "MN-82", message: "aliases cannot contain path separators, link metacharacters, or line breaks" };
 }
 
-/** Without its configuration, a collection has no types and no notes, and an empty answer would hide that. */
-export function refuseConfiguration({ configurationIssue: issue, report }: CollectionModel): void {
-  if (!issue) return;
+/** Why typedmark.md cannot be used. */
+function brokenConfiguration({ configurationIssue: issue, report }: CollectionModel): { rule_id?: string; message: string } | undefined {
+  if (!issue) return undefined;
   const rule_id = report.results.find(({ path, message }) => path === "typedmark.md" && message === issue)?.rule_id;
-  throw new InputError(`typedmark.md cannot be used: ${issue}`, { rule_id });
+  return { rule_id, message: `typedmark.md cannot be used: ${issue}` };
+}
+
+/** Without its configuration, a collection has no types and no notes, and an empty answer would hide that. */
+export function refuseConfiguration(model: CollectionModel): void {
+  const broken = brokenConfiguration(model);
+  if (broken) throw new InputError(broken.message, { rule_id: broken.rule_id });
+}
+
+/** The same reason for a plan, which would say that a note or a type is missing. `rule` is the one of the plan, for a reason without its own. */
+export function configurationIssues(model: CollectionModel, rule: string): Array<{ rule: string; message: string }> {
+  const broken = brokenConfiguration(model);
+  if (broken) return [{ rule: broken.rule_id ?? rule, message: broken.message }];
+  return model.associationIssue ? [{ rule, message: `The notes of the collection cannot be read: ${model.associationIssue}` }] : [];
 }

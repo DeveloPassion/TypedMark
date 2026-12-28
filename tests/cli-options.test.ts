@@ -1,0 +1,114 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseCall, usage, UsageError } from "../src/cli-options";
+
+const cli = resolve(import.meta.dir, "../src/cli.ts");
+const refusal = (...args: string[]) => {
+  try {
+    parseCall(args);
+  } catch (error) {
+    if (!(error instanceof UsageError)) throw error;
+    expect(error.message).not.toContain("\n");
+    return error.message;
+  }
+  return undefined;
+};
+const S = ["--schemas", "s"];
+
+test("an option that the command does not have is refused, with the one that is near", () => {
+  expect(refusal("validate", "c", ...S, "--sumary")).toBe("validate has no option --sumary. Did you mean --summary?");
+  expect(refusal("edit", "c", "n", ...S, "--onlynote")).toBe("edit has no option --onlynote. Did you mean --only-note?");
+  expect(refusal("edit", "c", "n", ...S, "--sett", "a=b")).toEndWith("Did you mean --set?");
+  expect(refusal("validate", "c", "--schema", "s")).toEndWith("Did you mean --schemas?");
+  expect(refusal("update", "c", "--recovr")).toEndWith("Did you mean --recover?");
+  expect(refusal("edit", "c", "n", ...S, "--dry-run")).toStartWith("edit has no option --dry-run. It takes <collection> <note-path> ");
+  expect(refusal("edit", "c", "n", ...S, "--x\ny")).toContain("--x\\u000ay");
+});
+
+test("an option of another command is refused too", () => {
+  expect(refusal("describe", "c", ...S, "--write")).toStartWith("describe has no option --write. It takes ");
+  expect(refusal("create", "c", "t", ...S, "--only-note")).toStartWith("create has no option --only-note.");
+  expect(refusal("capabilities", ...S)).toBe("capabilities has no option --schemas. It takes no argument");
+  // A recovery makes no plan, so an option of the plan would mean nothing.
+  expect(refusal("update", "c", "--recover", "--write")).toStartWith("update --recover has no option --write.");
+  expect(parseCall(["update", "c", "--recover", ...S])!.has("--recover")).toBe(true);
+});
+
+test("an argument that has no place is refused", () => {
+  expect(refusal("edit", "c", "n", ...S, "--set", "title=Call", "Ana")).toBe(
+    'edit does not take the argument "Ana". A value with a space needs quotes around it',
+  );
+  expect(refusal("validate", "c", ...S, "-summary")).toEndWith("Did you mean --summary?");
+  expect(refusal("capabilities", "c")).toBe('capabilities does not take the argument "c". It takes no argument');
+  expect(refusal("rename", "c", "a", "b", ...S, "--", "d")).toStartWith('rename does not take the argument "d".');
+});
+
+test("an option with one value is given once, and the others as often as wanted", () => {
+  expect(refusal("describe", "c", ...S, ...S)).toBe("describe takes --schemas only once");
+  expect(refusal("create", "c", "t", ...S, "--name", "a", "--name", "b")).toBe("create takes --name only once");
+  const call = parseCall(["compose", "c", "--name", "n", "--description", "d", "--source", "a", "--source", "b", ...S])!;
+  expect(call.all("--source")).toEqual(["a", "b"]);
+  expect(parseCall(["edit", "c", "n", ...S, "--set", "a=1", "--write", "--set", "b=2", "--write"])!.all("--set")).toEqual(["a=1", "b=2"]);
+});
+
+test("a value stands behind its option, and can start with one dash", () => {
+  expect(refusal("edit", "c", "n", ...S, "--set=title=x")).toBe('edit: --set takes its value as the next argument: --set "title=x"');
+  expect(refusal("edit", "c", "n", ...S, "--write=true")).toBe("edit: --write takes no value");
+  expect(refusal("edit", "c", "n", ...S, "--sets=title=x")).toEndWith("Did you mean --set?");
+  for (const rest of [[], [""], ["--write"], ["--"]]) expect(refusal("edit", "c", "n", ...S, "--set", ...rest)).toBe("edit: --set needs a value");
+  expect(refusal("validate", "c", ...S, "--scope", "cor")).toBe("validate: --scope must be core or full");
+  expect(refusal("validate", "c", ...S, "--mode", "x")).toBe("validate: --mode must be system_definition, instantiated_collection, or both");
+  const call = parseCall(["create", "c", "t", ...S, "--name", "-5", "--set", "a=--write"])!;
+  expect([call.option("--name"), call.all("--set"), call.has("--write")]).toEqual(["-5", ["a=--write"], false]);
+});
+
+test("the places can stand anywhere, and after a separate -- each argument is one", () => {
+  expect(parseCall(["rename", ...S, "c", "a", "--only-note", "b"])!.places).toEqual(["c", "a", "b"]);
+  const call = parseCall(["rename", "c", ...S, "--", "--write", "--"])!;
+  expect([call.places, call.has("--write")]).toEqual([["c", "--write", "--"], false]);
+  expect(refusal("rename", "c", "--a.md", "--b.md", ...S)).toContain("A path that starts with -- goes at the end, after a separate --.");
+});
+
+test("a call without a place or an option that it needs says what the command takes", () => {
+  expect(refusal("read", "c", ...S)).toBe("read requires <collection> <note> --schemas <directory>");
+  expect(refusal("read", "c", "", ...S)).toStartWith("read requires ");
+  expect(refusal("query", "c", ...S, "--query", "q")).toContain("--query-version <exact-version>");
+  expect(parseCall(["nope"])).toBeUndefined();
+  expect(parseCall([])).toBeUndefined();
+});
+
+test("a command that reads an option which its syntax does not have is a defect", () => {
+  const call = parseCall(["describe", "c", ...S])!;
+  expect(call.option("--language")).toBeUndefined();
+  expect(() => call.has("--write")).toThrow("The syntax of describe has no --write");
+});
+
+/** The names of the commands and of their options, as the program has them. */
+const source = readFileSync(cli, "utf8");
+test("the usage text has each command and each option that the program reads, and no other", () => {
+  const known = usage()
+    .replace("Usage: bun src/cli.ts ", "")
+    .split(/ \| (?!--)/u)
+    .map((form) => form.split(" ")[0]);
+  const read = [...source.matchAll(/command === "([a-z-]+)"/gu)].map(([, name]) => name);
+  expect([...new Set(known)].sort()).toEqual([...new Set(read)].sort() as string[]);
+  const options = (text: string) => [...new Set([...text.matchAll(/--[a-z][a-z-]*/gu)].map(([name]) => name))].sort();
+  const code = source.replace(/fail\([^\n]*/gu, "").replace(/^\s*(?:\/\/|\/?\*).*$/gmu, "");
+  expect(options(usage())).toEqual(options(code));
+});
+
+test("each command line of the README is a call that the program takes", () => {
+  const readme = readFileSync(resolve(import.meta.dir, "../README.md"), "utf8");
+  // In a sentence, a call ends at its backtick and can go on in the next line.
+  const calls = readme.matchAll(/`(?:bun run validate|bun src\/cli\.ts) ([^`]+)`|^(?:bun run validate|bun src\/cli\.ts) (.+)$/gmu);
+  const lines = [...calls].map(([, inText, inBlock]) => (inText ?? inBlock)!.trim()).filter((line) => !/\[|\.\.\./u.test(line));
+  expect(lines.length).toBeGreaterThan(12);
+  for (const line of lines) expect([line, parseCall(line.split(/\s+/u)) === undefined]).toEqual([line, false]);
+});
+
+test("the program ends with 2 and one line, and writes nothing", () => {
+  const { exitCode, stdout, stderr } = Bun.spawnSync(["bun", cli, "edit", ".", "A.md", ...S, "--onlynote", "--write"]);
+  expect([exitCode, stdout.toString(), stderr.toString()]).toEqual([2, "", "edit has no option --onlynote. Did you mean --only-note?\n"]);
+  expect(Bun.spawnSync(["bun", cli]).stderr.toString()).toBe(`${usage()}\n`);
+});

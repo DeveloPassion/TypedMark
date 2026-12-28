@@ -3,9 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { planCreate } from "../src/create";
+import { planEdit } from "../src/edits";
 import { reasonOf } from "../src/errors";
 import { WORK } from "../src/journal";
 import { describeCollection, noteFindings, readNote, summarizeFindings } from "../src/read";
+import { planRetype } from "../src/retype";
 import { instantiateSystem } from "../src/system";
 import { validateCollection, validatedModel } from "../src/validator";
 
@@ -391,16 +394,24 @@ test("the answer names the fields that give a number as text", () => {
   expect(read(root, "B")).not.toHaveProperty("numbers_as_text");
 });
 
-test("a path that starts with two dashes is a path, unless it is an option", () => {
+test("a path that starts with two dashes goes after a separate --, or starts with ./", () => {
   const root = collection({ "--x.md": "x", "Tasks/A.md": task() });
-  const call = (...args: string[]) => cli(...args, "--schemas", schemaDirectory);
-  expect(call("rename", root, "--x.md", "x.md").exitCode).toBe(0);
-  expect(call("rename", root, "--x.md", "--y.md").exitCode).toBe(0);
-  expect(call("rename", root, "x.md", "--write").exitCode).toBe(2);
-  expect(JSON.parse(call("read", root, "--x").stdout).path).toBe("--x.md");
-  expect(JSON.parse(call("edit", root, "--x.md", "--set", "a=b").stdout).unresolved[0].message).toContain("--x.md");
-  expect(JSON.parse(call("retype", root, "--x.md", "--to", "task").stdout).unresolved[0].message).toContain("--x.md");
-  for (const option of ["--write", "--only-note", "--set"]) expect(call("edit", root, option).exitCode).toBe(2);
+  const schemas = ["--schemas", schemaDirectory];
+  const call = (command: string, ...args: string[]) => cli(command, root, ...schemas, ...args);
+  expect(call("rename", "--x.md", "x.md")).toMatchObject({ exitCode: 2, stderr: expect.stringContaining("after a separate --") });
+  for (const places of [
+    ["--", "--x.md", "--y.md"],
+    ["./--x.md", "./--y.md"],
+  ]) {
+    const { exitCode, stdout } = call("rename", ...places);
+    expect([exitCode, JSON.parse(stdout).moves]).toEqual([0, [{ from: "--x.md", to: "--y.md" }]]);
+  }
+  expect(call("rename", "x.md", "--write").exitCode).toBe(2);
+  expect(JSON.parse(call("read", "--", "--x").stdout).path).toBe("--x.md");
+  expect(JSON.parse(call("read", "./--x").stdout).path).toBe("--x.md");
+  expect(JSON.parse(call("edit", "--set", "a=b", "--", "--x.md").stdout).unresolved[0].message).toContain("--x.md");
+  expect(JSON.parse(call("retype", "--to", "task", "--", "--x.md").stdout).unresolved[0].message).toContain("--x.md");
+  for (const option of ["--write", "--only-note", "--set"]) expect(call("edit", option).exitCode).toBe(2);
 });
 
 test("the first of two notes with one id has the finding too, and the report stays the same", () => {
@@ -425,7 +436,40 @@ test("each command that needs the configuration gives the same reason when it ca
     },
   );
   expect(new Set(reasons).size).toBe(1);
-  expect(JSON.parse(reasons[0]!).message).toBe("typedmark.md cannot be used: Unrecognized structural key in typedmark.md");
+  const { message } = JSON.parse(reasons[0]!);
+  expect(message).toBe("typedmark.md cannot be used: Unrecognized structural key in typedmark.md");
+  // A command that writes keeps its plan.
+  const plans = [
+    ["edit", "Tasks/A.md", "--set", "status=done"],
+    ["rename", "Tasks/A.md", "Tasks/B.md"],
+    ["retype", "Tasks/A.md", "--to", "project"],
+    ["create", "task", "--set", "title=New"],
+  ];
+  for (const [command, ...args] of plans) {
+    const { exitCode, stdout, stderr } = cli(command!, root, ...args, "--write", "--schemas", schemaDirectory);
+    const { unresolved, written } = JSON.parse(stdout);
+    expect({ command, exitCode, stderr, written, messages: unresolved.map((issue: Data) => issue.message) }).toEqual({
+      command,
+      exitCode: 1,
+      stderr: "",
+      written: false,
+      messages: [message],
+    });
+  }
+});
+
+test("a plan names a typedmark.md that is no YAML, and mappings that cannot be read, with their rule", () => {
+  const root = collection({ "Tasks/A.md": task() });
+  const plans = () => [
+    planEdit(root, schemaDirectory, { path: "Tasks/A.md", set: { status: "done" } }).unresolved,
+    planRetype(root, schemaDirectory, "Tasks/A.md", "project").unresolved,
+    planCreate(root, schemaDirectory, { noteType: "task", values: { title: "New" } }).unresolved,
+  ];
+  write(root, "typedmark.md", "---\nname: [\n---\n");
+  expect(plans()).toEqual(["CM-537", "CM-537", "ER-34"].map((rule) => [{ rule, message: expect.stringMatching(/^typedmark\.md cannot be used: /u) }]));
+  const mapping = { kind: "fixed", note_type: "nope", when: { path: { under: "Tasks/" } } };
+  write(root, "typedmark.md", { ...version, name: "reading", description: "Reading.", note_type_mappings: [mapping] });
+  for (const unresolved of plans()) expect(unresolved).toEqual([{ rule: expect.any(String), message: expect.stringContaining("nope") }]);
 });
 
 test.each(["effective-schema", "view", "read", "create", "edit", "rename", "retype", "instantiate"])("%s without its argument is a wrong call", (command) => {

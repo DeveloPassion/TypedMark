@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { refuseConfiguration, type CollectionModel, type CollectionNote, type ManagedNote } from "./collection-model";
+import { INSIDE_ITSELF } from "./cycles";
 import { InputError } from "./errors";
 import { withTexts } from "./exact-integers";
 import { present } from "./field-needs";
@@ -334,7 +335,7 @@ function plain(value: unknown, open: readonly unknown[] = []): unknown {
   if (value === null || typeof value !== "object") return value;
   if (value instanceof Date) return value.toJSON();
   if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
-  if (open.includes(value)) return "(this value holds itself)";
+  if (open.includes(value)) return INSIDE_ITSELF;
   const inner = (part: unknown) => plain(part, [...open, value]);
   if (Array.isArray(value) || value instanceof Set) return [...value].map(inner);
   const entries = value instanceof Map ? [...value] : Object.entries(value);

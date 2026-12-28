@@ -49,3 +49,28 @@ export function onCycle(nodes: readonly string[], edges: (node: string) => reado
   );
   return nodes.filter((node) => cyclic.has(node));
 }
+
+/** What a display shows in place of a value of YAML that is inside itself, behind an alias. */
+export const INSIDE_ITSELF = "(this value holds itself)";
+
+/** Whether a value of YAML is inside itself. Neither JSON nor a walk through its parts comes to an end there. */
+export function holdsItself(value: unknown, open = new Set<unknown>(), done = new Set<unknown>()): boolean {
+  if (value === null || typeof value !== "object" || done.has(value)) return false;
+  if (open.has(value)) return true;
+  open.add(value);
+  const parts = value instanceof Map ? [...value].flat() : value instanceof Set ? [...value] : Object.values(value);
+  if (parts.some((part) => holdsItself(part, open, done))) return true;
+  open.delete(value);
+  done.add(value);
+  return false;
+}
+
+/** The value, with a text in each place where it is inside itself. */
+export function withoutCycles(value: unknown, open: readonly unknown[] = []): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (open.includes(value)) return INSIDE_ITSELF;
+  if (Array.isArray(value)) return value.map((part) => withoutCycles(part, [...open, value]));
+  // A date and a set keep the form that JSON gives them.
+  if (![null, Object.prototype].includes(Object.getPrototypeOf(value))) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, withoutCycles(part, [...open, value])]));
+}

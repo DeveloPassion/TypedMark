@@ -5,8 +5,9 @@ import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document
 import { InputError, messageOf } from "./errors";
 import { addedFindings, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
-import { noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote } from "./collection-model";
+import { configurationIssues, noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
+import { holdsItself } from "./cycles";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expansion-refresh";
 import type { FieldDefinition } from "./field-values";
@@ -640,6 +641,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   plan.before = earlier.report.results;
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   if (interrupted) unresolved("ER-14", interrupted);
+  plan.unresolved.push(...configurationIssues(model, "ER-14"));
   plan.unresolved.push(...roundingIssues(request.set), ...given.issues);
   if (plan.unresolved.length) return plan;
   const timezone = model.config.timezone ?? "UTC";
@@ -975,9 +977,16 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       return kept;
     };
     /** Rewrite the links of a value, also inside lists and objects, each with the `targets` of its own field. */
-    const relinked = (value: unknown, definition?: FieldDefinition): unknown => {
+    const relinked = (key: string, value: unknown, definition?: FieldDefinition): unknown => {
+      const next = relinkedPart(value, definition, []);
+      if (Object.is(next, value) || !holdsItself(value)) return next;
+      unresolved("ER-10", `${candidate.path}: a link in ${key} must change, and this tool cannot write that value again, because it holds itself`);
+      return value;
+    };
+    const relinkedPart = (value: unknown, definition: FieldDefinition | undefined, open: readonly unknown[]): unknown => {
       if (typeof value === "string") return relink(value, definition?.targets);
-      const each = (child: unknown, own?: FieldDefinition) => relinked(child, own);
+      if (open.includes(value)) return value;
+      const each = (child: unknown, own?: FieldDefinition) => relinkedPart(child, own, [...open, value]);
       if (Array.isArray(value)) {
         const next = value.map((item) => each(item, definition?.items));
         return next.some((item, index) => !Object.is(item, value[index])) ? next : value;
@@ -1012,10 +1021,15 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       const definition = managedNote?.fields[key];
       const targets = (definition?.type === "list" ? definition.items : definition)?.targets;
       const [change, admitted] = [inverse?.changes.get(candidate.path)?.get(key), admittedBy(model, targets)];
+      if (change && holdsItself(value)) {
+        unresolved("ER-1", `${candidate.path}: ${key} must be written again, and this tool cannot do that, because its value holds itself`);
+        delete changes[key];
+        continue;
+      }
       const written: string[] = [];
       const follow = (item: unknown) => {
         const path = typeof item === "string" ? change?.added.get(item) : undefined;
-        if (path === undefined) return relinked(item, definition?.type === "list" ? definition.items : definition);
+        if (path === undefined) return relinked(key, item, definition?.type === "list" ? definition.items : definition);
         const reaches = (link: string, by?: Admitted) => {
           const parsed = parseNoteLink(link);
           return !!parsed && resolved(parsed, mapped(candidate.path), after, by) === mapped(path);
@@ -1040,7 +1054,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     const stored: Data = candidate.stored;
     for (const [key, value] of Object.entries(stored)) {
       if (Object.hasOwn(changes, key)) continue;
-      const linked = relinked(value, managedNote && Object.hasOwn(managedNote.fields, key) ? managedNote.fields[key] : undefined);
+      const linked = relinked(key, value, managedNote && Object.hasOwn(managedNote.fields, key) ? managedNote.fields[key] : undefined);
       // A `.nan` is equal to itself here, so it is not written again (ER-1).
       if (Object.is(linked, value)) continue;
       const next = exactly(key, linked);

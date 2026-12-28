@@ -1,10 +1,12 @@
 import { parse } from "yaml";
 import { sameData } from "./canonical";
 import type { CollectionModel } from "./collection-model";
+import { holdsItself } from "./cycles";
 import { largeIntegers } from "./exact-integers";
 import { derivedValue } from "./expressions";
 import { equalFieldValues, isMapping, validateFieldValue, type FieldDefinition } from "./field-values";
 import { generate, type MaterializationRuntime } from "./materialization";
+import { deepYaml } from "./nesting";
 import { inspectBodyLinks, parseNoteLink, type ParsedNoteLink } from "./note-links";
 
 type Data = Record<string, unknown>;
@@ -38,14 +40,21 @@ export function unclearIssues(unclear: TypedValues["unclear"], model: Collection
 
 export const isDerived = (definition: FieldDefinition | undefined) => has(definition, "computed") || has(definition, "from_date");
 
-/** Why a write of existing notes refuses the values: it would round these integers. */
-export const roundingIssues = (values: Record<string, unknown> = {}): Array<{ rule: string; message: string }> =>
+/** Why a write refuses the values: a value that is inside itself has no end. */
+export const cycleIssues = (values: Record<string, unknown> = {}): Array<{ rule: string; message: string }> =>
   Object.entries(values).flatMap(([field, value]) =>
-    largeIntegers(value).map((integer) => ({
+    holdsItself(value) ? [{ rule: "ER-14", message: `${field}: the value holds itself, and this tool cannot write that` }] : [],
+  );
+/** Why a write of existing notes refuses the values: it would round these integers, or never end. */
+export const roundingIssues = (values: Record<string, unknown> = {}): Array<{ rule: string; message: string }> => [
+  ...cycleIssues(values),
+  ...Object.entries(values).flatMap(([field, value]) =>
+    (holdsItself(value) ? [] : largeIntegers(value)).map((integer) => ({
       rule: "ER-14",
       message: `${field}: ${integer} is above 2^53, and this tool would round it. Write it in the file`,
     })),
-  );
+  ),
+];
 
 /** The assignments that change what a note stores. Writing the same value again is no change (MN-304). */
 export const realChanges = (stored: Data, set: Data): Data =>
@@ -160,8 +169,10 @@ function textsOf(path: string, text: string): string[] {
     if (typeof value === "string") texts.push(value);
     else if (value !== null && typeof value === "object") Object.values(value).forEach(collect);
   };
+  const canvas = /\.canvas$/iu.test(path);
+  if (!canvas && deepYaml(text)) return [text];
   try {
-    collect(/\.canvas$/iu.test(path) ? JSON.parse(text) : parse(text, { version: "1.2", logLevel: "silent" }));
+    collect(canvas ? JSON.parse(text) : parse(text, { version: "1.2", logLevel: "silent" }));
     return texts;
   } catch {
     return [text];

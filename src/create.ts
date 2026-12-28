@@ -1,6 +1,7 @@
 import { addedFindings, findingsOfEdit, type AddedFinding } from "./added-findings";
-import type { CollectionModel, PlannedFiles } from "./collection-model";
+import { configurationIssues, type CollectionModel, type PlannedFiles } from "./collection-model";
 import { collectionState, withNotesOf } from "./collection-state";
+import { holdsItself } from "./cycles";
 import { applyEdit, blockedTargets, EditError, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
 import { asRead, exactData, inexactDecimal, largeIntegers, roundedForms } from "./exact-integers";
 import { ROUNDED } from "./expansion-refresh";
@@ -21,7 +22,7 @@ import { serializeMarkdown } from "./system";
 import { deriveStarter, resolveTemplate } from "./templates";
 import type { ValidationResult } from "./types";
 import { noteFieldDefinitions, readCollectionModel } from "./validator";
-import { derivedChanges, derivedConflicts, givenValues, isDerived, unclearIssues, type GivenValues } from "./writer-values";
+import { cycleIssues, derivedChanges, derivedConflicts, givenValues, isDerived, unclearIssues, type GivenValues } from "./writer-values";
 
 type Data = Record<string, any>;
 type Fields = Record<string, FieldDefinition>;
@@ -119,6 +120,8 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   if (template.kind === "invalid") return refuse({ rule: template.rule, message: template.message });
   const document = template.kind === "file" ? template.document : undefined;
   const exact = document?.frontmatter ? { ...document, data: (exactData(document.frontmatter) ?? {}) as Data } : document;
+  const endless = Object.entries(exact?.data ?? {}).find(([, value]) => holdsItself(value));
+  if (endless) return refuse({ rule: "ER-28", message: `${template.path} gives ${endless[0]} a value that holds itself, and this tool cannot write that` });
   const starter = deriveStarter(schema, config, exact);
   const tracking = before.report.required_extensions["typedmark:template-tracking"] !== undefined;
   const receipts = tracking ? regionReceipts(starter.body) : undefined;
@@ -423,8 +426,9 @@ const withValues = (data: Data): Data => Object.fromEntries(Object.entries(data)
 
 /** Why the request cannot be planned at all. */
 function refusals(model: CollectionModel, noteType: string, given: Data, name: string | undefined): EditIssue[] {
-  const broken = model.configurationIssue ?? model.associationIssue;
-  if (broken) return [{ rule: "ER-34", message: `The configuration of the collection has an error: ${broken}` }];
+  // A caller knows this problem by the rule of the creation.
+  const broken = [...configurationIssues(model, "ER-34").map((issue) => ({ ...issue, rule: "ER-34" })), ...cycleIssues(given)];
+  if (broken.length) return broken;
   const schema = model.schemas.get(noteType);
   if (!schema) return [{ rule: "CM-114", message: `The collection has no note type ${noteType}` }];
   const issue = model.schemaIssues?.get(noteType);

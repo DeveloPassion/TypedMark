@@ -3,6 +3,7 @@ import { extractHeadings } from "./markdown-headings";
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { FrontmatterError, frontmatterFailureRule, parseMarkdown, parseMarkdownWithNodes } from "./frontmatter";
+import { refuseDeepBody } from "./nesting";
 import { plainDataViolation } from "./plain-yaml";
 import type { Document } from "yaml";
 import { compareUnicodeCodePoints } from "./order";
@@ -574,6 +575,7 @@ export function readCollectionModel(
       longNumbers = document.hasFrontmatter && mayLoseDigits(text.slice(0, text.length - document.body.length));
     } catch (error) {
       add(results, config, "invalid_note_frontmatter", notePath, frontmatterFailureRule(error, "MN-118"), errorMessage(error));
+      if (error instanceof FrontmatterError) refuseDeepBody(notePath, error.body);
       documents.push({
         path: notePath,
         digest: digest(bytes),
@@ -584,6 +586,7 @@ export function readCollectionModel(
       });
       continue;
     }
+    refuseDeepBody(notePath, document.body);
     const association = selectNoteType(config, notePath, document.data, document.hasFrontmatter);
     const candidates = candidateTypes(association);
     documents.push({
@@ -885,6 +888,7 @@ function validateTemplate(
     return;
   }
   const template = selected.document;
+  refuseDeepBody(selected.path, template.body);
   templates.push({ ...context, stored: template.data, body: template.body, hasFrontmatter: template.hasFrontmatter });
   for (const failure of validateTemplateFields(template.data, schema, config, noteType)) {
     add(results, config, "invalid_template", selected.path, failure.rule, failure.message, { field: failure.field });

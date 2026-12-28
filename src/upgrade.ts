@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, parseDocument, type Document } from "yaml";
 import { addedFindings } from "./added-findings";
 import { parseBodyRegions } from "./body-regions";
+import { deepYaml, refuseDeepBody } from "./nesting";
 import { EditError, type EditIssue, locate } from "./edits";
 import { messageOf } from "./errors";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
@@ -65,6 +66,8 @@ function placeOf(document: Document, path: readonly string[], source: string): {
 }
 
 const read = (source: string): { document: Document; data: unknown } => {
+  const deep = deepYaml(source);
+  if (deep) throw new Unsafe(deep);
   const document = parseDocument(source, { version: "1.2", schema: "core", intAsBigInt: true });
   if (document.errors.length) throw new Unsafe(document.errors[0]!.message.split("\n")[0]!);
   return { document, data: document.toJS({ maxAliasCount: -1 }) };
@@ -115,13 +118,14 @@ function artifactPlaces(text: string, queries: readonly string[][]): Array<{ sta
 }
 
 /** The places of the versions of queries in the expansion markers of a note or template (RHT-247). */
-function markerPlaces(text: string): Array<{ start: number; end: number }> {
+function markerPlaces(path: string, text: string): Array<{ start: number; end: number }> {
   if (!text.includes("typedmark:expansion") || !text.includes(VERSION)) return [];
   const bodyStart = text.length - (locate(text)?.split.body.length ?? text.length - (text.startsWith("﻿") ? 1 : 0));
   const body = text.slice(bodyStart);
   const lines: Array<{ start: number; text: string }> = [];
   for (const match of body.matchAll(/([^\r\n]*)(?:\r\n|\r|\n|$)/gu)) lines.push({ start: bodyStart + match.index, text: match[1]! });
   const query = ["source", "query", VERSION];
+  refuseDeepBody(path, body);
   return parseBodyRegions(body, "expansion").starts.flatMap(({ line, descriptor }) => {
     if (at(descriptor, ["source", "kind"]) !== "query" || !earlier(at(descriptor, query))) return [];
     const marker = lines[line]!;
@@ -188,7 +192,7 @@ export function planUpgrade(collectionRoot: string, schemaDirectory: string): Up
       const exact = Buffer.from(text).equals(bytes);
       try {
         if (!exact && kind !== "text") throw new Unsafe("it is not valid UTF-8");
-        const places = kind === "text" ? markerPlaces(text) : artifactPlaces(text, kind.queries);
+        const places = kind === "text" ? markerPlaces(name.normalize("NFC"), text) : artifactPlaces(text, kind.queries);
         if (!places.length) continue;
         if (!exact) throw new Unsafe("it is not valid UTF-8");
         plan.files.push({ path: name, versions: places.length, content: Buffer.from(replaced(text, places)), before: digest(bytes) });

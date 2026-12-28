@@ -114,10 +114,22 @@ export function canonicalArtifact(data: Data | undefined, body: string, kind: "s
   return result;
 }
 export const sameData = (left: unknown, right: unknown): boolean => isDeepStrictEqual(comparable(left), comparable(right));
-/** One representation per number, whatever its spelling was; undefined and null write the same. */
-function comparable(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(comparable);
-  if (isData(value)) return new Map(Object.keys(value).map((key) => [key, comparable(value[key])]));
+/** One representation per number, whatever its spelling was; undefined and null write the same. A value that holds itself does so here too. */
+function comparable(value: unknown, known = new Map<unknown, unknown>()): unknown {
+  if (known.has(value)) return known.get(value);
+  if (Array.isArray(value)) {
+    const items: unknown[] = [];
+    known.set(value, items);
+    for (const item of value) items.push(comparable(item, known));
+    return items;
+  }
+  if (isData(value)) {
+    // Not a Map: the comparison of Maps that hold themselves does not end. Without a prototype, `__proto__` is a key.
+    const entries: Data = Object.create(null);
+    known.set(value, entries);
+    for (const key of Object.keys(value)) entries[key] = comparable(value[key], known);
+    return entries;
+  }
   // A number without a fraction or an exponent is written and read back as an integer (SCE-86).
   return typeof value === "number" && /^-?[0-9]+$/u.test(String(value)) ? BigInt(String(value)) : (value ?? null);
 }

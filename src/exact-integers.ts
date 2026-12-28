@@ -1,8 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
 import { isAlias, isNode, isScalar, parseDocument, visit, type Document, type Scalar } from "yaml";
 import { digitsOf } from "./canonical";
+import { holdsItself } from "./cycles";
 import { InputError } from "./errors";
 import { isMapping, type FieldDefinition } from "./field-values";
+import { deepYaml } from "./nesting";
 
 /**
  * The data of a YAML document, with a bigint for each integer that a number would write with
@@ -80,6 +82,8 @@ const YAML = { version: "1.2", schema: "core" } as const;
  */
 export function parseValue(text: string, definition?: FieldDefinition): unknown {
   if (definition?.type === "text" || definition?.type === "link") return parseText(text);
+  const deep = deepYaml(text, 1);
+  if (deep) throw new InputError(deep);
   const document = parseDocument(text, YAML);
   const [error] = document.errors;
   if (error) throw new InputError(error.message.split("\n")[0]!.replace(/ at line \d+, column \d+:$/u, ""));
@@ -90,7 +94,9 @@ export function parseValue(text: string, definition?: FieldDefinition): unknown 
   });
   const decimal = inexactDecimal(document);
   if (decimal !== undefined) throw new InputError(`the number ${decimal} would lose precision`);
-  return exactData(document);
+  const value = exactData(document);
+  if (holdsItself(value)) throw new InputError("the value holds itself, and this tool cannot write that");
+  return value;
 }
 
 /**

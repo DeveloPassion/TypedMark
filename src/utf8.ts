@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { InputError, JsonError } from "./errors";
+import { deepJson } from "./nesting";
 
 /** Decode file bytes without replacement or BOM removal.
  * The caller owns syntax/BOM policy; malformed encoding is an operational error.
@@ -18,9 +19,13 @@ export function decodeUtf8(bytes: Uint8Array, source: string): string {
 /** The data of a JSON file. The error of a file that is not JSON names the file. */
 export function readJson(path: string): unknown {
   const text = decodeUtf8(readFileSync(path), path);
+  let data: unknown;
   try {
-    return JSON.parse(text);
+    data = JSON.parse(text);
   } catch (error) {
     throw new JsonError(`${path} is not valid JSON: ${String(error)}`, { cause: error });
   }
+  const deep = deepJson(data);
+  if (deep) throw new InputError(`${path} cannot be read: ${deep}`);
+  return data;
 }

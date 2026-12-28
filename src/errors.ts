@@ -19,7 +19,7 @@ export class JsonError extends SyntaxError {}
 export interface ErrorReason {
   rule_id?: string;
   message: string;
-  /** The notes that the input can mean, when it means several. */
+  /** The notes that the input can mean, when it means several, or the one that cannot be read. */
   paths?: string[];
 }
 

@@ -69,7 +69,8 @@ and prepares the server of [#92](https://github.com/DeveloPassion/TypedMark/issu
 - A default of a schema above 2^53, or with too many decimals, is still rounded.
 - `--set` cannot give a number, a list, or a boolean to a field without a known type. It has to be
   written in the file.
-- `edit` still fails on a note with a value that holds itself.
+- `edit` failed on a note with a value that holds itself. It works since
+  [079](079-options-and-rare-inputs.md).
 - A link that a default value gives is not in `links_out`. A field value that is not a link by
   its syntax is only in the findings.
 - A read during a write of another process sees the files as they are at that moment.

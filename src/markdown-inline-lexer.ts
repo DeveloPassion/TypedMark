@@ -8,8 +8,10 @@ class NoteLinkTokenizer extends Tokenizer {
   }
 }
 
-class NoteLinkLexer extends Lexer {
+export class NoteLinkLexer extends Lexer {
   #masking = false;
+  /** What is left of the text where the last wikilink without its end stopped. */
+  #unclosed = Number.POSITIVE_INFINITY;
 
   constructor(extensions?: MarkedOptions["extensions"]) {
     const tokenizer = new NoteLinkTokenizer({ gfm: false });
@@ -53,14 +55,30 @@ class NoteLinkLexer extends Lexer {
 
   override inlineTokens(source: string, tokens: Token[] = []): Token[] {
     const priorPhase = this.#masking;
+    const priorUnclosed = this.#unclosed;
     this.#masking = true;
+    this.#unclosed = Number.POSITIVE_INFINITY;
     try {
       const result = super.inlineTokens(source, tokens);
       if (this.#masking) throw new Error("Marked's inline mask hook contract changed");
       return result;
     } finally {
       this.#masking = priorPhase;
+      this.#unclosed = priorUnclosed;
     }
+  }
+
+  /**
+   * The wikilink at the start of what is left of the text. Each `[[` before the place where one had
+   * no end stops there too, so a line with many brackets is read once and not once for each bracket.
+   */
+  wikilink(rest: string): string | undefined {
+    if (rest.length > this.#unclosed) return undefined;
+    const [all, start, target, end] = /^(!?\[\[)([^\]\r\n]*)(\]\])?/u.exec(rest) ?? [];
+    if (all === undefined) return undefined;
+    if (target && end) return all;
+    this.#unclosed = rest.length - start!.length - target!.length;
+    return undefined;
   }
 }
 

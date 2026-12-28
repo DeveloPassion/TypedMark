@@ -1,4 +1,5 @@
 import { Lexer, type Token } from "marked";
+import { deepJson } from "./nesting";
 
 export interface BodyRegion {
   descriptor: unknown;
@@ -48,10 +49,13 @@ function codeLines(tokens: Token[], start: number, excluded: Set<number>): void 
 
 /** Shared source-line extraction; descriptor semantics remain with each contract. */
 export function parseBodyRegions(body: string, kind: Kind) {
+  // Most bodies have no marker, and then the blocks do not matter.
+  if (!body.includes(`typedmark:${kind}`)) return { used: false, regions: [], ranges: [], failures: [], enclosing: new Set<string>(), starts: [] };
   const source = body.replace(/\r\n?/g, "\n");
   const lines = source.split("\n");
   const excluded = new Set<number>();
-  codeLines(Lexer.lex(source, { gfm: false }), 0, excluded);
+  // Only the blocks: the links and the emphasis in them say nothing about a marker, and can take long.
+  codeLines(new Lexer({ gfm: false }).blockTokens(source), 0, excluded);
   const regions: BodyRegion[] = [];
   const ranges: RegionRange[] = [];
   const failures: RegionFailure[] = [];
@@ -91,13 +95,21 @@ export function parseBodyRegions(body: string, kind: Kind) {
         fail(rule.hyphen, "Region descriptor contains a double hyphen");
         continue;
       }
+      let descriptor: { id?: unknown };
       try {
-        entry.descriptor = JSON.parse(marker[1]!);
+        descriptor = JSON.parse(marker[1]!);
       } catch {
         nest();
         fail(rule.start, "Region descriptor is not a JSON object");
         continue;
       }
+      const deep = deepJson(descriptor);
+      if (deep) {
+        nest();
+        fail(rule.start, `Region descriptor cannot be read: ${deep}`);
+        continue;
+      }
+      entry.descriptor = descriptor;
       starts.push({ line, descriptor: entry.descriptor });
       const id = entry.descriptor?.id;
       nest(id);

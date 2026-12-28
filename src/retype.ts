@@ -4,7 +4,8 @@ import { join, relative } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import { InputError, messageOf } from "./errors";
 import { addedFindings } from "./added-findings";
-import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
+import { configurationIssues, noteFieldDefinitions, type CollectionModel } from "./collection-model";
+import { holdsItself } from "./cycles";
 import { markerArchived } from "./archive-markers";
 import { collectionState, copyDifferences, refuse, withNotesOf, type CollectionState } from "./collection-state";
 import { applyEdit, blockedTargets, frontmatterDocument, planEdit, type EditPlan } from "./edits";
@@ -14,6 +15,7 @@ import { digest, interruption } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
 import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
+import { deepYaml } from "./nesting";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./storage";
 import type { Severity, ValidationResult } from "./types";
@@ -147,6 +149,8 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     unresolved("ER-14", interrupted);
     return plan;
   }
+  plan.unresolved.push(...configurationIssues(model, "RT-1"));
+  if (plan.unresolved.length) return plan;
   const target = model.schemas.get(to);
   const { values: given, unclear } = givenValues(options.values, target && noteFieldDefinitions(target));
   plan.unresolved.push(...roundingIssues(given), ...unclearIssues(unclear, model, to));
@@ -176,6 +180,8 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   const exact = (exactData(document) ?? {}) as Data;
   const decimal = inexactDecimal(document);
   if (decimal !== undefined) unresolved("RT-3", `The frontmatter must be written again, and the number ${decimal} would lose digits`);
+  for (const [field, value] of Object.entries(note.stored))
+    if (holdsItself(value)) unresolved("RT-3", `The frontmatter must be written again, and this tool cannot write ${field}, because its value holds itself`);
 
   // Existing preservation block (RT-13, RT-18): parse it before moving content.
   const blocks = locateBodyBlocks(note.body);
@@ -184,12 +190,15 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   let entries: PreservedEntry[] = [];
   if (preservation[0]) {
     try {
+      const deep = deepYaml(preservation[0].literal ?? "");
+      if (deep) throw new Error(deep);
       const block = parseDocument(preservation[0].literal ?? "", { version: "1.2", schema: "core" });
       if (block.errors[0]) throw block.errors[0];
       const lost = inexactDecimal(block);
       if (lost !== undefined) throw new Error(`the number ${lost} would lose digits`);
       const parsed = exactData(block);
       if (!Array.isArray(parsed)) throw new Error("not a list");
+      if (holdsItself(parsed)) throw new Error("it has a value that holds itself");
       entries = parsed as PreservedEntry[];
     } catch (error) {
       unresolved("RT-20", `The preservation block cannot be parsed: ${error instanceof Error ? error.message : String(error)}`);
