@@ -1,3 +1,4 @@
+import { digitsOfInteger } from "./exact-reading";
 import Ajv2020, { type ErrorObject, type SchemaObject, type ValidateFunction } from "ajv/dist/2020";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -90,6 +91,21 @@ export class SchemaRegistry {
   }
 }
 
+/** The numbers of a value that are integers above 2^53, such as `1e23`. */
+function largeDecimals(value: unknown): Set<number> {
+  const found = new Set<number>();
+  const seen = new Set<unknown>();
+  const pending = [value];
+  while (pending.length) {
+    const part = pending.pop();
+    if (typeof part === "number" && Number.isInteger(part) && !Number.isSafeInteger(part)) found.add(part);
+    if (part === null || typeof part !== "object" || seen.has(part)) continue;
+    seen.add(part);
+    for (const child of Object.values(part)) pending.push(child);
+  }
+  return found;
+}
+
 /** AJV's JavaScript object test also accepts native YAML containers as maps.
  * Validate their shape without changing the original model or opaque values.
  * A symbol matches no JSON type, but remains accepted by an unconstrained {}.
@@ -97,17 +113,36 @@ export class SchemaRegistry {
 function shapeValue(value: unknown): unknown {
   const seen = new WeakMap<object, unknown>();
   const pending: Array<{ source: object; target: object }> = [];
-  // AJV has no bigint. Two integers must stay different there, because a list can ask for that.
-  const numbers = new Map<bigint, number>();
-  const taken = new Set<number>();
+  // AJV has no bigint. Two integers must stay different there, and equal to the same decimal, because a list can ask for that.
+  let numbers: Map<bigint, number> | undefined;
+  /** For a number that an integer has, where to look for a free one. */
+  const taken = new Map<number, number>();
+  const take = (number: number) =>
+    // Away from zero, so that it never gets the number of a small integer. Only the largest ones go back.
+    void taken.set(number, number * (Math.abs(number) > 1e300 ? 1 - Number.EPSILON : 1 + Number.EPSILON));
+  const free = (number: number): number => {
+    const passed: number[] = [];
+    for (let next = taken.get(number); next !== undefined; next = taken.get(number)) {
+      passed.push(number);
+      number = next;
+    }
+    for (const other of passed) taken.set(other, number);
+    return number;
+  };
   const numberOf = (integer: bigint): number => {
-    let number = numbers.get(integer) ?? Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, Number(integer)));
-    if (!numbers.has(integer))
-      if (!numbers.has(integer))
-        // Away from zero, so that it never gets the number of a small integer. Only the largest ones go back.
-        for (const step = Math.abs(number) > 1e300 ? 1 - Number.EPSILON : 1 + Number.EPSILON; taken.has(number); ) number *= step;
-    numbers.set(integer, number);
-    taken.add(number);
+    if (!numbers) {
+      numbers = new Map();
+      for (const decimal of largeDecimals(value)) {
+        numbers.set(digitsOfInteger(decimal), decimal);
+        take(decimal);
+      }
+    }
+    let number = numbers.get(integer);
+    if (number === undefined) {
+      number = free(Math.max(-Number.MAX_VALUE, Math.min(Number.MAX_VALUE, Number(integer))));
+      numbers.set(integer, number);
+      take(number);
+    }
     return number;
   };
   const project = (item: unknown): unknown => {

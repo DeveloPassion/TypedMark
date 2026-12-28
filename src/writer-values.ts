@@ -3,7 +3,7 @@ import { sameData } from "./canonical";
 import type { CollectionModel } from "./collection-model";
 import { holdsItself } from "./cycles";
 import { derivedValue } from "./expressions";
-import { equalFieldValues, isMapping, validateFieldValue, type FieldDefinition } from "./field-values";
+import { equalFieldValues, isMapping, isNumber, validateFieldValue, type FieldDefinition } from "./field-values";
 import { generate, type MaterializationRuntime } from "./materialization";
 import { deepYaml } from "./nesting";
 import { inspectBodyLinks, parseNoteLink, type ParsedNoteLink } from "./note-links";
@@ -125,7 +125,7 @@ export const withNested = (value: unknown, [key, ...rest]: readonly string[], ne
 export function immutableChange(fields: Fields, stored: Data, next: Data, timezone: string): { rule: string; field: string } | undefined {
   const same = (left: unknown, right: unknown, definition: FieldDefinition) => {
     if (sameData(left, right)) return true;
-    if (typeof left !== typeof right) return false;
+    if (typeof left !== typeof right && !(isNumber(left) && isNumber(right))) return false;
     try {
       return equalFieldValues(left, right, definition, timezone);
     } catch {

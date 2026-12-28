@@ -21,9 +21,12 @@ export function digitTexts(document: Document): unknown {
   const exact = document.clone() as Document;
   visit(exact, {
     Scalar(_, node) {
+      if (losesDigits(node)) {
+        node.value = node.source;
+        return;
+      }
       const integer = largeInteger(node);
       if (integer !== undefined) node.value = inJson(integer);
-      else if (losesDigits(node)) node.value = node.source;
     },
   });
   return exact.toJS({ maxAliasCount: -1 });

@@ -1,3 +1,5 @@
+import { exactJson } from "./exact-reading";
+import { withoutCycles } from "./cycles";
 import { resolve } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { parseCall, usage, UsageError, type Call } from "./cli-options";
@@ -183,7 +185,8 @@ async function main(): Promise<void> {
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "effective-schema") {
     // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).
-    console.log(json(exportCollectionEffectiveSchema({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }, first)));
+    // Its contract has a number for a limit, so also a large integer is one here.
+    console.log(exactJson(withoutCycles(exportCollectionEffectiveSchema({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }, first)), 2));
   } else if (command === "suggest-types") {
     // Advice only (#119); --write stores note_type for high-confidence suggestions that then validate.
     const suggestions = suggestTypes(collectionAt(target), schemas());

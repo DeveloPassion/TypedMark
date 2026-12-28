@@ -3,7 +3,7 @@ import { Temporal } from "@js-temporal/polyfill";
 import { InputError } from "./errors";
 import { markerArchived } from "./archive-markers";
 import { noteFieldDefinitions, type ManagedNote } from "./collection-model";
-import { integerOf, type Integer } from "./exact-reading";
+import { digitsOfInteger, integerOf, type Integer } from "./exact-reading";
 import { equalFieldValues, expandObjectDefaults, isInteger, isMapping, isTemplatePlaceholder, validateFieldValue, type FieldDefinition } from "./field-values";
 import { titleFallback } from "./storage";
 import { mandatoryTags, type TemplateContext, type TemplateSchema } from "./templates";
@@ -196,7 +196,7 @@ export const sequenceOf = ({ generated }: FieldDefinition) =>
 function nextInSequence(job: { type: string; field: string; definition: FieldDefinition }, held: readonly ManagedNote[], attempt: number): Integer {
   const { start = 1, scope = "note_type" } = sequenceOf(job.definition)!;
   const stored = held.filter(({ noteType }) => scope === "collection" || noteType === job.type).map((note) => note.stored[job.field]);
-  const numbers = stored.filter(isInteger).map(BigInt);
+  const numbers = stored.filter(isInteger).map(digitsOfInteger);
   const next = numbers.length ? numbers.reduce((high, value) => (value > high ? value : high)) + 1n : BigInt(start);
   return integerOf(next + BigInt(attempt));
 }

@@ -1,4 +1,4 @@
-import { integerOf, type Integer } from "./exact-reading";
+import { digitsOfInteger, integerOf, type Integer } from "./exact-reading";
 import { isInteger, isNumber } from "./field-values";
 import type { CollectionModel } from "./collection-model";
 import type { FieldDefinition } from "./field-values";
@@ -246,7 +246,7 @@ export interface RolledNode extends TreeNode {
 const sumOf = (numbers: readonly Integer[]): Integer =>
   numbers.some((value) => !isInteger(value))
     ? numbers.reduce<number>((total, next) => total + Number(next), 0)
-    : integerOf(numbers.reduce<bigint>((total, next) => total + BigInt(next), 0n));
+    : integerOf(numbers.reduce<bigint>((total, next) => total + digitsOfInteger(next), 0n));
 
 /** Roll values up each occurrence's subtree; own values win, and nothing is written (CM-612 to CM-616). */
 export function rollUp(

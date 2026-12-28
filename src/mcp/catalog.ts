@@ -259,7 +259,8 @@ export const OPERATIONS: readonly Operation[] = [
     writes: false,
     parameters: [{ name: "type", type: "text", about: "the name of a type that is not abstract" }],
     returns: "EffectiveSchema",
-    types: `interface EffectiveSchema {
+    types: `// An integer above 2^53, such as in min or allowed_values, is a text with each digit here.
+interface EffectiveSchema {
   contract: string; version: string; specification_version: string;
   note_type: string; label: string; description: string; ancestors?: string[];
   fields: Record<string, { definition: { type: string; [key: string]: unknown }; origin: { kind: string; [key: string]: unknown } }>;

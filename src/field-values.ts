@@ -1,5 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
-import type { Integer } from "./exact-reading";
+import { digitsOfInteger, type Integer } from "./exact-reading";
 import { parseNoteLink } from "./note-links";
 import { hasUriScheme, isUriReference } from "./uri-syntax";
 
@@ -57,9 +57,10 @@ export function boundRule(type: FieldType, bound: "min" | "max"): string {
 
 export const isInteger = (value: unknown): value is Integer => typeof value === "bigint" || Number.isInteger(value);
 export const isNumber = (value: unknown): value is Integer => typeof value === "bigint" || Number.isFinite(value);
-/** The order of two numbers. JavaScript compares a number with a bigint exactly, but cannot subtract them. NaN when one is no number. */
+/** The order of two numbers. An integer beside a decimal such as `1e23` is compared by the digits (FDR-241). NaN when one is no number. */
 export function compareNumbers(left: unknown, right: unknown): number {
-  const [a, b] = [left, right].map((value) => (typeof value === "bigint" ? value : Number(value))) as [Integer, Integer];
+  let [a, b] = [left, right].map((value) => (typeof value === "bigint" ? value : Number(value))) as [Integer, Integer];
+  if (typeof a !== typeof b && isInteger(a) && isInteger(b)) [a, b] = [digitsOfInteger(a), digitsOfInteger(b)];
   return a < b ? -1 : a > b ? 1 : a == b ? 0 : Number.NaN;
 }
 export function isMapping(value: unknown): value is Record<string, unknown> {

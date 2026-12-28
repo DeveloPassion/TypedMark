@@ -5,16 +5,42 @@ export type Integer = number | bigint;
 
 export const integerOf = (integer: bigint): Integer => (Number.isSafeInteger(Number(integer)) ? Number(integer) : integer);
 
+/** The integer that a decimal text such as `1.5e3` is, or undefined when it has a fraction. */
+function integerIn(source: string): bigint | undefined {
+  const parts = /^([-+]?)(\d*)\.?(\d*)(?:e([-+]?\d+))?$/iu.exec(source);
+  if (!parts) return undefined;
+  const [, sign, whole = "", fraction = "", exponent = "0"] = parts;
+  const digits = `${whole}${fraction}`.replace(/0+$/u, "");
+  const zeros = Number(exponent) + whole.length - digits.length;
+  if (zeros < 0) return digits ? undefined : 0n;
+  const integer = BigInt(digits + "0".repeat(digits ? zeros : 0));
+  return sign === "-" ? -integer : integer;
+}
+
+/**
+ * An integer value with each digit. A decimal above 2^53, such as `1e23`, is a number, and stands for its shortest
+ * text, which is the one that this tool writes. The binary value behind it has digits that nobody wrote.
+ */
+export const digitsOfInteger = (value: Integer): bigint =>
+  typeof value === "bigint" ? value : Number.isSafeInteger(value) ? BigInt(value) : integerIn(String(value))!;
+
 /** Whether a text can have an integer above 2^53. Most texts have none, and then they are read only once. */
-const mayHoldLarge = (text: string): boolean => /\d{16}|0x[\da-f]{14}|0o[0-7]{18}/iu.test(text);
+const mayHoldLarge = (text: string): boolean => /(?:\d\.?){16}|0x[\da-f]{14}|0o[0-7]{18}/iu.test(text);
+
+/** The integer that a text stands for when a number has no place for it. An integer with a fraction or an exponent, such as `9007199254740993.0`, counts only when a number changes its digits. */
+function largeOf(source: string, value: number): bigint | undefined {
+  if (/^(?:[-+]?[0-9]+|0x[0-9a-f]+|0o[0-7]+)$/iu.test(source)) {
+    const integer = BigInt(source);
+    return typeof integerOf(integer) === "bigint" ? integer : undefined;
+  }
+  // Without this limit, a short text such as 1e999999999 would become a very long integer.
+  if (!Number.isInteger(value) || Number.isSafeInteger(value)) return undefined;
+  const integer = integerIn(source);
+  return integer === undefined || integer === digitsOfInteger(value) ? undefined : integer;
+}
 
 /** The integer of a YAML scalar when it is above 2^53. */
-export function largeInteger({ value, source = "" }: Scalar): bigint | undefined {
-  if (typeof value !== "number") return undefined;
-  if (!/^(?:[-+]?[0-9]+|0x[0-9a-f]+|0o[0-7]+)$/iu.test(source)) return undefined;
-  const integer = BigInt(source);
-  return typeof integerOf(integer) === "bigint" ? integer : undefined;
-}
+export const largeInteger = ({ value, source = "" }: Scalar): bigint | undefined => (typeof value === "number" ? largeOf(source, value) : undefined);
 
 /** The data of a YAML document with each digit of its integers. The document stays as it is. */
 export function exactData(document: Document): unknown {
@@ -34,15 +60,31 @@ export function dataOf(document: Document, text: string): unknown {
   return mayHoldLarge(text) ? exactData(document) : data;
 }
 
+/** A valid JSON text with a letter before each string, and each large integer as a string with another letter. */
+function markedJson(text: string): string {
+  const parts: string[] = [];
+  const numbers = (part: string) =>
+    part.replace(/-?\d+(?:\.\d+)?(?:e[-+]?\d+)?/giu, (token) => {
+      const integer = largeOf(token, Number(token));
+      return integer === undefined ? token : `"n${integer}"`;
+    });
+  // Not one regular expression for all of it: that one lost a part of a string with a million escapes.
+  let at = 0;
+  for (let start = text.indexOf('"'); start >= 0; start = text.indexOf('"', at)) {
+    let end = start + 1;
+    while (text[end] !== '"') end += text[end] === "\\" ? 2 : 1;
+    parts.push(numbers(text.slice(at, start)), '"s', text.slice(start + 1, end + 1));
+    at = end + 1;
+  }
+  parts.push(numbers(text.slice(at)));
+  return parts.join("");
+}
+
 /** The data of a JSON text with each digit of its integers. It throws as JSON.parse does. */
 export function parseJson(text: string): unknown {
   const data: unknown = JSON.parse(text);
   if (!mayHoldLarge(text)) return data;
-  // The text is valid, so each token is a string, a number, or a sign. A letter before each string tells it apart from an integer.
-  const marked = text.replace(/"(?:[^"\\]+|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?/gu, (token) => {
-    if (token.startsWith('"')) return `"s${token.slice(1)}`;
-    return /^-?\d+$/u.test(token) && typeof integerOf(BigInt(token)) === "bigint" ? `"n${token}"` : token;
-  });
+  const marked = markedJson(text);
   const root: unknown[] = [];
   // Without a recursion, because the depth of a file has no limit here.
   const pending: Array<{ from: object; to: object }> = [{ from: [JSON.parse(marked)], to: root }];
@@ -60,5 +102,5 @@ export function parseJson(text: string): unknown {
 }
 
 /** A value as JSON, with each digit of its integers. */
-export const exactJson = (value: unknown): string =>
-  JSON.stringify(value, (_, item) => (typeof item === "bigint" ? `\u0000${item}` : item)).replace(/"\\u0000(-?[0-9]+)"/gu, "$1");
+export const exactJson = (value: unknown, indent?: number): string =>
+  JSON.stringify(value, (_, item) => (typeof item === "bigint" ? `\u0000${item}` : item), indent).replace(/"\\u0000(-?[0-9]+)"/gu, "$1");

@@ -6,6 +6,7 @@ import { applyCreate, planCreate } from "../src/create";
 import { applyEdit, planEdit } from "../src/edits";
 import { answerJson, columnsAsText } from "../src/exact-integers";
 import { exactJson, integerOf, parseJson, type Integer } from "../src/exact-reading";
+import { expansionValues } from "../src/expansion-sources";
 import { compareNumbers } from "../src/field-values";
 import { parseMarkdown } from "../src/frontmatter";
 import { presentView, renderPresentation, viewAnswer } from "../src/present";
@@ -27,7 +28,7 @@ afterEach(() => {
 type Data = Record<string, unknown>;
 const big = "9007199254740993";
 const kinds = "relationships: {belongs_to: {allowed_note_types: {}}, related_to: {allowed_note_types: {}}}";
-const contracts = ["queries", "views", "expansion", "expressions"].map((name) => `"typedmark:${name}": 0.1.0`).join(", ");
+const contracts = ["queries", "views", "expansion", "expressions", "authoring"].map((name) => `"typedmark:${name}": 0.1.0`).join(", ");
 
 /** A collection with schemas as text, because a number of this file is already rounded. */
 function collection(types: Record<string, { frontmatter: string; storage?: string }>, files: Record<string, string>): string {
@@ -68,7 +69,7 @@ test("frontmatter and JSON give a bigint only for an integer above 2^53", () => 
     c: -BigInt(big),
     d: BigInt(big),
     e: BigInt(big),
-    f: 9007199254740992,
+    f: BigInt(big),
     g: big,
     [big]: BigInt(big),
   });
@@ -305,4 +306,109 @@ describe.each([1, 2, 3, 4])("random integers, seed %i", (seed) => {
     }
     expect(problems(root)).toEqual([]);
   });
+});
+
+describe("an integer beside a decimal", () => {
+  test("both are equal when their digits are, and a decimal has the digits of its text (FDR-241)", () => {
+    const large = 10n ** 23n;
+    expect([compareNumbers(1e23, large), compareNumbers(large, 1e23), compareNumbers(1e23, large + 1n), compareNumbers(large - 1n, 1e23)]).toEqual([
+      0, 0, -1, -1,
+    ]);
+    expect(compareNumbers(1.2345678901234568e20, 123456789012345680000n)).toBe(0);
+    expect([compareNumbers(Number.POSITIVE_INFINITY, large), compareNumbers(Number.NaN, large)]).toEqual([1, Number.NaN]);
+    const read = (value: string) => parseMarkdown(`---\nn: ${value}\n---\n`).data.n;
+    expect([read(`${big}.0`), read("900719925474099.3e1"), read("1e23"), read("1.50"), read("1e400"), read("-9007199254740993.00")]).toEqual([
+      BigInt(big),
+      BigInt(big),
+      1e23,
+      1.5,
+      Number.POSITIVE_INFINITY,
+      -BigInt(big),
+    ]);
+    expect(parseJson(`[${big}.0, 1e23, "${big}.0"]`)).toEqual([BigInt(big), 1e23, `${big}.0`]);
+  });
+
+  test("a limit, a list of values, and a unique field take both forms", () => {
+    const zeros = "0".repeat(23);
+    const fields = (more: string) => `{n: {type: number, unique: true, ${more}}}`;
+    for (const more of ["const_value: 1e23", "allowed_values: [1.5, 1e23]", "max: 1e23", "min: 1e23"]) {
+      const root = collection({ item: { frontmatter: fields(more) } }, { "N/A.md": `---\nnote_type: item\nn: 1${zeros}\n---\n` });
+      expect(problems(root)).toEqual([]);
+    }
+    const root = collection(
+      { item: { frontmatter: fields("nullable: true") } },
+      { "N/A.md": `---\nnote_type: item\nn: 1${zeros}\n---\n`, "N/B.md": "---\nnote_type: item\nn: 1e23\n---\n" },
+    );
+    expect(problems(root)).toEqual(["N/B.md FDR-83"]);
+    expect(pathsOf(query(root, where("equals", 1e23, "n")))).toEqual(["N/A.md", "N/B.md"]);
+  });
+
+  test("a schema can list a large integer beside a near decimal, but not beside the same one", () => {
+    const errors = (values: unknown[]) => registry.validate("defs.schema.json#/$defs/field_definition", { type: "number", allowed_values: values });
+    const n = BigInt(big);
+    expect(errors([n, 9007199254740992])).toEqual([]);
+    expect(errors([9007199254740992, n])).toEqual([]);
+    expect(errors([10n ** 23n, 1e23])).not.toEqual([]);
+    const started = performance.now();
+    const shape = registry.validate(
+      "defs.schema.json#/$defs/extension_requirements",
+      Array.from({ length: 50_000 }, (_, index) => n + BigInt(index)),
+    );
+    expect(shape).not.toEqual([]);
+    expect(performance.now() - started).toBeLessThan(3000);
+  });
+
+  test("a sequence goes on after each form, with the digits that the file has", () => {
+    for (const [stored, next] of [
+      [`${big}.0`, "9007199254740994"],
+      ["1e23", `1${"0".repeat(22)}1`],
+    ]) {
+      const root = collection(
+        { item: { frontmatter: "{n: {type: integer, generated: {sequence: {}}, unique: true}}" } },
+        { "N/A.md": `---\nnote_type: item\nn: ${stored}\n---\n` },
+      );
+      const plan = planCreate(root, schemaDirectory, { noteType: "item", name: "B" });
+      expect(plan.unresolved).toEqual([]);
+      applyCreate(root, plan);
+      expect(text(root, "N/B.md")).toContain(`n: ${next}\n`);
+      expect(problems(root)).toEqual([]);
+    }
+  });
+
+  test("an immutable field accepts the same number in another form, and no other one", () => {
+    const root = collection({ item: { frontmatter: "{n: {type: number, immutable: true}}" } }, { "N/A.md": "---\nnote_type: item\nn: 1e21\n---\n" });
+    const rules = (n: unknown) => planEdit(root, schemaDirectory, { path: "N/A.md", set: { n } }).unresolved.map(({ rule }) => rule);
+    expect(rules(10n ** 21n)).toEqual([]);
+    expect(rules(10n ** 21n + 1n)).toEqual(["FDR-98"]);
+  });
+});
+
+test("an expansion of an integer field has the digits of the text, and a number without a binary64 value has none", () => {
+  const values = (value: unknown, type: "integer" | "number") => expansionValues(value, { type });
+  expect(values(1e23, "integer")).toEqual([`1${"0".repeat(23)}`]);
+  expect(values(1e23, "number")).toEqual(["1e23"]);
+  expect(values(10n ** 400n, "integer")).toEqual([`1${"0".repeat(400)}`]);
+  expect(() => values(10n ** 400n, "number")).toThrow("too large for a binary64 value");
+});
+
+test("the text of a JSON string stays the same, also with a million escapes", () => {
+  const long = `${'\\"\n'.repeat(1_000_000)}${big}`;
+  const read = parseJson(JSON.stringify({ a: long, b: 1 }).replace(/1\}$/u, `${big}}`)) as Data;
+  expect(read.a === long).toBe(true);
+  expect(read.b).toBe(BigInt(big));
+});
+
+test("a board names a column whose own value is text in JSON, and effective-schema has numbers", () => {
+  const root = collection(
+    { item: { frontmatter: `{size: {type: integer, min: ${big}, nullable: true}}` } },
+    {
+      "N/A.md": `---\nnote_type: item\nsize: ${big}\n---\n`,
+      ".typedmark/views/board.md": `---\nspecification_version: 0.4.0\nview: board\ndescription: D.\nquery:\n  specification_version: 0.4.0\n  select: [{kind: path, as: path}, {kind: field, field: size, as: size}]\npresentation:\n  layout: board\n  fields: [{column: path}]\n  board: {column: size, columns: [{value: ${big}}]}\n---\n`,
+    },
+  );
+  const answer = JSON.parse(answerJson(viewAnswer(presentView(root, schemaDirectory, "board"))));
+  expect(JSON.stringify(answer.lanes)).toContain(`"value":"${big}"`);
+  expect(answer.numbers_as_text).toEqual(["size"]);
+  const shown = Bun.spawnSync(["bun", cli, "effective-schema", root, "item", "--schemas", schemaDirectory]);
+  expect(shown.stdout.toString()).toContain(`"min": ${big}`);
 });

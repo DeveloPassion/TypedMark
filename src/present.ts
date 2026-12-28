@@ -106,7 +106,11 @@ export function presentView(
   if (!source.evaluation || !source.query) throw new ViewPresentationError("CM-421", `View ${viewId} could not be evaluated`);
   const data = parseMarkdown(readFileSync(join(collectionRoot, path))).data as Data;
   const known = <T extends Presentation>(presentation: T): T => {
-    keys.set(presentation, { groups: source.query!.group_by, lanes: (data.presentation as Data).board?.lanes?.column });
+    keys.set(presentation, {
+      groups: source.query!.group_by,
+      lanes: (data.presentation as Data).board?.lanes?.column,
+      board: (data.presentation as Data).board?.column,
+    });
     return presentation;
   };
   if (language === undefined) return known(arrange(model, data, source.query, source.evaluation));
@@ -159,8 +163,8 @@ function untypedNotes(model: CollectionModel, types?: string[]): string[] {
 }
 
 type Find = (text: string) => string | undefined;
-/** The columns of the group keys and of the lanes. Their values can stand outside the presented rows. */
-const keys = new WeakMap<Presentation, { groups?: string[]; lanes?: string }>();
+/** The columns of the group keys, of the lanes, and of the board. Their values can stand outside the presented rows. */
+const keys = new WeakMap<Presentation, { groups?: string[]; lanes?: string; board?: string }>();
 
 /** A view for JSON, with the columns whose large integers are text there. */
 export function viewAnswer(presentation: Presentation): Presentation & { numbers_as_text?: string[] } {
@@ -179,6 +183,7 @@ export function viewAnswer(presentation: Presentation): Presentation & { numbers
   const apart = [
     ...groups.map(({ key }) => Object.fromEntries(key.map((value, index) => [own.groups?.[index] ?? "", value]))),
     ...(own.lanes === undefined ? [] : lanes.map(({ value }) => ({ [own.lanes!]: value }))),
+    ...(own.board === undefined ? [] : lanes.flatMap((lane) => lane.columns.map(({ value }) => ({ [own.board!]: value })))),
   ];
   return withColumnsAsText(presentation, [Object.fromEntries(fields.map(({ column }) => [column, null])), ...shown, ...apart]);
 }

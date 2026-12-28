@@ -1,3 +1,4 @@
+import { exactData } from "./exact-reading";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -575,7 +576,7 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
     }
   }
   const configuration = [old, next].map((system) => {
-    const data = structural(system.configuration.toJS() as Data);
+    const data = structural(exactData(system.configuration) as Data);
     for (const key of [...OWN_KEYS, "keywords", "audiences", "publisher", "license"]) delete data[key];
     // A release can add a translation without an operation (TRN-19), so also the declaration that TRN-8 asks for.
     const { [TRANSLATIONS]: _, ...extensions } = (data.extensions ?? {}) as Data;

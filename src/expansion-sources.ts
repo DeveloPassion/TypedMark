@@ -1,3 +1,4 @@
+import { digitsOfInteger } from "./exact-reading";
 import { posix } from "node:path";
 import type { CollectionModel, CollectionNote, ManagedNote } from "./collection-model";
 import { mayMatch, parseNoteLink, resolveNoteLink, buildRelationshipGraph, type RelationshipGraph } from "./note-links";
@@ -36,8 +37,11 @@ export function expansionValues(value: unknown, definition?: FieldDefinition): s
   const scalar = (value: unknown, definition?: FieldDefinition): string => {
     if (typeof value === "string") return value;
     if (typeof value === "boolean") return String(value);
-    if (isInteger(value) && definition?.type !== "number") return String(BigInt(value));
-    if (isNumber(value)) return String(Number(value)).replace("e+", "e");
+    if (isInteger(value) && definition?.type !== "number") return String(digitsOfInteger(value));
+    if (isNumber(value)) {
+      if (!Number.isFinite(Number(value))) throw new ExpansionError("RHT-117", "The number is too large for a binary64 value, so it has no text");
+      return String(Number(value)).replace("e+", "e");
+    }
     throw new ExpansionError("RHT-120", "Expansion values must be scalars or flat non-null scalar lists");
   };
   return Array.isArray(value) ? value.map((item) => scalar(item, definition?.items)) : [scalar(value, definition)];
