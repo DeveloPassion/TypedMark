@@ -1,5 +1,6 @@
 import { addedFindings, findingsOfEdit, type AddedFinding } from "./added-findings";
 import type { CollectionModel, PlannedFiles } from "./collection-model";
+import { collectionState, withNotesOf } from "./collection-state";
 import { applyEdit, blockedTargets, EditError, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
 import { asRead, exactData, inexactDecimal, largeIntegers, roundedForms } from "./exact-integers";
 import { ROUNDED } from "./expansion-refresh";
@@ -83,7 +84,9 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const interrupted = interruption(collectionRoot);
   if (interrupted) return refuse({ rule: "ER-14", message: interrupted });
   const registry = new SchemaRegistry(schemaDirectory);
+  const seen = collectionState(collectionRoot, { notes: false });
   const before = readCollectionModel({ collectionRoot, schemaDirectory }, { registry });
+  const state = withNotesOf(seen, before);
   const type = before.schemas.get(noteType);
   const declared = type && (noteFieldDefinitions(type) as Fields);
   // Which fields have a value is known before a value is read. No form of a value helps a field that is not declared.
@@ -245,7 +248,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   plan.content = contentOf(draft);
   if (taken) refuse(taken);
   for (const issue of derivedConflicts(fields, asRead(given) as Data, draft.values, timezone)) refuse(issue);
-  const edit = planEdit(collectionRoot, schemaDirectory, { path, runtime, created: { content: plan.content, before, model, fill: { path, instant } } });
+  const edit = planEdit(collectionRoot, schemaDirectory, { path, runtime, created: { content: plan.content, before, state, model, fill: { path, instant } } });
   refuse(...edit.unresolved);
   if (plan.unresolved.length) {
     const errors = errorsOf(model, path);

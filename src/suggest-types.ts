@@ -1,11 +1,11 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CORE_FIELDS, noteFieldDefinitions, refuseConfiguration, type CollectionNote } from "./collection-model";
 import { storageAccepts } from "./automation-rules";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { EditError } from "./edits";
-import { interruption } from "./journal";
+import { digest, interruption, writeFiles } from "./journal";
 import { namesOnDisk } from "./names-on-disk";
 import { readCollectionModel, validateCollection } from "./validator";
 
@@ -123,13 +123,19 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
       document.frontmatter.set("note_type", type);
       yaml = document.frontmatter.toString();
     }
-    writeFileSync(`${file}.typedmark-suggest`, `---\n${yaml}---\n${document.body}`);
-    renameSync(`${file}.typedmark-suggest`, file);
-    const errors = validateCollection({ collectionRoot, schemaDirectory }).results.filter(
-      (result) => result.path === suggestion.path && result.severity === "error",
-    );
-    if (errors.length) writeFileSync(file, original);
-    else applied.push(suggestion.path);
+    const typed = Buffer.from(`---\n${yaml}---\n${document.body}`);
+    // Through the journal, so that no other writer starts in the middle, and no text that was saved since is lost.
+    const replace = (old: Buffer, content: Buffer) => writeFiles(collectionRoot, { files: [{ path: name!, content, before: digest(old) }], removed: [] });
+    replace(original, typed);
+    let valid = false;
+    try {
+      const { results } = validateCollection({ collectionRoot, schemaDirectory });
+      valid = !results.some((result) => result.path === suggestion.path && result.severity === "error");
+    } finally {
+      // Also when the check itself stopped: a type that nothing checked does not stay.
+      if (!valid) replace(typed, original);
+    }
+    if (valid) applied.push(suggestion.path);
   }
   return applied;
 }

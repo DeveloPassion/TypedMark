@@ -27,6 +27,7 @@ import { classifyConversion, isMapping, validateManagedFieldConstraints, type Fi
 import { parseMarkdown } from "./frontmatter";
 import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
+import { collectionState, refuseChanged, type CollectionState } from "./collection-state";
 import { digest, interruption, message, writeFiles } from "./journal";
 import { linkedNotePath, redirectedLinks } from "./note-links";
 import { formatPaths, namesOnDisk, obstacles, sharedPaths, type NamesOnDisk } from "./names-on-disk";
@@ -93,6 +94,8 @@ export interface UpdatePlan {
   /** Every file to write; `before` is the digest it must still have, absent for a new file. */
   files: Array<{ path: string; content: Buffer; before?: string }>;
   removed: Array<{ path: string; before: string }>;
+  /** The collection as the plan read it; absent when the plan stopped before that. */
+  state: CollectionState | undefined;
 }
 
 export const CONFIG = "typedmark.md";
@@ -145,6 +148,7 @@ export function planUpdate(input: {
     unresolved: [],
     files: [],
     removed: [],
+    state: undefined,
   };
   // Both states read the other sources, so one problem can come up twice.
   const unresolved = (rule: string, message: string) => {
@@ -176,6 +180,7 @@ export function planUpdate(input: {
     (path) => !path.startsWith(`${old.metadataDirectory}/`),
   );
   let declared: string | undefined;
+  plan.state = collectionState(collectionRoot);
   const planned = readStableCollection(
     collectionRoot,
     (stage, info) => {
@@ -334,8 +339,12 @@ export function collectChanges(original: Files, result: Files, plan: Pick<Update
 }
 
 /** Apply a plan with nothing unresolved, all or nothing. */
-export function applyUpdate(collectionRoot: string, plan: Pick<UpdatePlan, "unresolved" | "files" | "removed"> & Partial<Pick<UpdatePlan, "moves">>): void {
-  if (plan.unresolved.length) throw new InputError("The update plan has unresolved requirements");
+export function applyUpdate(
+  collectionRoot: string,
+  plan: Pick<UpdatePlan, "unresolved" | "files" | "removed" | "state"> & Partial<Pick<UpdatePlan, "moves">>,
+): void {
+  const { state } = plan;
+  if (plan.unresolved.length || !state) throw new InputError("The update plan has unresolved requirements");
   // The plan has the names on the disk, but its snapshot has no hidden files, so a new file looks for its place again.
   const disk = namesOnDisk(collectionRoot);
   // A note that moves stays read-only when it was.
@@ -345,7 +354,7 @@ export function applyUpdate(collectionRoot: string, plan: Pick<UpdatePlan, "unre
     const mode = from === undefined ? undefined : statSync(join(collectionRoot, disk.of(from)), { throwIfNoEntry: false })?.mode;
     return { ...file, path: file.before === undefined ? disk.of(file.path) : file.path, ...(mode === undefined ? {} : { mode }) };
   });
-  writeFiles(collectionRoot, { files, removed: plan.removed });
+  writeFiles(collectionRoot, { files, removed: plan.removed, check: () => refuseChanged(state, collectionState(collectionRoot)) });
 }
 
 /** The snapshot of a plan has neither links nor nested collections, so the collection itself shows whether a new file stays in it (ER-14). */

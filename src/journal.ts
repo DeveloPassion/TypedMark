@@ -36,6 +36,8 @@ export interface FileChange {
   moved?: Array<{ from: string; to: string }>;
   /** Folders that change only their case, on a disk that ignores it. The outer one comes first. */
   recased?: Recased[];
+  /** Runs when no other writer can start any more, and before anything changes. It throws when the plan is out of date. */
+  check?: () => void;
 }
 /**
  * The work folder shows how far each entry is. `<index>.new` waits there until
@@ -166,6 +168,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
       if (reason) throw new InputError(`${path} cannot be written: ${reason}; nothing was written`);
       if (occupied(at(path)) && !freed.has(path.toLowerCase())) throw new InputError(`${path} is taken; nothing was written`);
     }
+    change.check?.();
     const folders = new Set<string>();
     for (const path of created) for (let folder = dirname(path); folder !== "." && !existsSync(at(folder)); folder = dirname(folder)) folders.add(folder);
     files.forEach((file, index) => {

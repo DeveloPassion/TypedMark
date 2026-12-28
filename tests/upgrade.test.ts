@@ -106,7 +106,7 @@ test("an upgrade changes only the bytes of each version, and a second one change
     evaluation: "complete",
     results: [expect.objectContaining({ code: "unknown_field" })],
   });
-  expect(plan(root)).toEqual({ to: "0.4.0", files: [], findings: [], unresolved: [] });
+  expect(plan(root)).toMatchObject({ to: "0.4.0", files: [], findings: [], unresolved: [] });
 });
 
 const part = (parent: string) => `---\nnote_type: part\nparent: "[[${parent}]]"\n---\n`;

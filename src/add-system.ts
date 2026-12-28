@@ -30,6 +30,7 @@ import { MaterializationError } from "./materialization";
 import { admittedBy, extractBodyLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
 import { formatPaths, namesOnDisk, obstacles, occupied, sharedPaths, type NamesOnDisk } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
+import { collectionState } from "./collection-state";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./system";
 import { prepareStarters, prepareSystem } from "./system-import";
@@ -64,7 +65,7 @@ export interface AddOptions {
   /** Create the starter notes of the system. */
   starters?: boolean;
 }
-export interface AddPlan extends Pick<UpdatePlan, "warnings" | "files" | "removed"> {
+export interface AddPlan extends Pick<UpdatePlan, "warnings" | "files" | "removed" | "state"> {
   system: { name: string; version: string };
   /** Governed files, and `typedmark.md#key` entries with the value that now applies to every note (SCE-68). */
   artifacts: Array<{
@@ -121,6 +122,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
     unresolved: [],
     files: [],
     removed: [],
+    state: undefined,
   };
   const unresolved: Unresolved = (rule, message) => void plan.unresolved.push({ rule, message });
   const open = () => plan.unresolved.length > 0;
@@ -140,6 +142,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
   plan.system = system.source;
 
   let lines: [string, string] | undefined;
+  plan.state = collectionState(collectionRoot);
   const planned = readStableCollection(
     collectionRoot,
     (stage, info) => {

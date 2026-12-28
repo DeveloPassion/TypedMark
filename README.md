@@ -299,6 +299,9 @@ Every writer keeps the name that a note has on the disk, in NFC or NFD: see the 
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
+A write also stops when the collection is not as its plan read it any more, for example because
+another process created a note at the same time. Then run the command again. See the
+[decision about the collection as planned](docs/decisions/078-the-collection-as-planned.md).
 `describe` and `read` answer without a change to any file. `describe` takes `--language <tag>` for its
 labels and descriptions. In `read` and in `validate --note <note>`, `<note>` is a path, with or without
 `.md`, or an id, a file name, or an alias of one note. `read` gives `stored`, the frontmatter of the file,

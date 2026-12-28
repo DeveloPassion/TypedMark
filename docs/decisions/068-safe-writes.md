@@ -88,8 +88,8 @@ stops with `ER-14`. Folders that hold only empty folders go with it.
 
 ## Limits
 
-- The digests cover the notes that the plan writes. A note that gets a new link to a moved
-  note after the plan is not seen.
+- Corrected by [decision 078](078-the-collection-as-planned.md): the digests covered only the
+  notes that the plan writes, so a change of another note was not seen.
 - A folder of the collection that is a mount of another disk cannot take part in a write,
   because a rename does not cross disks. The write stops and restores.
 - Another program can still save a note in the instant between the last comparison and the
@@ -103,8 +103,8 @@ stops with `ER-14`. Folders that hold only empty folders go with it.
   the one beside the other. Two folders with such names do not move together either.
 - The plan of `update` works on a copy without excluded files, so its `leftBehind` does not
   name them.
-- `suggest-types --write` changes one note at a time and does not use the journal. It
-  refuses to start beside an interrupted write.
+- `suggest-types --write` changes one note at a time. It refuses to start beside an
+  interrupted write.
 
 ## Verification
 

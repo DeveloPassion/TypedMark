@@ -1,0 +1,274 @@
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { join, resolve } from "node:path";
+import { planAddition } from "../src/add-system";
+import { collectionState, differences } from "../src/collection-state";
+import { applyCreate, planCreate } from "../src/create";
+import { applyEdit, planEdit } from "../src/edits";
+import { recoverFiles, WORK, writeFiles } from "../src/journal";
+import { applyRetype, planRetype } from "../src/retype";
+import { applySuggestions, suggestTypes } from "../src/suggest-types";
+import { applyUpdate } from "../src/update";
+import { applyUpgrade, planUpgrade } from "../src/upgrade";
+import { validateCollection } from "../src/validator";
+import { collection, plan as planUpdate, read, schema, schemaDirectory, second, snapshot, system, write } from "./update-fixture";
+
+const { rmSync } = fs;
+/** A sequence needs the extension for generated values. */
+async function sequences(): Promise<string> {
+  const root = await collection(system());
+  write(root, "typedmark.md", read(root, "typedmark.md").replace('"typedmark:systems": 0.1.0', '"typedmark:systems": 0.1.0, "typedmark:authoring": 0.1.0'));
+  return root;
+}
+const errors = (root: string) =>
+  validateCollection({ collectionRoot: root, schemaDirectory }).results.filter(({ severity }) => severity === "error" || severity === "warn");
+const person = (title: string, extra = "") => `---\nnote_type: person\ntitle: ${title}\n${extra}---\n`;
+const task = (title: string, body = "") => `---\nnote_type: task\ntitle: ${title}\n---\n${body}`;
+const create = (root: string, noteType: string, values: Record<string, unknown>) => planCreate(root, schemaDirectory, { noteType, values });
+const edit = (root: string, path: string, set: Record<string, unknown>) => planEdit(root, schemaDirectory, { path, set });
+const rename = (root: string, path: string, renameTo: string) => planEdit(root, schemaDirectory, { path, renameTo });
+
+describe("two plans that were made at the same time", () => {
+  test("do not take the same number of a sequence", async () => {
+    const root = await sequences();
+    write(
+      root,
+      ".typedmark/schemas/ticket.md",
+      schema("ticket", '{folder_pattern: Tickets, note_name_pattern: "{number}"}', ["number: {type: integer, generated: {sequence: {}}, unique: true}"]),
+    );
+    const [first, late] = [create(root, "ticket", {}), create(root, "ticket", {})];
+    expect([first.path, late.path]).toEqual(["Tickets/1.md", "Tickets/1.md"]);
+    applyCreate(root, first);
+    // The number is part of the name here, so the place shows it too. Without that, only the state does.
+    fs.renameSync(join(root, "Tickets/1.md"), join(root, "Tickets/first.md"));
+    const before = snapshot(root);
+    expect(() => applyCreate(root, late)).toThrow("The collection changed after the plan: Tickets/first.md. Make the plan again; nothing was written");
+    expect(snapshot(root)).toEqual(before);
+    expect(create(root, "ticket", {}).path).toBe("Tickets/2.md");
+  });
+
+  test("do not give a name that a new link uses to another note (ER-33)", async () => {
+    const root = await collection(system(), { "People/Q.md": person("Q", "aliases: [Nick]\n") });
+    const linking = create(root, "task", { title: "T", owner: "[[Nick]]" });
+    expect(linking.unresolved).toEqual([]);
+    applyCreate(root, create(root, "person", { title: "Nick" }));
+    expect(() => applyCreate(root, linking)).toThrow("People/Nick.md");
+    // The next plan sees the note, so the caller learns whom the name reaches.
+    applyCreate(root, create(root, "task", { title: "T", owner: "[[Nick]]" }));
+    expect(planEdit(root, schemaDirectory, { path: "People/Nick.md", renameTo: "People/Nic.md" }).rewrites).toEqual([{ path: "Tasks/T.md", links: 1 }]);
+  });
+
+  test("do not leave a new link to a note that moved", async () => {
+    const root = await collection(system());
+    const linking = [create(root, "task", { title: "T", owner: "[[Ann]]" }), edit(root, "Tasks/Call.md", { owner: "[[People/Ann]]", effort: 2 })];
+    write(root, "Tasks/Free.md", task("Free"));
+    const free = edit(root, "Tasks/Free.md", { owner: "[[Ann]]" });
+    applyEdit(root, rename(root, "Tasks/Call.md", "Tasks/Call.md"));
+    applyEdit(root, edit(root, "People/Ann.md", { title: "Anna" }));
+    expect(read(root, "People/Anna.md")).toContain("Anna");
+    expect(() => applyCreate(root, linking[0] as ReturnType<typeof create>)).toThrow("The collection changed after the plan");
+    expect(() => applyEdit(root, free)).toThrow("The collection changed after the plan: People/Ann.md, People/Anna.md, Tasks/Call.md");
+    expect(errors(root)).toEqual([]);
+  });
+
+  test("in two processes, end with one note for each creation", async () => {
+    const root = await sequences();
+    write(
+      root,
+      ".typedmark/schemas/ticket.md",
+      schema("ticket", '{folder_pattern: Tickets, note_name_pattern: "{title}"}', [
+        "title: {type: text, not_blank: true}",
+        "number: {type: integer, generated: {sequence: {}}, unique: true}",
+      ]),
+    );
+    const cli = resolve(import.meta.dir, "../src/cli.ts");
+    const attempt = async (title: string): Promise<void> => {
+      for (let tries = 0; tries < 20; tries++) {
+        const run = Bun.spawn([process.execPath, cli, "create", root, "ticket", "--set", `title=${title}`, "--schemas", schemaDirectory, "--write"], {
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const [code, error] = [await run.exited, await new Response(run.stderr).text()];
+        if (code === 0) return;
+        if (error) expect(error).toMatch(/changed after the plan|Another write is running|interrupted|EEXIST|EPERM|EBUSY/u);
+      }
+      throw new Error(`${title} was never written`);
+    };
+    await Promise.all(["A", "B", "C"].map(attempt));
+    expect(errors(root)).toEqual([]);
+    const numbers = ["A", "B", "C"].map((title) => Number(/number: (\d+)/u.exec(read(root, `Tickets/${title}.md`))![1]));
+    expect(numbers.sort()).toEqual([1, 2, 3]);
+  }, 120_000);
+});
+
+/** Each writer: a plan that writes, and how it is written. */
+const writers: Record<string, (root: string) => () => void> = {
+  edit: (root) => prepared(edit(root, "Tasks/Call.md", { effort: 3 }), (plan) => applyEdit(root, plan)),
+  rename: (root) => prepared(rename(root, "Tasks/Call.md", "Tasks/Other.md"), (plan) => applyEdit(root, plan)),
+  create: (root) => prepared(create(root, "task", { title: "New" }), (plan) => applyCreate(root, plan)),
+  retype: (root) => prepared(planRetype(root, schemaDirectory, "Tasks/Call.md", "person"), (plan) => applyRetype(root, plan)),
+  update: (root) => prepared(planUpdate(root, system(), second(), { drop: ["person.email"] }), (plan) => applyUpdate(root, plan)),
+  add: (root) => {
+    const other = system({ config: "" });
+    write(other, "typedmark.md", read(other, "typedmark.md").replace(/^name: .*$/mu, "name: other"));
+    for (const type of ["person", "task"]) rmSync(join(other, `.typedmark/schemas/${type}.md`));
+    write(other, ".typedmark/schemas/place.md", schema("place", '{folder_pattern: Places, note_name_pattern: "{title}"}', ["title: {type: text}"]));
+    write(
+      other,
+      ".typedmark/history.md",
+      read(other, ".typedmark/history.md").replace(/changes:[\s\S]*---/u, "changes:\n      - {op: add_note_type, note_type: place}\n---"),
+    );
+    return prepared(planAddition({ collectionRoot: root, systemRoot: other, schemaDirectory }), (plan) => applyUpdate(root, plan));
+  },
+  upgrade: (root) => prepared(planUpgrade(root, schemaDirectory), (plan) => applyUpgrade(root, plan)),
+};
+function prepared<T extends { unresolved: unknown[] }>(plan: T, write: (plan: T) => void) {
+  expect(plan.unresolved).toEqual([]);
+  return () => write(plan);
+}
+const BASE = {
+  "People/Ann.md": person("Ann"),
+  "People/Bob.md": person("Bob"),
+  "Tasks/Call.md": task("Call", "Ask [[Ann]].\n"),
+  "Files/one.png": "1",
+  ".typedmark/templates/task.md": "---\nnote_type: task\n---\n",
+};
+
+describe.each(Object.keys(writers))("%s", (name) => {
+  const changes: Record<string, (root: string) => void> = {
+    "People/Bob.md": (root) => write(root, "People/Bob.md", person("Bob", "email: b\n")),
+    "People/New.md": (root) => write(root, "People/New.md", person("New")),
+    "People/Ann.md": (root) => rmSync(join(root, "People/Ann.md")),
+    "Loose.md": (root) => write(root, "Loose.md", "No type\n"),
+    "Files/two.png": (root) => write(root, "Files/two.png", "2"),
+    "Files/one.png": (root) => rmSync(join(root, "Files/one.png")),
+    ".typedmark/schemas/person.md": (root) => write(root, ".typedmark/schemas/person.md", `${read(root, ".typedmark/schemas/person.md")}\nMore.\n`),
+    ".typedmark/templates/task.md": (root) => write(root, ".typedmark/templates/task.md", "---\nnote_type: task\n---\nNew\n"),
+    ".typedmark/views/v.md": (root) => write(root, ".typedmark/views/v.md", "---\n---\n"),
+    "typedmark.md": (root) => write(root, "typedmark.md", read(root, "typedmark.md").replace("description:", "timezone: Europe/Brussels\ndescription:")),
+  };
+  test("stops when anything that the plan read is different", async () => {
+    const from = system();
+    for (const [path, change] of Object.entries(changes)) {
+      const root = await collection(from, BASE);
+      const apply = writers[name]!(root);
+      change(root);
+      const before = snapshot(root);
+      expect(apply).toThrow(`${path}`);
+      expect(apply).toThrow("changed after the plan");
+      expect(apply).toThrow("nothing was written");
+      expect(snapshot(root)).toEqual(before);
+    }
+  }, 120_000);
+
+  test("does not stop for what no plan reads", async () => {
+    const root = await collection(system({ config: 'exclude_paths: ["Private/**", "*.log"]\n' }), {
+      ...BASE,
+      "Private/x.md": "x",
+      "Sub/.git/HEAD": "1",
+      "Nested/typedmark.md": "---\n---\n",
+    });
+    const apply = writers[name]!(root);
+    write(root, "Private/x.md", "y");
+    write(root, "Private/z.md", "z");
+    write(root, "run.log", "1");
+    write(root, ".git/objects/ab", "2");
+    write(root, "Sub/.git/HEAD", "2");
+    write(root, "Nested/Note.md", "2");
+    write(root, "Files/one.png", "another picture");
+    apply();
+    expect(fs.existsSync(join(root, WORK))).toBe(false);
+  }, 120_000);
+});
+
+test("a change while the plan is made stops the write, or already the plan", async () => {
+  const root = await collection(system(), BASE);
+  const real = fs.readFileSync;
+  // The model reads each note, and then the planner does.
+  for (const [reading, planned] of [
+    [1, ["People/Bob.md changed while the plan was made; make the plan again"]],
+    [2, []],
+  ] as const) {
+    write(root, "People/Bob.md", person("Bob"));
+    let left: number = reading;
+    const spy = spyOn(fs, "readFileSync").mockImplementation(((path: string, ...rest: []) => {
+      const content = real(path, ...rest);
+      if (String(path).endsWith("Bob.md") && --left === 0) write(root, "People/Bob.md", person("Bob", "email: b\n"));
+      return content;
+    }) as typeof fs.readFileSync);
+    try {
+      const plan = edit(root, "Tasks/Call.md", { effort: 3 });
+      expect(left).toBeLessThanOrEqual(0);
+      expect(plan.unresolved.map(({ message }) => message)).toEqual([...planned]);
+      if (!planned.length) expect(() => applyEdit(root, plan)).toThrow("changed after the plan: People/Bob.md");
+    } finally {
+      spy.mockRestore();
+    }
+  }
+});
+
+test("a plan of retype stops when its copy is not what the model read", async () => {
+  const root = await collection(system(), BASE);
+  const real = fs.cpSync;
+  const spy = spyOn(fs, "cpSync").mockImplementation(((from: string, to: string, options: fs.CopySyncOptions) => {
+    write(root, "People/Bob.md", person("Bob", "email: b\n"));
+    return real(from, to, options);
+  }) as typeof fs.cpSync);
+  try {
+    expect(planRetype(root, schemaDirectory, "Tasks/Call.md", "person").unresolved).toEqual([
+      { rule: "ER-14", message: "The collection changed after the plan: People/Bob.md. Make the plan again; nothing was written" },
+    ]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("the comparison runs with the lock, before anything changes", async () => {
+  const root = await collection(system(), BASE);
+  const before = snapshot(root);
+  let locked = false;
+  const change = {
+    files: [{ path: "New.md", content: Buffer.from("new") }],
+    removed: [],
+    check: () => {
+      locked = fs.existsSync(join(root, WORK, "writer")) && !fs.existsSync(join(root, WORK, "journal.json"));
+      throw new Error("stop");
+    },
+  };
+  expect(() => writeFiles(root, change)).toThrow("stop");
+  expect(locked).toBe(true);
+  expect(snapshot(root)).toEqual(before);
+  expect(() => recoverFiles(root)).toThrow("no interrupted write");
+});
+
+test("a state names each file by its normalized path, and two files with one path by both contents", async () => {
+  const root = await collection(system(), BASE);
+  const state = collectionState(root);
+  expect(state.get("Files/one.png")).toBe("a file");
+  expect(state.get("People/Ann.md")).toMatch(/^[0-9a-f]{64}$/u);
+  expect(state.has(".typedmark/templates/task.md")).toBe(true);
+  write(root, "Cafe\u0301.md", "one");
+  expect(differences(state, collectionState(root))).toEqual(["Caf\u00e9.md"]);
+});
+
+describe("suggest-types --write", () => {
+  const loose = { "Tasks/Loose.md": "---\ntitle: Loose\neffort: 1\ndue: 2026-12-24\n---\nText\n" };
+  test("leaves a text that was saved while the type was checked", async () => {
+    const root = await collection(system(), { ...BASE, ...loose, "People/Twin.md": person("Twin") });
+    const suggestions = suggestTypes(root, schemaDirectory).map((suggestion) => ({ ...suggestion, confidence: "high" as const }));
+    expect(suggestions[0]?.candidates[0]?.type).toBe("task");
+    // The wrong type gives an error, so the old text would come back over the new one.
+    suggestions[0]!.candidates[0]!.type = "person";
+    const real = fs.mkdtempSync;
+    const spy = spyOn(fs, "mkdtempSync").mockImplementation(((prefix: string) => {
+      write(root, "Tasks/Loose.md", "mine");
+      return real(prefix);
+    }) as typeof fs.mkdtempSync);
+    try {
+      expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow("Tasks/Loose.md");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(read(root, "Tasks/Loose.md")).toBe("mine");
+  });
+});

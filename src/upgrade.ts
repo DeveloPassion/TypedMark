@@ -7,6 +7,7 @@ import { parseBodyRegions } from "./body-regions";
 import { EditError, type EditIssue, locate } from "./edits";
 import { messageOf } from "./errors";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
+import { collectionState, refuseChanged, type CollectionState } from "./collection-state";
 import { digest, interruption, writeFiles } from "./journal";
 import { formatPaths } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
@@ -24,6 +25,8 @@ export interface UpgradePlan {
   files: Array<{ path: string; versions: number; content: Buffer; before: string }>;
   /** The findings that the collection does not have before the upgrade. An error stops it. */
   findings: ValidationResult[];
+  /** The collection as the plan read it; absent when an earlier write was interrupted. */
+  state: CollectionState | undefined;
   unresolved: EditIssue[];
 }
 
@@ -152,13 +155,14 @@ function markdownFiles(root: string, folder = ""): string[] {
  * byte stays. Nothing is written here.
  */
 export function planUpgrade(collectionRoot: string, schemaDirectory: string): UpgradePlan {
-  const plan: UpgradePlan = { to: LATEST_VERSION, files: [], findings: [], unresolved: [] };
+  const plan: UpgradePlan = { to: LATEST_VERSION, files: [], findings: [], state: undefined, unresolved: [] };
   const unresolved = (rule: string, text: string) => plan.unresolved.push({ rule, message: text });
   const interrupted = interruption(collectionRoot);
   if (interrupted) {
     unresolved("ER-14", interrupted);
     return plan;
   }
+  plan.state = collectionState(collectionRoot);
   return readStableCollection(collectionRoot, (snapshot, { blockedPaths }) => {
     let config: Data = {};
     try {
@@ -204,10 +208,15 @@ export function planUpgrade(collectionRoot: string, schemaDirectory: string): Up
 
 /** Write a plan with nothing unresolved, all or nothing (ER-14). */
 export function applyUpgrade(collectionRoot: string, plan: UpgradePlan): void {
-  if (plan.unresolved.length) throw new EditError("ER-14", "The upgrade plan has unresolved issues");
+  const { state } = plan;
+  if (plan.unresolved.length || !state) throw new EditError("ER-14", "The upgrade plan has unresolved issues");
   if (!plan.files.length) return;
   try {
-    writeFiles(collectionRoot, { files: plan.files.map(({ path, content, before }) => ({ path, content, before })), removed: [] });
+    writeFiles(collectionRoot, {
+      files: plan.files.map(({ path, content, before }) => ({ path, content, before })),
+      removed: [],
+      check: () => refuseChanged(state, collectionState(collectionRoot)),
+    });
   } catch (error) {
     throw new EditError("ER-14", messageOf(error), { cause: error });
   }

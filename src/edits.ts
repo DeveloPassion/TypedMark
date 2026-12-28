@@ -10,6 +10,7 @@ import { markerArchived } from "./archive-markers";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expansion-refresh";
 import type { FieldDefinition } from "./field-values";
+import { collectionState, refuseChanged, withNotesOf, type CollectionState } from "./collection-state";
 import { digest, interruption, message, WORK, writeFiles } from "./journal";
 import { admittedBy, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
 import {
@@ -368,6 +369,8 @@ export interface EditPlan extends ExpansionReport {
   removed: string[];
   /** The digest of each note that the plan writes or removes, as the plan read it. Another content stops the write (ER-14). */
   read: Map<string, string>;
+  /** The collection as the plan read it. Any difference stops the write, because the plan depends on every note (ER-14). */
+  state: CollectionState;
   /** Other files a note-folder move carries, moved byte for byte (ER-16). */
   carried: Array<{ from: string; to: string }>;
   /** Files left in a note folder that its note left (ER-18). */
@@ -401,6 +404,8 @@ export interface CreatedNote {
   content: string;
   /** The collection without the note. The links of the other notes keep the notes that they reach there (ER-33). */
   before: CollectionModel;
+  /** The collection as `before` read it. */
+  state: CollectionState;
   /** The collection with the note. */
   model: CollectionModel;
   fill: ExpansionFill;
@@ -604,6 +609,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   // Half of an interrupted write is no state to plan on.
   const interrupted = interruption(collectionRoot);
   const { created } = asked;
+  // Before the model, so that a change during the reading is one after the plan.
+  const seen = created?.state ?? collectionState(collectionRoot, { notes: false });
   const model = created?.model ?? readCollectionModel({ collectionRoot, schemaDirectory });
   // The model has normalized paths, and a caller can take a name from the disk.
   const path = logicalPath(asked.path);
@@ -625,6 +632,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     files: [],
     removed: [],
     read: new Map(),
+    state: created?.state ?? withNotesOf(seen, model),
     carried: [],
     leftBehind: [],
     unresolved: [],
@@ -1204,6 +1212,7 @@ export function applyEdit(collectionRoot: string, plan: EditPlan): void {
       // Carried files move as they are, so binary files stay intact (ER-16).
       moved: plan.carried.map(({ from, to }) => ({ from: disk.of(from), to: disk.of(to) })),
       recased: (plan.recased ?? []).map(({ from, to }) => ({ from: disk.forms(from, "folder")[0]!, to: disk.forms(to, "folder")[0]! })),
+      check: () => refuseChanged(plan.state, collectionState(collectionRoot)),
     });
   } catch (error) {
     throw new EditError("ER-14", messageOf(error), { cause: error });

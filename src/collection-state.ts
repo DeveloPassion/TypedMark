@@ -1,0 +1,81 @@
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { CollectionModel } from "./collection-model";
+import { InputError } from "./errors";
+import { parseMarkdown } from "./frontmatter";
+import { digest, WORK } from "./journal";
+import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
+
+/**
+ * What a plan depends on, by normalized path: the digest of the configuration, of each file
+ * in the metadata directory, and of each note. Of every other file only the path counts,
+ * because links reach it and nothing reads it. Several files with one path have one entry.
+ */
+export type CollectionState = Map<string, string>;
+
+const CONFIGURATION = "typedmark.md";
+const NAMED = "a file";
+
+/**
+ * The state of a collection. A plan takes it before it reads anything else, so each later
+ * change makes a difference. With `notes` off, a note has no digest yet: `withNotesOf` gives it.
+ */
+export function collectionState(root: string, { notes = true } = {}): CollectionState {
+  const state: CollectionState = new Map();
+  const add = (path: string, content: string) => {
+    const key = path.normalize("NFC");
+    const other = state.get(key);
+    state.set(key, other === undefined ? content : [other, content].sort().join(" "));
+  };
+  const digestOf = (path: string) => digest(readFileSync(join(root, path)));
+  let config: Record<string, unknown> = {};
+  if (existsSync(join(root, CONFIGURATION))) {
+    const content = readFileSync(join(root, CONFIGURATION));
+    add(CONFIGURATION, digest(content));
+    try {
+      config = parseMarkdown(content).data;
+    } catch {
+      // The model reports it, and nothing is written then.
+    }
+  }
+  const excludes = exclusionPatterns(config.exclude_paths);
+  const metadata = (typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark").normalize("NFC");
+  const visit = (folder: string, governed: boolean) => {
+    for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
+      // Git writes there all the time, and the copies of a plan leave it out.
+      if (entry.name === ".git") continue;
+      const path = folder + entry.name;
+      const own = governed || (!folder && entry.name.normalize("NFC") === metadata);
+      if (!folder && (entry.name === CONFIGURATION || entry.name === WORK)) continue;
+      if (!own && (entry.isDirectory() ? isSubtreeExcluded(path, excludes) : isExcluded(path, excludes))) continue;
+      // The model reads no links and no nested collections (CM-545 to CM-547).
+      if (entry.isSymbolicLink() || lstatSync(join(root, path)).isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (own || !existsSync(join(root, path, CONFIGURATION))) visit(`${path}/`, own);
+      } else if (entry.isFile()) add(path, own || (notes && path.endsWith(".md")) ? digestOf(path) : NAMED);
+    }
+  };
+  visit("", false);
+  return state;
+}
+
+/** The state with each note as the model read it, so that no note is read twice, and none can differ from what the plan saw. */
+export function withNotesOf(state: CollectionState, { documents }: CollectionModel): CollectionState {
+  const digests = new Map<string, string>();
+  for (const { path, digest: own = NAMED } of documents) digests.set(path, [...(digests.get(path)?.split(" ") ?? []), own].sort().join(" "));
+  return new Map([...state, ...digests]);
+}
+
+/** The paths that are new, gone, or different, in order. */
+export function differences(before: CollectionState, now: CollectionState): string[] {
+  return [...new Set([...before.keys(), ...now.keys()])].filter((path) => before.get(path) !== now.get(path)).sort();
+}
+
+/** Stop when the collection is not as the plan read it (ER-14). */
+export function refuseChanged(before: CollectionState, now: CollectionState): void {
+  const paths = differences(before, now);
+  if (!paths.length) return;
+  const named = paths.slice(0, 5).join(", ");
+  const rest = paths.length > 5 ? ` and ${paths.length - 5} more` : "";
+  throw new InputError(`The collection changed after the plan: ${named}${rest}. Make the plan again; nothing was written`, { paths });
+}

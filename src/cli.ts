@@ -185,7 +185,7 @@ async function main(): Promise<void> {
     });
     const write = rest.includes("--write") && !plan.unresolved.length;
     if (write) applyUpdate(resolve(target), plan);
-    const { files: contents, removed, ...summary } = plan;
+    const { files: contents, removed, state, ...summary } = plan;
     console.log(json({ ...summary, files: contents.map((file) => file.path), removed: removed.map((file) => file.path), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "add") {
@@ -211,7 +211,7 @@ async function main(): Promise<void> {
     });
     const write = rest.includes("--write") && !plan.unresolved.length;
     if (write) applyUpdate(resolve(target), plan);
-    const { files, removed, ...summary } = plan;
+    const { files, removed, state, ...summary } = plan;
     console.log(json({ ...summary, files: files.map((file) => file.path), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "upgrade") {
@@ -221,7 +221,8 @@ async function main(): Promise<void> {
     const plan = planUpgrade(collectionAt(target), schemasAt(schemaDirectory));
     const write = rest.includes("--write") && !plan.unresolved.length && plan.files.length > 0;
     if (write) applyUpgrade(resolve(target), plan);
-    console.log(json({ ...plan, files: plan.files.map(({ path, versions }) => ({ path: path.normalize("NFC"), versions })), written: write }));
+    const { files, state, ...summary } = plan;
+    console.log(json({ ...summary, files: files.map(({ path, versions }) => ({ path: path.normalize("NFC"), versions })), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "effective-schema") {
     // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).
@@ -312,7 +313,7 @@ async function main(): Promise<void> {
       [...all("--unset"), ...pairs("--set").map(([field]) => field)],
       write,
     );
-    const { files, read, before, after, ...summary } = plan;
+    const { files, read, state, before, after, ...summary } = plan;
     console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else usage();

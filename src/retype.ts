@@ -2,10 +2,11 @@ import { chmodSync, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseDocument, stringify } from "yaml";
-import { InputError } from "./errors";
+import { InputError, messageOf } from "./errors";
 import { addedFindings } from "./added-findings";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { markerArchived } from "./archive-markers";
+import { collectionState, refuseChanged, withNotesOf, type CollectionState } from "./collection-state";
 import { applyEdit, blockedTargets, frontmatterDocument, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { asRead, exactData, inexactDecimal, withDigits } from "./exact-integers";
@@ -113,6 +114,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
   const path = logicalPath(notePath);
   // Taken before the note is read, so that each later change of the note stops the write.
   const read = digestAt(collectionRoot, path);
+  const seen = collectionState(collectionRoot, { notes: false });
   const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" });
   const note = model.notes.find((candidate) => candidate.path.normalize("NFC") === path);
   const plan: RetypePlan = {
@@ -360,7 +362,7 @@ export function planRetype(collectionRoot: string, schemaDirectory: string, note
     return [name, digits?.value];
   });
   plan.content = `---\n${stringify(Object.fromEntries(written), { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
-  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, read, options, unresolved);
+  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, withNotesOf(seen, model), read, options, unresolved);
   if (plan.unresolved.length) delete plan.content;
   return plan;
 }
@@ -390,6 +392,7 @@ function stageAndValidate(
   schemaDirectory: string,
   plan: RetypePlan,
   before: CollectionModel,
+  state: CollectionState,
   read: string | undefined,
   { accept = [], runtime }: RetypeOptions,
   unresolved: (rule: string, message: string) => void,
@@ -399,6 +402,12 @@ function stageAndValidate(
     // The model reads no links (CM-547), and Windows asks for a privilege to create one.
     const filter = (source: string) => !source.split(/[\\/]/u).includes(".git") && !lstatSync(source).isSymbolicLink();
     cpSync(realpathSync(root), stage, { recursive: true, filter });
+    try {
+      // The new text comes from the model, and the rest of the plan from this copy, so both must be the same collection.
+      refuseChanged(state, collectionState(stage));
+    } catch (error) {
+      return unresolved("ER-14", messageOf(error));
+    }
     const name = join(stage, namesOnDisk(stage).of(plan.path));
     // The copy of a read-only note is read-only too.
     chmodSync(name, 0o600);
@@ -420,6 +429,7 @@ function stageAndValidate(
     applyEdit(stage, edit);
     // The copy had the converted note already; the collection still has the note as it was.
     edit.read.set(plan.path, read!);
+    edit.state = state;
     const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted } = edit;
     Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted });
     const validate = (collectionRoot: string) => validateCollection({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }).results;
