@@ -1,10 +1,10 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export type EntryKind = "file" | "folder" | "link" | "other";
 export interface Entry {
-  name: string;
-  kind: EntryKind;
+  readonly name: string;
+  readonly kind: EntryKind;
 }
 
 /**
@@ -26,55 +26,89 @@ const byName = (left: Entry, right: Entry) => (left.name < right.name ? -1 : lef
 const kindOf = (entry: { isSymbolicLink(): boolean; isDirectory(): boolean; isFile(): boolean }): EntryKind =>
   entry.isSymbolicLink() ? "link" : entry.isDirectory() ? "folder" : entry.isFile() ? "file" : "other";
 
+/** One entry of a folder. Its kind can need another look at the disk, and most readers ask only for the one with their name. */
+class DiskEntry implements Entry {
+  readonly name: string;
+  readonly #folder: string;
+  readonly #entry: Dirent;
+  constructor(folder: string, entry: Dirent) {
+    this.name = entry.name;
+    this.#folder = folder;
+    this.#entry = entry;
+  }
+  get kind(): EntryKind {
+    const kind = kindOf(this.#entry);
+    // Windows lists a junction as a folder, and only its own entry says that it is a link.
+    const link = kind === "folder" && lstatSync(join(this.#folder, this.name), { throwIfNoEntry: false })?.isSymbolicLink();
+    return link ? "link" : kind;
+  }
+}
+
 /** The files on the disk, as they are at each question. */
 export function diskFiles(root: string): CollectionFiles {
   const at = (path: string) => (path ? join(root, path) : root);
   return {
     exists: (path) => existsSync(at(path)),
     kind: (path) => {
-      const entry = lstatSync(at(path), { throwIfNoEntry: false });
-      return entry && kindOf(entry);
+      try {
+        const entry = lstatSync(at(path), { throwIfNoEntry: false });
+        return entry && kindOf(entry);
+      } catch (error) {
+        // Below a file there is nothing. Windows says so without an error.
+        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+        throw error;
+      }
     },
     list: (folder) =>
       readdirSync(at(folder), { withFileTypes: true })
-        .map((entry) => {
-          const kind = kindOf(entry);
-          // Windows lists a junction as a folder, and only its own entry says that it is a link.
-          const link = kind === "folder" && lstatSync(join(at(folder), entry.name), { throwIfNoEntry: false })?.isSymbolicLink();
-          return { name: entry.name, kind: link ? ("link" as const) : kind };
-        })
+        .map((entry) => new DiskEntry(at(folder), entry))
         .sort(byName),
     read: (path) => readFileSync(at(path)),
   };
 }
 
 const NOTHING = new Uint8Array();
+/**
+ * The form that a disk without case compares: each character by itself, in upper case. A name such as
+ * `ß.md` has no other form there, although `toLowerCase` gives the same text for `ẞ.md`.
+ */
+const folded = (name: string) =>
+  name.replace(/[^]/gu, (character) => (character.toUpperCase().length === character.length ? character.toUpperCase() : character));
+
 class Folder {
   readonly entries = new Map<string, Folder | Uint8Array>();
-  /** The name of each entry by its lowercase form, for a disk that ignores case. */
-  readonly #lower: Map<string, string> | undefined;
-  constructor(ignoresCase = false) {
-    if (ignoresCase) this.#lower = new Map();
-  }
-  /** The name that a segment finds here. */
-  name(segment: string): string | undefined {
-    return this.entries.has(segment) ? segment : this.#lower?.get(segment.toLowerCase());
+  /** The names by their form without case, for a disk that ignores it. */
+  #folded: Map<string, string> | undefined;
+  constructor(readonly ignoresCase = false) {}
+  /** What a name finds here: the entry itself, or else one in another case. */
+  find(name: string): Folder | Uint8Array | undefined {
+    const own = this.entries.get(name);
+    if (own || !this.ignoresCase) return own;
+    this.#folded ??= new Map([...this.entries.keys()].reverse().map((other) => [folded(other), other]));
+    const other = this.#folded.get(folded(name));
+    return other === undefined ? undefined : this.entries.get(other);
   }
   set(name: string, entry: Folder | Uint8Array): void {
+    if (!this.entries.has(name)) this.#folded = undefined;
     this.entries.set(name, entry);
-    this.#lower?.set(name.toLowerCase(), name);
   }
   delete(name: string): void {
     this.entries.delete(name);
-    this.#lower?.delete(name.toLowerCase());
+    this.#folded = undefined;
   }
 }
-const failure = (code: string, path: string) => Object.assign(new Error(`${code}: ${path || "."}`), { code, path });
+/** An error in the form of the one of a disk, so that a caller gives it as a reason and not as a defect. */
+const failure = ([code, reason]: readonly [string, string], syscall: string, path: string) =>
+  Object.assign(new Error(`${code}: ${reason}, ${syscall} '${path || "."}'`), { code, syscall, path });
+const NOT_A_FOLDER = ["ENOTDIR", "not a directory"] as const;
+const IS_A_FOLDER = ["EISDIR", "illegal operation on a directory"] as const;
+const MISSING = ["ENOENT", "no such file or directory"] as const;
 
 /**
  * Files in memory. Of a file that is no Markdown only the path counts, because no rule reads what
  * is in it, so a caller can leave its content out. `ignoresCase` says whether the disk that they
- * come from finds a name in another case, as the disks of Windows and macOS do.
+ * come from finds a name in another case, as the disks of Windows and macOS do. That is for reading: `set` and
+ * `delete` take a path as its folders list it, and two names that a folder lists are two files.
  */
 export class MemoryFiles implements CollectionFiles {
   readonly #root: Folder;
@@ -90,23 +124,21 @@ export class MemoryFiles implements CollectionFiles {
   /** The content of a new file or of one that changed. */
   set(path: string, content: Uint8Array = NOTHING): void {
     const segments = path.split("/");
+    if (segments.some((segment) => ["", ".", ".."].includes(segment))) throw failure(["EINVAL", "invalid argument"], "open", path);
     const name = segments.pop()!;
-    if (!name || segments.some((segment) => ["", ".", ".."].includes(segment)) || [".", ".."].includes(name)) throw failure("EINVAL", path);
     const folder = this.#folder(segments);
-    const known = folder.name(name) ?? name;
-    if (folder.entries.get(known) instanceof Folder) throw failure("EISDIR", path);
-    folder.set(known, content);
+    if (folder.entries.get(name) instanceof Folder) throw failure(IS_A_FOLDER, "open", path);
+    folder.set(name, content);
   }
 
   /** Take a file away, or a folder with everything in it. Folders that get empty go too. Whether there was one. */
   delete(path: string): boolean {
     const chain: Array<[Folder, string]> = [];
-    let folder: Folder | Uint8Array | undefined = this.#root;
+    let found: Folder | Uint8Array | undefined = this.#root;
     for (const segment of path.split("/")) {
-      const name: string | undefined = folder instanceof Folder ? folder.name(segment) : undefined;
-      if (name === undefined) return false;
-      chain.push([folder as Folder, name]);
-      folder = (folder as Folder).entries.get(name);
+      if (!(found instanceof Folder) || !found.entries.has(segment)) return false;
+      chain.push([found, segment]);
+      found = found.entries.get(segment);
     }
     for (const [parent, name] of chain.reverse()) {
       parent.delete(name);
@@ -115,6 +147,13 @@ export class MemoryFiles implements CollectionFiles {
     return true;
   }
 
+  /** Whether there is a file with exactly this path. */
+  has(path: string): boolean {
+    const segments = path.split("/");
+    let found: Folder | Uint8Array | undefined = this.#root;
+    for (const segment of segments) found = found instanceof Folder ? found.entries.get(segment) : undefined;
+    return found !== undefined && !(found instanceof Folder);
+  }
   exists(path: string): boolean {
     return this.#at(path) !== undefined;
   }
@@ -124,32 +163,27 @@ export class MemoryFiles implements CollectionFiles {
   }
   list(folder: string): Entry[] {
     const found = this.#at(folder);
-    if (!(found instanceof Folder)) throw failure(found ? "ENOTDIR" : "ENOENT", folder);
+    if (!(found instanceof Folder)) throw failure(found ? NOT_A_FOLDER : MISSING, "scandir", folder);
     return [...found.entries].map(([name, entry]) => ({ name, kind: entry instanceof Folder ? ("folder" as const) : ("file" as const) })).sort(byName);
   }
   read(path: string): Uint8Array {
     const found = this.#at(path);
-    if (!found || found instanceof Folder) throw failure(found ? "EISDIR" : "ENOENT", path);
+    if (!found || found instanceof Folder) throw failure(found ? IS_A_FOLDER : MISSING, "open", path);
     return found;
   }
 
   #at(path: string): Folder | Uint8Array | undefined {
     let found: Folder | Uint8Array | undefined = this.#root;
-    for (const segment of path ? path.split("/") : []) {
-      const name: string | undefined = found instanceof Folder ? found.name(segment) : undefined;
-      if (name === undefined) return undefined;
-      found = (found as Folder).entries.get(name);
-    }
+    for (const segment of path ? path.split("/") : []) found = found instanceof Folder ? found.find(segment) : undefined;
     return found;
   }
-  #folder(segments: string[]): Folder {
+  #folder(segments: readonly string[]): Folder {
     let folder = this.#root;
     for (const segment of segments) {
-      const name = folder.name(segment) ?? segment;
-      const found = folder.entries.get(name);
-      if (found && !(found instanceof Folder)) throw failure("ENOTDIR", segments.join("/"));
+      const found = folder.entries.get(segment);
+      if (found && !(found instanceof Folder)) throw failure(NOT_A_FOLDER, "mkdir", segments.join("/"));
       const next = found ?? new Folder(this.options.ignoresCase);
-      if (!found) folder.set(name, next);
+      if (!found) folder.set(segment, next);
       folder = next;
     }
     return folder;

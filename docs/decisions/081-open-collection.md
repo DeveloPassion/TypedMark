@@ -15,6 +15,10 @@ Extends the [server decision](080-mcp-server.md) and the
   read the files two times, compare both, and build the model from the first one. They wrote a copy to the temporary
   folder before, which took most of their time. They read only Markdown files. Of an attachment only
   the path counts, so one that another program locks no longer stops them. The import of a system still makes a copy.
+- **Two names that a folder lists are two files,** also on a disk that ignores case. Windows keeps `ß.md` and `ẞ.md`
+  apart, although both have one lowercase form. `MemoryFiles` ignores case only to find a name that is not there as it is.
+- **A backslash in a name stays, where a disk allows it.** On Linux, `Tasks/a\b.md` stopped each command before. It is now a note
+  with that path, and a pattern such as `Tasks/**` does not reach `Tasks\b.md`.
 - **The work on one note is kept with everything that it was made from** (`src/note-cache.ts`).
   The parse of a note belongs to the digest of its bytes. The check of the note by itself belongs to that parse
   and to a key of the configuration and of the effective schema of its type. The links and regions of a body belong to that
@@ -26,7 +30,8 @@ Extends the [server decision](080-mcp-server.md) and the
   small part of the time.
 - **`OpenCollection` is the entry for a program that stays open** (`src/open-collection.ts`). `load` takes
   the files of a folder and keeps the model when nothing changed. `set` and `delete` take one file from a
-  program that hears of each change, such as an editor. `model` gives the model of the files as they are then.
+  program that hears of each change, such as an editor. One collection takes either a folder or single files: `load`
+  leaves out what is excluded at that moment, and a later change of the configuration could need it. `model` gives the model of the files as they are then.
 - **The MCP server has one open collection.** Each `execute` still reads the files, so an answer is never older than its
   call. Only the notes that changed are parsed again.
 - **A planner still reads the folder itself.** It takes the state of the collection first, reads the files, and the write compares, as
@@ -50,6 +55,8 @@ One Windows machine, synthetic notes of 2 KB with links in both directions:
 
 - The planners, `view`, `translations`, and `suggestTypes` still need a folder on a disk. The writes need one too. A
   plugin on a phone needs a layer for them, and #45 decides that.
+- A program that uses `set` gives all files, also excluded ones, and the paths as the disk lists them. A note that
+  changes the case of its name is a `delete` and a `set`.
 - `MemoryFiles` has no links. A caller leaves them out, as the model does.
 - `set` takes the bytes of a file. A caller that hears of no change, or too late, gets an old model. `load`
   compares the bytes of each Markdown file, and not its time or its size.

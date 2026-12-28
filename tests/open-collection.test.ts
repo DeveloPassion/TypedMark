@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { inspect } from "node:util";
@@ -8,6 +8,8 @@ import { diskFiles, MemoryFiles } from "../src/collection-files";
 import type { CollectionModel } from "../src/collection-model";
 import { planCreate } from "../src/create";
 import { applyEdit, planEdit } from "../src/edits";
+import { reasonOf } from "../src/errors";
+import { ignoresCase } from "../src/names-on-disk";
 import { OpenCollection } from "../src/open-collection";
 import { presentView } from "../src/present";
 import { readNote } from "../src/read";
@@ -140,7 +142,7 @@ test("a folder is read again only when it changed, and its answer is never old",
       .report.results.map(({ path }) => path),
   ).toContain("Tasks/B.md");
   write(root, "Tasks/B.md", START["Tasks/B.md"]!);
-  open.set("Tasks/New.md", Buffer.from("x"));
+  expect(() => open.set("Tasks/New.md", Buffer.from("x"))).toThrow("comes from a folder");
   expect(open.load(root).model().documents).toHaveLength(before.documents.length);
 });
 
@@ -271,7 +273,7 @@ test("files in memory answer as a disk does", () => {
     expect(memory.kind(path), path).toBe(disk.kind(path));
     const names = (files: typeof disk) => {
       try {
-        return files.list(path);
+        return files.list(path).map(({ name, kind }) => [name, kind]);
       } catch (error) {
         return (error as NodeJS.ErrnoException).code;
       }
@@ -291,9 +293,39 @@ test("a disk that ignores case finds a folder of the format in another case, als
   const types = (ignoresCase: boolean) => [...new OpenCollection(registry, new MemoryFiles(files, { ignoresCase })).model().schemas.keys()];
   expect(types(true)).toEqual(["project"]);
   expect(types(false)).toEqual([]);
-  const memory = new MemoryFiles([["A/n.md"]], { ignoresCase: true });
-  memory.set("a/N.md", Buffer.from("new"));
-  expect(memory.list("a").map(({ name }) => name)).toEqual(["n.md"]);
-  expect(memory.delete("a/N.MD")).toBe(true);
-  expect(memory.exists("A")).toBe(false);
+  // These two names have one lowercase form, and Windows keeps both files.
+  const memory = new MemoryFiles([["A/n.md"], ["A/ẞ.md", Buffer.from("1")], ["A/ß.md", Buffer.from("2")]], { ignoresCase: true });
+  expect(memory.list("a").map(({ name }) => name)).toEqual(["n.md", "ß.md", "ẞ.md"]);
+  expect(["a/N.MD", "A/ẞ.md", "A/ß.md", "A/SS.md"].map((path) => memory.exists(path) && Buffer.from(memory.read(path)).toString())).toEqual([
+    "",
+    "1",
+    "2",
+    false,
+  ]);
+  expect([memory.delete("A/N.md"), memory.delete("A/n.md"), memory.exists("a/n.md")]).toEqual([false, true, false]);
+});
+
+test("a file in place of a folder is a reason in the input, also in memory", () => {
+  const { [".typedmark/schemas/project.md"]: _, [".typedmark/schemas/task.md"]: __, ...rest } = START;
+  const files = { ...rest, ".typedmark/schemas": "x" };
+  for (const read of [() => opened(files).model(), () => validatedModel({ collectionRoot: collection(files), schemaDirectory })]) {
+    let caught: unknown;
+    try {
+      read();
+    } catch (error) {
+      caught = error;
+    }
+    expect(reasonOf(caught)?.message).toContain("ENOTDIR");
+  }
+});
+
+test("a disk that lists the configuration in another case gives the same collection", () => {
+  const wanted = validatedModel({ collectionRoot: collection(), schemaDirectory });
+  for (const name of ["TYPEDMARK.MD", "typedmark.MD"]) {
+    const { "typedmark.md": config, ...rest } = START;
+    const root = collection({ [name]: config!, ...rest });
+    if (!existsSync(join(root, "typedmark.md"))) return; // The disk does not ignore case.
+    expect(ignoresCase(root)).toBe(true);
+    expect(all(validatedModel({ collectionRoot: root, schemaDirectory }))).toBe(all(wanted));
+  }
 });

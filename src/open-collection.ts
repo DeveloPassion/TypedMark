@@ -14,7 +14,8 @@ const same = (left: Uint8Array, right: Uint8Array) => left.length === right.leng
  * rules about several notes run on what is known of all of them.
  *
  * The files come from a folder with `load`, or one by one with `set` and `delete` from a caller that
- * hears of each change. A model belongs to one state: a change gives a new one, and nobody may
+ * hears of each change, and never from both: `load` leaves out what the configuration of that moment
+ * excludes, so a later change of one file could need a file that is not here. A model belongs to one state: a change gives a new one, and nobody may
  * change what is in it.
  */
 export class OpenCollection {
@@ -41,17 +42,19 @@ export class OpenCollection {
     return this;
   }
 
-  /** A file that is new or that changed. The content of a file that is no Markdown can be left out. */
+  /** A file that is new or that changed, by its path as the folders list it. The content of a file that is no Markdown can be left out. */
   set(path: string, content: Uint8Array = new Uint8Array()): void {
-    if (this.#files.kind(path) === "file" && same(this.#files.read(path), content)) return;
+    this.#refuseLoaded();
+    if (this.#files.has(path) && same(this.#files.read(path), content)) return;
     // A copy, because the caller can use its bytes again. `slice` of a Buffer is no copy.
     this.#files.set(path, new Uint8Array(content));
-    this.#changed();
+    this.#model = undefined;
   }
 
   /** A file that is gone, or a folder with everything in it. */
   delete(path: string): void {
-    if (this.#files.delete(path)) this.#changed();
+    this.#refuseLoaded();
+    if (this.#files.delete(path)) this.#model = undefined;
   }
 
   model(): CollectionModel {
@@ -61,8 +64,7 @@ export class OpenCollection {
     ));
   }
 
-  #changed(): void {
-    this.#fingerprint = undefined;
-    this.#model = undefined;
+  #refuseLoaded(): void {
+    if (this.#fingerprint !== undefined) throw new Error("This collection comes from a folder. Use load again, or give all files one by one");
   }
 }

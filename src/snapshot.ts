@@ -87,9 +87,12 @@ function capture(root: string, options: CaptureOptions): Capture {
   const excludes = exclusionPatterns(config.exclude_paths);
   const metadata = (typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark").normalize("NFC");
   const selections = (options.includePaths ?? []).map((path) => path.normalize("NFC"));
+  const folds = ignoresCase(root);
   const visit = (directory: string, prefix = "", onlyGoverned = options.artifactsOnly === true) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (!prefix && isWork(entry.name)) continue;
+      // The configuration was read already, also when the folder lists it in another case.
+      if (!prefix && folds && files.has("typedmark.md") && entry.name.toLowerCase() === "typedmark.md") continue;
       const path = prefix + entry.name;
       const absolute = join(directory, entry.name);
       const logicalPath = path.normalize("NFC");
@@ -113,7 +116,7 @@ function capture(root: string, options: CaptureOptions): Capture {
         if (included || (onlyGoverned && governed)) includedDirectories.add(path);
         // Crossing a nested collection for one explicit file does not admit siblings.
         visit(absolute, `${path}/`, onlyGoverned || nested);
-      } else if (entry.isFile() && !files.has(path)) files.set(path, options.markdownOnly && !path.endsWith(".md") ? UNREAD : readFileSync(absolute));
+      } else if (entry.isFile() && !files.has(path)) files.set(path, options.markdownOnly && !/\.md$/iu.test(path) ? UNREAD : readFileSync(absolute));
     }
   };
   visit(root);

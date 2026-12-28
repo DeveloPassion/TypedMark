@@ -567,11 +567,15 @@ export function readCollectionModel(
       add(results, config, "path", path, "CM-622", "Several files have this path, because their names differ only in their Unicode form");
   for (const path of paths) if (!path.endsWith(".md")) assets.add(path.normalize("NFC"));
   const cache = options.notes ?? new NoteCache();
+  const configKey = options.notes && keyOf(config);
   /** What the check of one note reads besides the note, for each type. */
   const contexts = new Map<string, string | undefined>();
   const contextOf = (noteType: string, schema: Data): string | undefined => {
     if (!options.notes) return undefined;
-    if (!contexts.has(noteType)) contexts.set(noteType, keyOf([noteType, schema, schemaIssues.has(noteType), config, trackingDeclared, markersUsable]));
+    if (!contexts.has(noteType)) {
+      const own = keyOf([noteType, schema, schemaIssues.has(noteType), trackingDeclared, markersUsable]);
+      contexts.set(noteType, own && configKey && `${configKey} ${own}`);
+    }
     return contexts.get(noteType);
   };
   const trackingDeclared = !!requiredExtensions["typedmark:template-tracking"];
@@ -1271,7 +1275,7 @@ function add(
   const configured = code === "unknown_field" && schema?.unknown_field ? schema.unknown_field : config.validation_defaults?.[code];
   const severity = ["error", "warn", "info", "off"].includes(configured) ? configured : (DEFAULT_SEVERITIES[code] ?? "error");
   if (severity === "off") return;
-  results.push({ code, severity: severity as Severity, path: normalized(path), rule_id, message, ...context });
+  results.push({ code, severity: severity as Severity, path, rule_id, message, ...context });
 }
 
 function report(
@@ -1381,9 +1385,6 @@ function isRecord(value: unknown): value is Data {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function normalized(path: string) {
-  return path.replaceAll("\\", "/");
-}
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }

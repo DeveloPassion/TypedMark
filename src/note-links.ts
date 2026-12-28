@@ -423,7 +423,8 @@ export function buildRelationshipGraph(model: CollectionModel, matchesType: (act
       if (declarations.some((type) => matchesType(target.noteType, type))) edges[kind].add(target.path);
     };
     const recordFailure = (error: NoteLinkError, field?: string) => {
-      error.field = field;
+      // An error about a body is kept with that body, and it has no field.
+      if (field !== undefined) error.field = field;
       const failures = graph.failures.get(note.path) ?? [];
       failures.push(error);
       graph.failures.set(note.path, failures);
