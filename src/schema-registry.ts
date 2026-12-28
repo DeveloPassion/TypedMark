@@ -3,7 +3,11 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { InputError } from "./errors";
 import { isMapping } from "./field-values";
+import { withChoices } from "./schema-choices";
 import { readJson } from "./utf8";
+
+/** The schemas whose `oneOf` can hold themselves again, or name many kinds that an author chooses from. */
+const CHOICES = ["query.schema.json", "expansion.schema.json"];
 
 export class SchemaRegistry {
   readonly #ajv: Ajv2020;
@@ -18,7 +22,7 @@ export class SchemaRegistry {
         const path = join(schemaDirectory, name);
         const schema = readJson(path);
         if (!isMapping(schema)) throw new InputError(`${path} is not a JSON Schema`);
-        return schema as SchemaObject;
+        return CHOICES.includes(name) ? withChoices(schema as SchemaObject) : (schema as SchemaObject);
       });
     const accepted = <T>(register: () => T): T => {
       try {

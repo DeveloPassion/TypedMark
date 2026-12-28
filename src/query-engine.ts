@@ -1,6 +1,7 @@
 import { InputError } from "./errors";
 import { noteFieldDefinitions, type CollectionModel, type ManagedNote } from "./collection-model";
 import type { SchemaRegistry } from "./schema-registry";
+import { schemaMessage } from "./schema-messages";
 import { compareUnicodeCodePoints } from "./order";
 import { buildRelationshipGraph, inspectBodyLinks, parseNoteLink, resolveNoteLink, type NoteLinkError } from "./note-links";
 import { matchesNoteType } from "./reuse";
@@ -124,7 +125,7 @@ const graphs = new WeakMap<CollectionModel, ReturnType<typeof buildRelationshipG
 
 export function parseQuery(input: unknown, registry: SchemaRegistry): Descriptor {
   const errors = registry.validate("query.schema.json", input);
-  if (errors.length) fail("CM-301", errors.map((error) => `${error.instancePath} ${error.message}`).join("; "));
+  if (errors.length) fail("CM-301", schemaMessage(errors, input));
   const query = input as Descriptor;
   if (!isImplementedLine(query.specification_version))
     fail("CM-405", "Unsupported query specification compatibility line", { specificationVersion: query.specification_version });

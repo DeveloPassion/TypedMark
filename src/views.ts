@@ -1,3 +1,4 @@
+import { schemaMessage } from "./schema-messages";
 import { basename } from "node:path";
 import type { CollectionFiles } from "./collection-files";
 import { frontmatterFailureRule, parseMarkdown } from "./frontmatter";
@@ -106,7 +107,7 @@ export function validateViews(files: CollectionFiles, metadata: string, model: C
             `invalid_${identity}`,
             path,
             identity === "dataset" ? "CM-499" : "CM-413",
-            errors.map((error) => `${error.instancePath} ${error.message}`).join("; ") || "Artifact requires frontmatter",
+            errors.length ? schemaMessage(errors, data) : "Artifact requires frontmatter",
             context,
           );
           continue;

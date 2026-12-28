@@ -1,3 +1,4 @@
+import { schemaMessage } from "./schema-messages";
 import type { CollectionModel, CollectionNote, ExpansionFill, ExpansionState } from "./collection-model";
 import { parseExpansions, type ExpansionMarker } from "./expansion-markers";
 import { compileExpression, evaluateExpression, ExpressionError } from "./expressions";
@@ -138,7 +139,7 @@ export function validateExpansions(
           });
           return false;
         });
-        if (errors.length) throw new ExpansionError("RHT-98", errors.map((error) => `${error.instancePath} ${error.message}`).join("; "));
+        if (errors.length) throw new ExpansionError("RHT-98", schemaMessage(errors, descriptor));
         if (!template) validateSourceContract(descriptor.source, version, tables);
         if (!model.report.evaluated_extensions["typedmark:expressions"])
           throw new QueryError("RHT-163", "Expansion rendering requires Expressions", { extension: "typedmark:expressions" });
