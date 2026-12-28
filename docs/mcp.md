@@ -44,7 +44,7 @@ This table comes from `src/mcp/catalog.ts`. A test compares them, and shows the 
 | `typedmark.edit(path: string, options?: { set?: Record<string, Value>; unset?: string[]; onlyNote?: boolean }): EditPlan` | yes | Plans new values for the frontmatter of one note, with the move, the links, and the other notes that follow from them. It writes nothing before apply(plan). It does not change the body. |
 | `typedmark.rename(path: string, to: string, options?: { onlyNote?: boolean }): EditPlan` | yes | Plans a new path for one note, and rewrites the links of the other notes to it. It writes nothing before apply(plan). |
 | `typedmark.retype(path: string, to: string, options?: { map?: Record<string, string>; values?: Record<string, Value>; accept?: string[] }): RetypePlan` | yes | Plans another type for one note. Values and sections that the new type does not have stay in the note, in a block. It writes nothing before apply(plan). |
-| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when a note that it writes changed since the plan. Then make the plan again. Look at the plan before you apply it. |
+| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when anything in the collection changed since the plan. Then make the plan again. Look at the plan before you apply it. |
 
 <!-- /operations -->
 
@@ -52,7 +52,7 @@ This table comes from `src/mcp/catalog.ts`. A test compares them, and shows the 
 
 `create`, `edit`, `rename`, and `retype` never write. Without `--write`, they are previews. With it, a plan
 with nothing in `unresolved` has an id in `plan`, and `typedmark.apply(id)` writes it, completely or not
-at all. An id works once. When a note that it writes changed since the plan, `apply` refuses, and the plan has to be made again.
+at all. An id works once. When anything in the collection changed since the plan, `apply` refuses, and the plan has to be made again.
 
 `--write` lets the assistant write without another question of this server. An MCP client can ask before
 each call.

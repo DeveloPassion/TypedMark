@@ -70,8 +70,9 @@ with the functions of the [read-commands decision](077-read-commands.md).
 - Each `execute` that needs the collection reads all of it. On 2,000 notes, a read or a plan took about 2
   seconds on a Windows machine, and code without an operation less than 10 milliseconds. #98 can keep the
   collection between calls.
-- `apply` compares the notes that the plan writes, as `--write` does. It does not see a change of another note
-  yet. That is #106.
+- `apply` refuses after any change of the collection since the plan, as `--write` does
+  ([decision 078](078-the-collection-as-planned.md)). While somebody works in the collection, a plan that waits
+  long is refused. A plan and its `apply` in one code have the smallest risk of that.
 - The JSON Schemas of TypedMark are read once, at the start. After a change of that folder, the server has to
   start again. The planners, `view`, `translations`, and `suggestTypes` read them each time.
 - A single operation has no time limit. A regular expression in a query can take very long, as in the

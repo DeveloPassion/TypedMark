@@ -291,6 +291,18 @@ test("a write is refused when a note changed since the plan", async () => {
   expect((await execute('return typedmark.apply(typedmark.edit("Tasks/Call Ana.md", { set: { title: "B" } }).plan).path')).result).toBe("Tasks/B.md");
 });
 
+test("a write is refused when another note came since the plan, and the answer has no state of the collection", async () => {
+  const root = collection();
+  const { execute } = served(root, { writes: true });
+  const { result } = await execute('const plan = typedmark.edit("Tasks/Call Ana.md", { set: { title: "B" } }); return [plan.plan, Object.keys(plan)]');
+  const [id, keys] = result as [string, string[]];
+  for (const own of ["state", "read", "files", "before", "after"]) expect(keys).not.toContain(own);
+  writeFileSync(join(root, "Tasks/Late.md"), task({ title: "Late" }));
+  const { error } = await execute(`typedmark.apply("${id}")`);
+  expect(error?.message).toContain("The collection changed after the plan: Tasks/Late.md. Make the plan again; nothing was written");
+  expect(existsSync(join(root, "Tasks/B.md"))).toBe(false);
+});
+
 test("the operations of one call share a state until a write", async () => {
   const root = collection();
   const { execute } = served(root, { writes: true });

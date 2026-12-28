@@ -145,7 +145,7 @@ function edited(session: Session, operation: string, request: EditRequest, field
   const { collectionRoot, schemaDirectory } = session.collection;
   const plan = planEdit(collectionRoot, schemaDirectory, request);
   const findings = findingsOfEdit(collectionRoot, schemaDirectory, request.path, plan, fields);
-  const { files, read, before, after, ...summary } = plan;
+  const { files, read, state, before, after, ...summary } = plan;
   const path = plan.moves[0]?.to ?? request.path;
   return session.planned(operation, { ...summary, ...(findings ? { findings } : {}) }, { path, edit: plan, write: () => applyEdit(collectionRoot, plan) });
 }
@@ -512,7 +512,7 @@ return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolve
   {
     name: "apply",
     description:
-      "Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when a note that it writes changed since the plan. Then make the plan again. Look at the plan before you apply it.",
+      "Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when anything in the collection changed since the plan. Then make the plan again. Look at the plan before you apply it.",
     words: "write save commit execute confirm plan perform",
     writes: true,
     parameters: [{ name: "plan", type: "text", about: "the id in the field plan of a plan. It works once" }],
