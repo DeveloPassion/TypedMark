@@ -59,6 +59,8 @@ export interface Outcome {
   /** The JSON of what the code returned. Absent when it returned nothing. */
   value?: string;
   error?: CodeError;
+  /** The first promise that failed at a place where the code did not wait for it. The code can still have waited later. */
+  lost?: CodeError;
   logs: string[];
 }
 export interface CodeRun {
@@ -169,6 +171,7 @@ export class Sandbox {
     this.#idle = undefined;
     let [started, used, worked] = [false, 0, 0];
     let ended = false;
+    let lost: CodeError | undefined;
     try {
       sandbox.send(JSON.stringify({ code, operations, limits }));
       for (;;) {
@@ -183,6 +186,7 @@ export class Sandbox {
         const { kind, text } = message;
         if (kind === "start") started = true;
         else if (kind === "log") logs.push(JSON.parse(text));
+        else if (kind === "lost") lost = JSON.parse(text);
         else if (kind === "call") {
           if (worked > limits.operations) {
             const spent = `The operations of this code took ${seconds(Math.round(worked))}, and after ${seconds(limits.operations)} no further one starts`;
@@ -199,7 +203,7 @@ export class Sandbox {
         } else {
           ended = true;
           if (kind === "late") return { error: tooSlow, logs };
-          return kind === "done" ? { ...(text ? { value: text } : {}), logs } : { error: JSON.parse(text), logs };
+          return kind === "done" ? { ...(text ? { value: text } : {}), ...(lost ? { lost } : {}), logs } : { error: JSON.parse(text), logs };
         }
       }
     } finally {

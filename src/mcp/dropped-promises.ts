@@ -3,8 +3,9 @@ import { parse, type AnyNode, type Expression } from "acorn";
 /*
  * QuickJS has no way to ask for a promise that failed and that nobody waited for, so a write in
  * `notes.forEach(async ...)` could fail without a word. This puts a function around each expression
- * whose value the code drops, and the sandbox looks at the promises that come out of them. No line
- * of the code moves.
+ * whose value the code drops, and the sandbox looks at the promises that come out of them. The
+ * answer names the first that failed, beside the result, because the code can still wait for it
+ * later. No line of the code moves.
  */
 
 /** The name of that function in the code. It takes the dropped value, and `each` takes the callback of a forEach. */

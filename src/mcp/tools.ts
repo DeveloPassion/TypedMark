@@ -97,7 +97,7 @@ function executeTool(collection: ServedCollection, sandbox: Sandbox, log: (text:
     definition: {
       name: "execute",
       title: "Run code on the collection",
-      description: `Runs JavaScript on the collection and gives back what the code returns, as JSON. The object typedmark has the operations ${names.join(", ")}. Use search for their signatures. They answer directly, without await, and one that fails throws an Error with message, rule_id, and paths. Filter and count in the code, and return only what you need. console.log lines come back too. The code runs in a sandbox without network, files, and timers, for at most ${limits.time / 1000} seconds of its own. ${allowed}`,
+      description: `Runs JavaScript on the collection and gives back what the code returns, as JSON. The object typedmark has the operations ${names.join(", ")}. Use search for their signatures. They answer directly, without await, and one that fails throws an Error with message, rule_id, and paths. Filter and count in the code, and return only what you need. console.log lines come back too, and not_awaited has the error of a promise that failed where nothing waited for it. The code runs in a sandbox without network, files, and timers, for at most ${limits.time / 1000} seconds of its own. ${allowed}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -145,8 +145,8 @@ function executeTool(collection: ServedCollection, sandbox: Sandbox, log: (text:
         if (session.written.length) log(`A request that gets no answer any more wrote ${session.written.flatMap(({ files }) => files).join(", ")}`);
         return undefined;
       }
-      const { value, error, logs } = outcome;
-      const more = { ...(logs.length ? { logs } : {}), ...written() };
+      const { value, error, lost, logs } = outcome;
+      const more = { ...(lost ? { not_awaited: lost } : {}), ...(logs.length ? { logs } : {}), ...written() };
       if (error) return result({ error: error satisfies CodeError, ...noticeOf(session.notice), ...more }, true);
       if (value !== undefined) return result({ result: JSON.parse(value), ...noticeOf(session.notice), ...more });
       return result({ result: null, ...noticeOf("The code returned nothing. End it with return", session.notice), ...more });

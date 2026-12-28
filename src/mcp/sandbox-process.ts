@@ -184,13 +184,13 @@ const PRELUDE = `(names, givenLimit, resultLimit, call, log) => {
   dropped.each = (callback) =>
     callback instanceof AsyncFunction
       ? function (...values) {
-          watch(apply(callback, this, values));
+          return watch(apply(callback, this, values));
         }
       : callback;
   return {
     dropped,
     explain: (error) => explain(error),
-    lost: () => (count ? explain(lost, (count > 1 ? count + " promises" : "A promise") + " failed, and the code did not wait for it. Put await before the call, and use for...of and not forEach. The reason: ") : ""),
+    lost: () => (count ? explain(lost, (count > 1 ? count + " promises" : "A promise") + " failed, and the code did not wait there. Put await before the call, and use for...of and not forEach. The reason: ") : ""),
     result: (value) => stringify(value, shown) ?? "",
   };
 }`;
@@ -231,7 +231,7 @@ async function run({ code, operations, limits }: Job): Promise<void> {
     rest -= length;
     send("log", full ? JSON.stringify("(the log is full, so the rest is left out)") : context.getString(line));
   });
-  const fail = (error: CodeError) => send("fail", JSON.stringify(error));
+  const fail = (error: CodeError, kind = "fail") => send(kind, JSON.stringify(error));
   const names = context.newString(JSON.stringify(operations));
   const prelude = context.unwrapResult(context.evalCode(PRELUDE, "prelude.js"));
   const [given, most] = [context.newNumber(limits.given), context.newNumber(limits.result)];
@@ -244,8 +244,8 @@ async function run({ code, operations, limits }: Job): Promise<void> {
     sendError(about.value);
   };
   // The code can change what this text comes from, so its length counts here once more.
-  const sendError = (text: QuickJSHandle) =>
-    lengthOf(context, text) > limits.result ? fail({ message: "The error is too long", name: "ResultLimit" }) : send("fail", context.getString(text));
+  const sendError = (text: QuickJSHandle, kind = "fail") =>
+    lengthOf(context, text) > limits.result ? fail({ message: "The error is too long", name: "ResultLimit" }, kind) : send(kind, context.getString(text));
 
   // The code stays on its lines, and a comment can end it.
   const body = context.evalCode(`(async (${DROPPED}) => {${withDropped(code)}\n})`, "code.js");
@@ -262,12 +262,13 @@ async function run({ code, operations, limits }: Job): Promise<void> {
   if (text.error) return explained(text.error);
   const failure = context.callFunction(lost, context.undefined);
   if (failure.error) return explained(failure.error);
-  if (lengthOf(context, failure.value)) return sendError(failure.value);
   const length = lengthOf(context, text.value);
   if (length > limits.result) {
     const message = `The result has ${length} characters of JSON, and the limit is ${limits.result}. Return less: filter, count, or take only the fields that you need`;
     return fail({ message, name: "ResultLimit" });
   }
+  // The code can still have waited for this promise later, so its result counts.
+  if (lengthOf(context, failure.value)) sendError(failure.value, "lost");
   send("done", context.getString(text.value));
 }
 /** The characters of a text in the sandbox, before it is copied. */

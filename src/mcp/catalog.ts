@@ -121,9 +121,10 @@ export class Session {
     const { collectionRoot } = this.collection;
     const reason = interruption(collectionRoot);
     if (!reason) return;
-    const command = `bun ${JSON.stringify(slash(join(import.meta.dir, "../cli.ts")))} update ${JSON.stringify(slash(collectionRoot))} --recover`;
+    // Bun reads settings from the folder where it starts, and that one can be the collection.
+    const command = `bun --cwd ${JSON.stringify(slash(join(import.meta.dir, "../..")))} src/cli.ts update ${JSON.stringify(slash(collectionRoot))} --recover`;
     const cure = reason.includes("--recover") ? "Ask the person who runs this server to do that" : "Read again later";
-    this.notice = `The collection can be a mix of old and new files, so do not trust this answer. ${reason.replace("update <collection> --recover", command)}. ${cure}`;
+    this.notice = `The collection can be a mix of old and new files, so do not trust this answer. ${reason.replace("update <collection> --recover", () => command)}. ${cure}`;
   }
 
   /** The answer of a planner, with an id for `apply` when the plan can be written. */
@@ -205,7 +206,7 @@ interface Plan {
 interface FileDiff {
   path: string; from?: string; created?: true;                    // from: the old path of a note that moves
   parts?: Array<{ line: number; old: string[]; new: string[] }>;  // the lines that change, from this line of the old text; empty for a move alone
-  lines?: { old: number; new: number };                           // in place of parts when they are too long: how many lines change
+  lines?: { old: number; new: number };                           // in place of parts when they are too long: how many lines the parts have
 }
 interface AddedFinding { path: string; severity: string; rule: string; field?: string; message: string }`;
 const EDITED = `${CHANGES}

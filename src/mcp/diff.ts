@@ -24,7 +24,7 @@ export interface FileDiff {
 
 /** Characters of all parts of one plan. A result has room for them beside the rest of the plan. */
 export const DIFF_LIMIT = 40_000;
-/** Above this many comparisons, the lines between the first and the last change are one part. */
+/** Above this many comparisons, lines are compared at their place only, or are one part when their number changes. */
 const COMPARISONS = 1_000_000;
 
 /** The parts in which two texts differ, line by line. */
@@ -36,7 +36,18 @@ export function partsOf(before: string, after: string): Part[] {
   while (oldEnd > start && newEnd > start && old[oldEnd - 1] === now[newEnd - 1]) [oldEnd, newEnd] = [oldEnd - 1, newEnd - 1];
   if (start === oldEnd && start === newEnd) return [];
   const [left, right] = [old.slice(start, oldEnd), now.slice(start, newEnd)];
-  if (left.length * right.length > COMPARISONS) return [{ line: start + 1, old: left, new: right }];
+  if (left.length * right.length > COMPARISONS) {
+    if (left.length !== right.length) return [{ line: start + 1, old: left, new: right }];
+    // New links in a long note, for example.
+    return left.reduce<Part[]>((parts, line, index) => {
+      if (line === right[index]) return parts;
+      const last = parts.at(-1);
+      if (last && last.line + last.old.length === start + index + 1) last.old.push(line);
+      else parts.push({ line: start + index + 1, old: [line], new: [] });
+      parts.at(-1)!.new.push(right[index]!);
+      return parts;
+    }, []);
+  }
   // The longest common subsequence: `common` has its length for the rest of both texts from each pair of lines.
   const width = right.length + 1;
   const common = new Uint32Array((left.length + 1) * width);

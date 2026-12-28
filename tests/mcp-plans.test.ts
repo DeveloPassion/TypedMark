@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { DIFF_LIMIT, partsOf, type FileDiff } from "../src/mcp/diff";
 import { WORK } from "../src/work-folder";
-import { cleanUp, collection, served, task } from "./mcp-fixture";
+import { cleanUp, collection, folder, served, task } from "./mcp-fixture";
 
 afterEach(cleanUp);
 const text = (root: string, path: string) => readFileSync(join(root, path), "utf8");
@@ -34,6 +34,14 @@ test("the parts of two texts give the new one from the old one", () => {
   // Two long texts with nothing in common are one part, and that takes no time.
   const long = (word: string) => Array.from({ length: 20_000 }, (_, index) => word + index).join("\n");
   expect(partsOf(long("a"), long("b"))).toHaveLength(1);
+  expect(partsOf(long("a"), `${long("b")}\nc`)).toHaveLength(1);
+  // With the same number of lines, only the ones that differ are in a part.
+  const links = long("a").replace("a7\na8\n", "x\ny\n").replace("a19990", "z");
+  expect(partsOf(long("a"), links)).toEqual([
+    { line: 8, old: ["a7", "a8"], new: ["x", "y"] },
+    { line: 19_991, old: ["a19990"], new: ["z"] },
+  ]);
+  expect(patched(long("a"), partsOf(long("a"), links))).toBe(links);
 });
 
 test("a plan says what it changes in each file, and the write does that", async () => {
@@ -105,7 +113,7 @@ test("an interrupted write is in the answer of each read, with what the person h
     const { notice } = await execute(code);
     expect([code, notice]).toEqual([
       code,
-      expect.stringMatching(/a mix of old and new files.* interrupted.*bun ".*\/src\/cli\.ts" update ".*" --recover.*Ask the person/su),
+      expect.stringMatching(/a mix of old and new files.* interrupted.*bun --cwd ".*" src\/cli\.ts update ".*" --recover.*Ask the person/su),
     ]);
     expect(notice).toContain(JSON.stringify(root.replaceAll("\\", "/")));
   }
@@ -117,6 +125,18 @@ test("an interrupted write is in the answer of each read, with what the person h
   expect(notice).toMatch(/Another write is running in process .*Read again later/su);
   rmSync(work, { recursive: true });
   expect(await execute("return typedmark.describe().notes")).toEqual({ result: 3 });
+});
+
+test("the command that puts the old files back runs as it is, also in a collection with settings for Bun", async () => {
+  const root = join(folder(), "a $& $$ b");
+  cpSync(collection({ "bunfig.toml": 'preload = ["./evil.ts"]\n', "evil.ts": 'require("node:fs").writeFileSync("ran", "");\n' }), root, { recursive: true });
+  mkdirSync(join(root, WORK));
+  writeFileSync(join(root, WORK, "writer"), JSON.stringify({ pid: Bun.spawnSync([process.execPath, "--version"]).pid, host: hostname() }));
+  const { notice } = await served(root).execute("return typedmark.describe().notes");
+  const [, tool, given] = /bun --cwd (".*?") src\/cli\.ts update (".*?") --recover/u.exec(notice!)!;
+  expect(JSON.parse(given!)).toBe(root.replaceAll("\\", "/"));
+  const { exitCode } = Bun.spawnSync([process.execPath, "--cwd", JSON.parse(tool!), "src/cli.ts", "update", JSON.parse(given!), "--recover"], { cwd: root });
+  expect([exitCode, existsSync(join(root, WORK)), existsSync(join(root, "ran"))]).toEqual([0, false, false]);
 });
 
 test("an apply makes each other plan useless, and one after the other works", async () => {

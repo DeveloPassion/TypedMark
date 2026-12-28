@@ -48,9 +48,11 @@ with the functions of the [read-commands decision](077-read-commands.md).
 - **Too much is an error, and no cut text.** A result above 100,000 characters of JSON asks for less.
   An error that the code throws has the same limit, and then the answer has its first words. Only the log is cut,
   with a line that says so.
-- **A lost promise is an error.** `notes.forEach(async ...)` waits for nothing, so a write in it could fail
-  without a word. This build of QuickJS cannot say which promises failed. So `src/mcp/dropped-promises.ts` parses the
-  code with `acorn`, and puts a function around each call whose value the code drops. No line moves.
+- **A lost promise comes back beside the result.** `notes.forEach(async ...)` waits for nothing, so a write in it
+  could fail without a word. This build of QuickJS cannot say which promises failed. So `src/mcp/dropped-promises.ts`
+  parses the code with `acorn`, and puts a function around each call whose value the code drops. No line moves. The
+  answer has the first failure as `not_awaited`. It is not the error of the code, because the code can keep such a
+  promise in another place and wait for it later.
 - **An error is data that the code can catch.** It has `message`, `rule_id`, and `paths`, as in the CLI.
   A defect of the engine cannot be caught. It ends the code, the client gets an error, the stack goes
   to standard error, and the server goes on.
@@ -104,6 +106,7 @@ with the functions of the [read-commands decision](077-read-commands.md).
 - A server that is killed in the middle of an operation can leave a copy of the notes in the temporary folder of the
   system, in `typedmark-query-snapshot-*` or `typedmark-retype-*`. Nothing removes it later.
 - A promise with a name that the code never waits for, such as `const p = change()`, can still fail without a word.
+  So can the one of `void change()`, and one that a callback which is not `async` returns to `forEach`.
 - `query` and `view` round an integer above 2^53, also for a comparison. A query compares with the default of a field,
   and gives the value of the file, which is `null` then. `read` gives both.
 - Code that fills its memory of 128 MB slowly can end with the time limit instead.

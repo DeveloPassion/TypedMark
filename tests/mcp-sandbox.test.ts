@@ -13,8 +13,8 @@ function limited(limits: Partial<Limits>) {
   return sandbox;
 }
 async function run(code: string, { sandbox = shared, call = echo }: { sandbox?: Sandbox; call?: Call } = {}) {
-  const { value, error, logs } = (await sandbox.run({ code, operations: ["echo", "other"], call, signal: new AbortController().signal }))!;
-  return { value: value === undefined ? undefined : JSON.parse(value), error, logs };
+  const { value, error, lost, logs } = (await sandbox.run({ code, operations: ["echo", "other"], call, signal: new AbortController().signal }))!;
+  return { value: value === undefined ? undefined : JSON.parse(value), error, logs, ...(lost ? { lost } : {}) };
 }
 const busy = (time: number) => {
   for (const end = performance.now() + time; performance.now() < end; );
@@ -144,20 +144,21 @@ test("a promise that fails and that nobody waits for is an error", async () => {
     "new Promise(() => typedmark.echo())",
   ];
   for (const code of lost) {
-    const { value, error } = await run(`const work = async () => typedmark.echo();\n${code}\nreturn 1`, { call });
-    expect([code, value, error]).toEqual([
+    const { value, error, lost } = await run(`const work = async () => typedmark.echo();\n${code}\nreturn 1`, { call });
+    expect([code, value, error, lost]).toEqual([
       code,
+      1,
       undefined,
       {
         name: "Error",
-        message: expect.stringMatching(/^A promise failed, and the code did not wait .* The reason: No note$/su),
+        message: expect.stringMatching(/^A promise failed, and the code did not wait there.* The reason: No note$/su),
         rule_id: "NL-19",
         paths: ["a.md"],
         line: code.includes("work()") ? 1 : 2,
       },
     ]);
   }
-  expect((await run("[1, 2].forEach(async () => { throw 1 })")).error?.message).toStartWith("2 promises failed");
+  expect((await run("[1, 2].forEach(async () => { throw 1 })")).lost?.message).toStartWith("2 promises failed");
   const waited = [
     "let p; p = work(); try { await p } catch {}",
     "const p = [1].map(work); await Promise.allSettled(p)",
@@ -171,6 +172,20 @@ test("a promise that fails and that nobody waits for is an error", async () => {
       code,
       { value: 1, error: undefined, logs: [] },
     ]);
+});
+
+test("a promise that the code handles later does not cost the result", async () => {
+  const codes = [
+    "const ps = [work(), work()]; ps.reverse(); return (await Promise.allSettled(ps)).length",
+    "const all = []; const track = (p) => (all.push(p), p); track(work()); track(work()); return (await Promise.allSettled(all)).length",
+  ];
+  for (const code of codes) expect(await run(`const work = async () => { throw 1 };\n${code}`)).toMatchObject({ value: 2, error: undefined });
+  // An own forEach can wait for its callback.
+  const own = `const seen = []; const step = async (n) => { seen.push("s" + n); await null; seen.push("e" + n); if (n === 2) throw new Error("two"); };
+    const list = { async forEach(f) { for (const n of [1, 2]) { await f(n); seen.push("w" + n); } } };
+    try { await list.forEach(async (n) => { await step(n) }) } catch (error) { seen.push(error.message) }
+    return seen`;
+  expect((await run(own)).value).toEqual(["s1", "e1", "w1", "s2", "e2", "two"]);
 });
 
 test("the functions around a dropped value change nothing else", async () => {

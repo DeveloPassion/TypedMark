@@ -30,8 +30,9 @@ and gives the value of the file. It also rounds an integer above 2^53. `typedmar
 `effective`, and each digit in `stored`.
 
 An operation answers directly, without `await`. One that fails throws an `Error` with `message`, `rule_id`,
-and `paths`. A promise that fails and that the code does not wait for, as in `notes.forEach(async ...)`, is the error
-of the code. One that has a name, as in `const p = change()`, is not: put `await` before it.
+and `paths`. When a promise fails at a place where the code does not wait for it, as in `notes.forEach(async ...)`,
+the answer has its error as `not_awaited`, beside the result. One that has a name, as in `const p = change()`, or that a
+function returns to `forEach` with `return`, is not found: put `await` before each call.
 
 A value of a note is JSON or a `BigInt`. `NaN`, an infinite number, a `Date`, and a regular expression are refused in a
 value. Give a date as text, such as `"2027-01-31"`. In a result, `NaN` and an infinite number are text.
