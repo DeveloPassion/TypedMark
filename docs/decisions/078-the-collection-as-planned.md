@@ -10,24 +10,29 @@ Extends the [safe-writes decision](068-safe-writes.md).
   plan writes did not show a change of another one. So two processes could take the same number,
   or one could give a name that the link of the other one used to a new note.
 - **Each plan keeps the state of the collection** (`src/collection-state.ts`): the digest of
-  `typedmark.md`, of each file in the metadata directory, and of each note, and the path of each
-  other file. An attachment counts only by its path, because links reach it and no rule reads
-  what is in it.
+  `typedmark.md`, of each Markdown file in the metadata directory, and of each note, and the path
+  of each other file. An attachment counts only by its path, because links reach it and no rule
+  reads what is in it. A file that nobody may read counts as such, and does not stop a plan.
 - **The plan takes the state before it reads anything else.** A change during the plan is then a
   change after it. The digests of the notes come from the model itself. `retype` plans on a copy,
-  and stops when that copy is not what the model read.
+  and compares once more after it made that copy.
 - **The write compares when it has the lock.** `writeFiles` calls `check` after the work folder
   keeps each other writer out, and before anything changes. Any difference stops the write with
   `ER-14` and the first five paths, and the message says to make the plan again. This applies to
   `create`, `edit`, `rename`, `retype`, `update`, `add`, and `upgrade`.
 - **Any difference stops, also one that cannot matter.** To know whether a change matters is the
-  plan itself. A new plan costs a second, and a wrong write can stay unseen.
-- **What the model does not read does not count:** excluded paths, links, nested collections, and
-  each `.git`. A collection whose `exclude_paths` does not name `.git/**` has those files as
-  attachments, but Git changes them all the time.
-- **`suggest-types --write` uses the journal too.** It still changes one note at a time. It does
-  not write a note back over a text that somebody saved during its check, and it takes a type away
-  again when the check itself stopped.
+  plan itself. A new plan costs one to two seconds for 2,000 notes and about ten for 20,000, and a
+  wrong write can stay unseen.
+- **What the model does not read does not count:** excluded paths, links, and nested collections.
+  In a `.git` that no pattern excludes, only Markdown files count, because the model takes them
+  for notes. Git changes the others all the time.
+- **`suggest-types --write` checks a type before it writes it.** It wrote the type first, and put
+  the old text back after an error, also over a text that somebody had saved since. It now
+  validates the note in memory, and writes through the journal with the same comparison. It still
+  writes one note at a time, so a refusal leaves the types that it wrote before.
+- **A work folder gets a moment to change** before it counts as an interrupted write. A writer that
+  starts or ends has one without its name for an instant, and another process then gave the wrong
+  advice to recover.
 
 ## Cost
 
@@ -44,6 +49,9 @@ write reads each note once more: 0.08 s and 0.8 s. Reading the model takes 1.3 s
 - A collection that a sync tool changes all the time can refuse several plans, one after the other.
 - When another write fails during the plan and puts its files back, the state is the same again.
   The digest of each note shows a text of that time, but not a schema that `update` had replaced.
+- The model reads schemas and property sets through a link on the metadata directory's folders. The
+  state does not follow that link, so a change behind it is not seen. `retype`, `update`, `add`, and
+  `upgrade` do not accept such a collection.
 - On another machine, a write in a synced folder is seen only when its files arrive.
 
 ## Verification

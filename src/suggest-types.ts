@@ -5,9 +5,10 @@ import { storageAccepts } from "./automation-rules";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { EditError } from "./edits";
+import { collectionState, refuseChanged } from "./collection-state";
 import { digest, interruption, writeFiles } from "./journal";
 import { namesOnDisk } from "./names-on-disk";
-import { readCollectionModel, validateCollection } from "./validator";
+import { readCollectionModel } from "./validator";
 
 type Data = Record<string, unknown>;
 export type Confidence = "high" | "medium" | "low";
@@ -116,6 +117,7 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
     // A path that stands for several files does not tell which one gets the type.
     if (!type || others.length) continue;
     const file = join(collectionRoot, name!);
+    const state = collectionState(collectionRoot);
     const original = readFileSync(file);
     const document = parseMarkdownWithNodes(original, { preserveBodyLineEndings: true });
     let yaml = `note_type: ${type}\n`;
@@ -124,18 +126,17 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
       yaml = document.frontmatter.toString();
     }
     const typed = Buffer.from(`---\n${yaml}---\n${document.body}`);
+    // The type is checked before it is written, so there is nothing to take back.
+    const planned = { content: new Map([[suggestion.path, typed]]), removed: new Set<string>(), moved: new Map<string, string>(), folders: [] };
+    const { results } = readCollectionModel({ collectionRoot, schemaDirectory }, { planned }).report;
+    if (results.some((result) => result.path === suggestion.path && result.severity === "error")) continue;
     // Through the journal, so that no other writer starts in the middle, and no text that was saved since is lost.
-    const replace = (old: Buffer, content: Buffer) => writeFiles(collectionRoot, { files: [{ path: name!, content, before: digest(old) }], removed: [] });
-    replace(original, typed);
-    let valid = false;
-    try {
-      const { results } = validateCollection({ collectionRoot, schemaDirectory });
-      valid = !results.some((result) => result.path === suggestion.path && result.severity === "error");
-    } finally {
-      // Also when the check itself stopped: a type that nothing checked does not stay.
-      if (!valid) replace(typed, original);
-    }
-    if (valid) applied.push(suggestion.path);
+    writeFiles(collectionRoot, {
+      files: [{ path: name!, content: typed, before: digest(original) }],
+      removed: [],
+      check: () => refuseChanged(state, collectionState(collectionRoot)),
+    });
+    applied.push(suggestion.path);
   }
   return applied;
 }

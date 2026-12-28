@@ -5,7 +5,7 @@ import { planAddition } from "../src/add-system";
 import { collectionState, differences } from "../src/collection-state";
 import { applyCreate, planCreate } from "../src/create";
 import { applyEdit, planEdit } from "../src/edits";
-import { recoverFiles, WORK, writeFiles } from "../src/journal";
+import { interruption, recoverFiles, WORK, writeFiles } from "../src/journal";
 import { applyRetype, planRetype } from "../src/retype";
 import { applySuggestions, suggestTypes } from "../src/suggest-types";
 import { applyUpdate } from "../src/update";
@@ -90,7 +90,7 @@ describe("two plans that were made at the same time", () => {
         });
         const [code, error] = [await run.exited, await new Response(run.stderr).text()];
         if (code === 0) return;
-        if (error) expect(error).toMatch(/changed after the plan|Another write is running|interrupted|EEXIST|EPERM|EBUSY/u);
+        if (error) expect(error).toMatch(/changed after the plan|Another write is running|Another write ended|EPERM|EBUSY/u);
       }
       throw new Error(`${title} was never written`);
     };
@@ -253,22 +253,113 @@ test("a state names each file by its normalized path, and two files with one pat
 
 describe("suggest-types --write", () => {
   const loose = { "Tasks/Loose.md": "---\ntitle: Loose\neffort: 1\ndue: 2026-12-24\n---\nText\n" };
+  const suggested = async (type: string) => {
+    const root = await collection(system(), { ...BASE, ...loose });
+    const [suggestion] = suggestTypes(root, schemaDirectory);
+    expect(suggestion?.candidates[0]?.type).toBe("task");
+    return { root, suggestions: [{ ...suggestion!, confidence: "high" as const, candidates: [{ ...suggestion!.candidates[0]!, type }] }] };
+  };
   test("leaves a text that was saved while the type was checked", async () => {
-    const root = await collection(system(), { ...BASE, ...loose, "People/Twin.md": person("Twin") });
-    const suggestions = suggestTypes(root, schemaDirectory).map((suggestion) => ({ ...suggestion, confidence: "high" as const }));
-    expect(suggestions[0]?.candidates[0]?.type).toBe("task");
-    // The wrong type gives an error, so the old text would come back over the new one.
-    suggestions[0]!.candidates[0]!.type = "person";
-    const real = fs.mkdtempSync;
-    const spy = spyOn(fs, "mkdtempSync").mockImplementation(((prefix: string) => {
-      write(root, "Tasks/Loose.md", "mine");
-      return real(prefix);
-    }) as typeof fs.mkdtempSync);
+    const { root, suggestions } = await suggested("task");
+    const real = fs.readFileSync;
+    let left = 2;
+    // The state reads Ann first, and the check of the type second.
+    const spy = spyOn(fs, "readFileSync").mockImplementation(((path: string, ...rest: []) => {
+      if (String(path).endsWith("Ann.md") && --left === 0) write(root, "Tasks/Loose.md", "mine");
+      return real(path, ...rest);
+    }) as typeof fs.readFileSync);
     try {
-      expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow("Tasks/Loose.md");
+      expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow("Tasks/Loose.md changed after the plan; nothing was written");
     } finally {
       spy.mockRestore();
     }
     expect(read(root, "Tasks/Loose.md")).toBe("mine");
+  });
+  test("never writes a type that the note does not fit, also beside another writer", async () => {
+    const { root, suggestions } = await suggested("person");
+    fs.mkdirSync(join(root, WORK));
+    write(root, `${WORK}/writer`, "{}");
+    expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow("interrupted");
+    rmSync(join(root, WORK), { recursive: true });
+    write(root, ".typedmark/schemas/person.md", schema("person", '{folder_pattern: People, note_name_pattern: "{title}"}', ["title: {type: text}"]));
+    expect(applySuggestions(root, schemaDirectory, suggestions)).toEqual([]);
+    expect(read(root, "Tasks/Loose.md")).toBe(loose["Tasks/Loose.md"]);
+  });
+});
+
+describe("a plan is not refused when nothing changed", () => {
+  const odd: Record<string, (root: string) => void> = {
+    "a note below a .git that is not excluded": (root) => write(root, "Sub/.git/refs/heads/readme.md", "a branch\n"),
+    "a nested collection whose configuration is a link": (root) => {
+      write(root, "Nested/x.md", "x");
+      fs.symlinkSync(join(root, "People"), join(root, "Nested/typedmark.md"), "junction");
+    },
+    "a folder with the name of a note": (root) => write(root, "Folder.md/one.png", "1"),
+  };
+  test.each(Object.keys(odd))("%s", async (name) => {
+    for (const apply of [writers.edit!, writers.retype!, writers.update!]) {
+      const root = await collection(system(), BASE);
+      odd[name]!(root);
+      apply(root)();
+      expect(fs.existsSync(join(root, WORK))).toBe(false);
+    }
+  });
+
+  test("a file in the metadata directory that is no artifact is not read", async () => {
+    const root = await collection(system(), { ...BASE, ".typedmark/cache.db": "1", ".typedmark/schemas/locked.txt": "1" });
+    const apply = writers.edit!(root);
+    write(root, ".typedmark/cache.db", "2");
+    const real = fs.readFileSync;
+    const spy = spyOn(fs, "readFileSync").mockImplementation(((path: string, ...rest: []) => {
+      if (/cache\.db|locked/u.test(String(path))) throw Object.assign(new Error("EPERM"), { code: "EPERM", syscall: "open" });
+      return real(path, ...rest);
+    }) as typeof fs.readFileSync);
+    try {
+      apply();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+test("a note below a .git that appears after the plan stops the write, because the model reads it", async () => {
+  const root = await collection(system(), { ...BASE, "Sub/.git/HEAD": "1" });
+  const apply = writers.edit!(root);
+  write(root, "Sub/.git/Bob.md", person("Bob"));
+  expect(apply).toThrow("changed after the plan: Sub/.git/Bob.md");
+});
+
+test("a file that goes away during the comparison is a change, with the same advice", async () => {
+  const root = await collection(system(), { ...BASE, "Files/two.png": "2" });
+  const apply = writers.edit!(root);
+  const real = fs.readdirSync;
+  const spy = spyOn(fs, "readdirSync").mockImplementation(((path: string, ...rest: []) => {
+    const entries = real(path, ...rest);
+    if (/Files[/\\]?$/u.test(String(path))) rmSync(join(root, "Files/two.png"), { force: true });
+    return entries;
+  }) as typeof fs.readdirSync);
+  try {
+    expect(apply).toThrow("changed after the plan: Files/two.png. Make the plan again");
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+describe("the work folder of a writer that starts or ends", () => {
+  test("is no interrupted write", async () => {
+    const root = await collection(system(), BASE);
+    const work = join(root, WORK);
+    const other = (code: string) => {
+      const child = Bun.spawn([process.execPath, "-e", code, work], { stdout: "pipe" });
+      return child;
+    };
+    fs.mkdirSync(work);
+    const ending = other('setTimeout(() => require("node:fs").rmdirSync(process.argv[1]), 150)');
+    for (let tries = 0; tries < 20 && fs.existsSync(work); tries++) if (interruption(root) === undefined) break;
+    await ending.exited;
+    expect(interruption(root)).toBeUndefined();
+    // Without a name and without a change, it is one, also from version 0.6.1.
+    fs.mkdirSync(work);
+    expect(interruption(root)).toContain("--recover");
   });
 });

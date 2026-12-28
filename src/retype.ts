@@ -403,8 +403,8 @@ function stageAndValidate(
     const filter = (source: string) => !source.split(/[\\/]/u).includes(".git") && !lstatSync(source).isSymbolicLink();
     cpSync(realpathSync(root), stage, { recursive: true, filter });
     try {
-      // The new text comes from the model, and the rest of the plan from this copy, so both must be the same collection.
-      refuseChanged(state, collectionState(stage));
+      // The new text comes from the model, and the rest of the plan from this copy, so nothing may change between the two.
+      refuseChanged(state, collectionState(root));
     } catch (error) {
       return unresolved("ER-14", messageOf(error));
     }

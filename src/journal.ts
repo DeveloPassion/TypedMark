@@ -66,7 +66,7 @@ export const digest = (content: Buffer) => createHash("sha256").update(content).
 /** Why no write can start now: another one is running, or was interrupted. */
 export function interruption(collectionRoot: string): string | undefined {
   const work = join(collectionRoot, WORK);
-  if (!existsSync(work)) return undefined;
+  if (!settled(work)) return undefined;
   const pid = running(work);
   return pid === undefined
     ? INTERRUPTED
@@ -93,7 +93,8 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     mkdirSync(work);
   } catch (error) {
     const reason = messageOf(error);
-    throw new InputError(interruption(collectionRoot) ?? reason, {}, { cause: error });
+    const ended = (error as NodeJS.ErrnoException).code === "EEXIST" ? "Another write ended at this moment. Make the plan again; nothing was written" : reason;
+    throw new InputError(interruption(collectionRoot) ?? ended, {}, { cause: error });
   }
   try {
     claim(work);
@@ -196,7 +197,7 @@ export function recoverFiles(collectionRoot: string): Recovery {
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
   const content = contentOf(at);
-  if (!existsSync(work)) throw new InputError("There is no interrupted write to recover");
+  if (!settled(work)) throw new InputError("There is no interrupted write to recover");
   if (running(work) !== undefined) throw new InputError(interruption(collectionRoot)!);
   claim(work);
   const result: Recovery = { kept: [], missing: [], lost: [] };
@@ -318,6 +319,18 @@ function readJournal(work: string): Journal {
 
 const claim = (work: string) => writeFileSync(join(work, WRITER), JSON.stringify({ pid: process.pid, host: hostname() }));
 
+/**
+ * Whether a work folder is there. A writer that starts or ends has one without its name for a
+ * moment, and that is no interrupted write, so such a folder gets the time to change.
+ */
+function settled(work: string): boolean {
+  for (let attempt = 0; existsSync(work); attempt++) {
+    if (attempt === 5 || existsSync(join(work, WRITER)) || existsSync(join(work, "journal.json"))) return true;
+    pause(20 << attempt);
+  }
+  return false;
+}
+
 /** The other process of this machine that uses the work folder now. */
 function running(work: string): number | undefined {
   try {
@@ -351,7 +364,11 @@ const commit = (work: string) => retry(() => rmSync(join(work, "journal.json"), 
 function clear(work: string): void {
   try {
     // Windows does not remove a read-only file.
-    for (const name of readdirSync(work)) chmodSync(join(work, name), 0o600);
+    for (const name of readdirSync(work)) {
+      chmodSync(join(work, name), 0o600);
+      // The name of the writer goes last, so that nobody takes the rest for an interrupted write.
+      if (name !== WRITER) retry(() => rmSync(join(work, name), { recursive: true, force: true }));
+    }
     retry(() => rmSync(work, { recursive: true, force: true }));
   } catch {
     // Another program holds a file in it.
@@ -367,10 +384,11 @@ function retry(action: () => void): void {
       return action();
     } catch (error) {
       if (attempt === 5 || !["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 << attempt);
+      pause(20 << attempt);
     }
   }
 }
+const pause = (milliseconds: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 
 /** Folders that the change emptied go too, up to the collection root. */
 function removeEmptied(root: string, paths: string[]): void {

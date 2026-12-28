@@ -1,20 +1,21 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CollectionModel } from "./collection-model";
-import { InputError } from "./errors";
+import { InputError, reasonOf } from "./errors";
 import { parseMarkdown } from "./frontmatter";
 import { digest, WORK } from "./journal";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 
 /**
- * What a plan depends on, by normalized path: the digest of the configuration, of each file
- * in the metadata directory, and of each note. Of every other file only the path counts,
- * because links reach it and nothing reads it. Several files with one path have one entry.
+ * What a plan depends on, by normalized path: the digest of the configuration, of each Markdown
+ * file in the metadata directory, and of each note. Of every other file only the path counts,
+ * because no rule reads what is in it. Several files with one path have one entry.
  */
 export type CollectionState = Map<string, string>;
 
 const CONFIGURATION = "typedmark.md";
 const NAMED = "a file";
+const UNREADABLE = "unreadable";
 
 /**
  * The state of a collection. A plan takes it before it reads anything else, so each later
@@ -27,35 +28,48 @@ export function collectionState(root: string, { notes = true } = {}): Collection
     const other = state.get(key);
     state.set(key, other === undefined ? content : [other, content].sort().join(" "));
   };
-  const digestOf = (path: string) => digest(readFileSync(join(root, path)));
-  let config: Record<string, unknown> = {};
-  if (existsSync(join(root, CONFIGURATION))) {
-    const content = readFileSync(join(root, CONFIGURATION));
-    add(CONFIGURATION, digest(content));
+  /** A file that nobody may read, or that goes away at this moment, is a state too. Whether it stops a plan is for the model to say. */
+  const attempt = (path: string, action: () => void) => {
     try {
-      config = parseMarkdown(content).data;
-    } catch {
-      // The model reports it, and nothing is written then.
+      action();
+    } catch (error) {
+      if (!reasonOf(error)) throw error;
+      add(path, UNREADABLE);
     }
-  }
+  };
+  let config: Record<string, unknown> = {};
+  if (existsSync(join(root, CONFIGURATION)))
+    attempt(CONFIGURATION, () => {
+      const content = readFileSync(join(root, CONFIGURATION));
+      add(CONFIGURATION, digest(content));
+      try {
+        config = parseMarkdown(content).data;
+      } catch {
+        // The model reports it, and nothing is written then.
+      }
+    });
   const excludes = exclusionPatterns(config.exclude_paths);
   const metadata = (typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark").normalize("NFC");
-  const visit = (folder: string, governed: boolean) => {
+  const visit = (folder: string, governed: boolean, git: boolean) => {
     for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
-      // Git writes there all the time, and the copies of a plan leave it out.
-      if (entry.name === ".git") continue;
       const path = folder + entry.name;
       const own = governed || (!folder && entry.name.normalize("NFC") === metadata);
       if (!folder && (entry.name === CONFIGURATION || entry.name === WORK)) continue;
       if (!own && (entry.isDirectory() ? isSubtreeExcluded(path, excludes) : isExcluded(path, excludes))) continue;
-      // The model reads no links and no nested collections (CM-545 to CM-547).
-      if (entry.isSymbolicLink() || lstatSync(join(root, path)).isSymbolicLink()) continue;
-      if (entry.isDirectory()) {
-        if (own || !existsSync(join(root, path, CONFIGURATION))) visit(`${path}/`, own);
-      } else if (entry.isFile()) add(path, own || (notes && path.endsWith(".md")) ? digestOf(path) : NAMED);
+      attempt(path, () => {
+        // The model reads no links and no nested collections (CM-545 to CM-547).
+        if (entry.isSymbolicLink() || lstatSync(join(root, path)).isSymbolicLink()) return;
+        const inGit = git || entry.name === ".git";
+        if (entry.isDirectory()) {
+          if (own || !existsSync(join(root, path, CONFIGURATION))) visit(`${path}/`, own, inGit);
+        } else if (!entry.isFile()) return;
+        else if (path.endsWith(".md")) add(path, own || notes ? digest(readFileSync(join(root, path))) : NAMED);
+        // Git writes its own files all the time. A note there is one for the model, when no pattern excludes it.
+        else if (!inGit) add(path, NAMED);
+      });
     }
   };
-  visit("", false);
+  attempt("", () => visit("", false, false));
   return state;
 }
 
@@ -77,5 +91,5 @@ export function refuseChanged(before: CollectionState, now: CollectionState): vo
   if (!paths.length) return;
   const named = paths.slice(0, 5).join(", ");
   const rest = paths.length > 5 ? ` and ${paths.length - 5} more` : "";
-  throw new InputError(`The collection changed after the plan: ${named}${rest}. Make the plan again; nothing was written`, { paths });
+  throw new InputError(`The collection changed after the plan: ${named}${rest}. Make the plan again; nothing was written`, { rule_id: "ER-14" });
 }

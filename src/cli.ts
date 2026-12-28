@@ -221,8 +221,9 @@ async function main(): Promise<void> {
     const plan = planUpgrade(collectionAt(target), schemasAt(schemaDirectory));
     const write = rest.includes("--write") && !plan.unresolved.length && plan.files.length > 0;
     if (write) applyUpgrade(resolve(target), plan);
-    const { files, state, ...summary } = plan;
-    console.log(json({ ...summary, files: files.map(({ path, versions }) => ({ path: path.normalize("NFC"), versions })), written: write }));
+    console.log(
+      json({ ...plan, state: undefined, files: plan.files.map(({ path, versions }) => ({ path: path.normalize("NFC"), versions })), written: write }),
+    );
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "effective-schema") {
     // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).
