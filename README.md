@@ -492,7 +492,7 @@ and unsupported required extensions remain in the separate validation report.
 No missing clock or random values are generated, and no source is rewritten.
 
 A field that a note leaves out, and that has a default, has three answers, and each one
-follows its rule. `equals` and the other comparisons use the effective value, which is the
+follows its rule. A comparison such as `equals` uses the effective value, which is the
 default (`CM-331`, `FDR-120`). `exists` says whether the file has the field (`CM-388`). A
 column gives the value of the file, so it is null (`CM-365`). To show the default, `read`
 has it in `effective`, and a board puts the note in the column of the default (`CM-623`).

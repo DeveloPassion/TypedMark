@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
 import { queryCollection } from "../src/query";
+import { evaluateQuery, parseQuery } from "../src/query-engine";
+import { SchemaRegistry } from "../src/schema-registry";
+import { validatedModel } from "../src/validator";
 import { parseMarkdown } from "../src/frontmatter";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -329,4 +332,40 @@ test("rejects unsupported artifact compatibility lines for admitted types", () =
   const file = join(root, ".typedmark/schemas/note.md");
   writeFileSync(file, readFileSync(file, "utf8").replace("0.1.0", "0.0.1"));
   expect(() => run(root)).toThrow("CM-308");
+});
+
+test("relationships inside each other ask each related note once", () => {
+  const names = ["A", "B", "C", "D", "E", "F"];
+  // Each note links to three others, so a chain of 30 has 3^30 ways through them.
+  const links = (index: number) => [1, 2, 4].map((step) => names[(index + step) % names.length]!);
+  const root = collection(Object.fromEntries(names.map((name, index) => [name, { score: index, peers: links(index).map((peer) => `[[${peer}]]`) }])), {
+    peers: { type: "list", items: { type: "link", format: "note_link" }, nullable: true, relationship_kind: "related_to" },
+  });
+  relationships(root, "related_to");
+  const chain = (levels: number, direction: string) => {
+    let where: Record<string, unknown> = { kind: "field", field: "score", operator: "equals", value: 0 };
+    for (let level = 0; level < levels; level++) where = { kind: "relationship", relationship: "related_to", direction, count: { min: 1, max: 2 }, where };
+    return where;
+  };
+  /** The notes with 1 or 2 matching peers, level by level. */
+  const expected = (levels: number, inbound: boolean) => {
+    let matching = new Set(["A"]);
+    for (let level = 0; level < levels; level++) {
+      const count = (index: number) =>
+        inbound
+          ? names.filter((source, from) => matching.has(source) && links(from).includes(names[index]!)).length
+          : links(index).filter((peer) => matching.has(peer)).length;
+      matching = new Set(names.filter((_, index) => count(index) >= 1 && count(index) <= 2));
+    }
+    return names.filter((name) => matching.has(name)).map((name) => ({ path: `Notes/${name}.md` }));
+  };
+  const model = validatedModel({ collectionRoot: root, schemaDirectory });
+  const registry = new SchemaRegistry(schemaDirectory);
+  const started = performance.now();
+  for (const levels of [1, 2, 3, 30])
+    for (const direction of ["outbound", "inbound"]) {
+      const query = parseQuery({ specification_version: "0.1.0", select: [pathColumn], where: chain(levels, direction) }, registry);
+      expect(evaluateQuery(model, query).rows).toEqual(expected(levels, direction === "inbound"));
+    }
+  expect(performance.now() - started).toBeLessThan(2000);
 });

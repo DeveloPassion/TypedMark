@@ -13,6 +13,8 @@ export class SchemaRegistry {
   readonly #ajv: Ajv2020;
   readonly #validators = new Map<string, ValidateFunction>();
   readonly #schemaIds = new Map<string, string>();
+  readonly #schemas: SchemaObject[];
+  #explaining?: Ajv2020;
 
   constructor(schemaDirectory: string) {
     this.#ajv = new Ajv2020({ allErrors: true, strict: false, validateFormats: false });
@@ -24,6 +26,7 @@ export class SchemaRegistry {
         if (!isMapping(schema)) throw new InputError(`${path} is not a JSON Schema`);
         return CHOICES.includes(name) ? withChoices(schema as SchemaObject) : (schema as SchemaObject);
       });
+    this.#schemas = schemas;
     const accepted = <T>(register: () => T): T => {
       try {
         return register();
@@ -55,6 +58,18 @@ export class SchemaRegistry {
       if (id) validate = this.#ajv.getSchema(id + schemaName.slice(separator));
       if (validate) this.#validators.set(schemaName, validate);
     }
+    if (!validate) throw new InputError(`Unknown TypedMark schema: ${schemaName}`);
+    return validate(shapeValue(value)) ? [] : [...(validate.errors ?? [])];
+  }
+
+  /** The errors with the part of the schema that each one comes from, for a message. Its validator takes long to make, so only a wrong value makes it. */
+  explain(schemaName: string, value: unknown): ErrorObject[] {
+    if (!this.#explaining) {
+      this.#explaining = new Ajv2020({ allErrors: true, verbose: true, strict: false, validateFormats: false });
+      for (const schema of this.#schemas) this.#explaining.addSchema(schema);
+    }
+    const id = this.#schemaIds.get(schemaName);
+    const validate = id === undefined ? undefined : this.#explaining.getSchema(id);
     if (!validate) throw new InputError(`Unknown TypedMark schema: ${schemaName}`);
     return validate(shapeValue(value)) ? [] : [...(validate.errors ?? [])];
   }

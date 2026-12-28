@@ -107,7 +107,7 @@ export function validateViews(files: CollectionFiles, metadata: string, model: C
             `invalid_${identity}`,
             path,
             identity === "dataset" ? "CM-499" : "CM-413",
-            errors.length ? schemaMessage(errors, data) : "Artifact requires frontmatter",
+            errors.length ? schemaMessage(registry.explain(`${identity}.schema.json`, data), data) : "Artifact requires frontmatter",
             context,
           );
           continue;

@@ -221,6 +221,16 @@ test.each(["descriptor", "source", "render"])("future patch %s keys warn during 
   expect(report.results.some((finding) => finding.code === "invalid_expansion")).toBe(false);
 });
 
+test("an unknown key of a query is named, also when a future patch only warns about it", () => {
+  const root = collection();
+  write(root, "typedmark.md", { ...version, specification_version: "0.1.99", name: "expansions", extensions });
+  const where = { kind: "path", operator: "equals", value: "A.md", hint: 1 };
+  write(root, "Untyped.md", {}, expansion({ kind: "query", query: { ...query, where }, column: "summary" }));
+  const found = run(root).results.filter(({ path }) => path === "Untyped.md");
+  expect(found.find(({ code }) => code === "invalid_expansion")?.message).toEndWith("source.query.where has no key hint");
+  expect(found.filter(({ code }) => code === "unknown_field")).toHaveLength(1);
+});
+
 test("the alternative frontmatter delimiter keeps expansion body boundaries intact", () => {
   const root = collection();
   writeFileSync(join(root, "A.md"), "---\nnote_type: note\nsummary: Hello\n...\n" + expansion({ kind: "self_field", field: "summary" }));

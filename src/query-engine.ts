@@ -125,7 +125,7 @@ const graphs = new WeakMap<CollectionModel, ReturnType<typeof buildRelationshipG
 
 export function parseQuery(input: unknown, registry: SchemaRegistry): Descriptor {
   const errors = registry.validate("query.schema.json", input);
-  if (errors.length) fail("CM-301", schemaMessage(errors, input));
+  if (errors.length) fail("CM-301", schemaMessage(registry.explain("query.schema.json", input), input));
   const query = input as Descriptor;
   if (!isImplementedLine(query.specification_version))
     fail("CM-405", "Unsupported query specification compatibility line", { specificationVersion: query.specification_version });
@@ -507,6 +507,16 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
     }
     return true;
   };
+  // Many notes can reach one note, and each level of relationships would ask it again (#113). The answer
+  // depends on nothing else: a related note has no item (ITM-14), and an evaluation has one context note.
+  const answers = new Map<Predicate, Map<string, boolean>>();
+  const matchRelated = (note: ManagedNote, predicate: Predicate): boolean => {
+    let known = answers.get(predicate);
+    if (!known) answers.set(predicate, (known = new Map()));
+    let answer = known.get(note.path);
+    if (answer === undefined) known.set(note.path, (answer = match(note, predicate)));
+    return answer;
+  };
   const match = (note: ManagedNote, predicate: Predicate, item?: TaskItem): boolean => {
     if (predicate.kind === "all" || predicate.kind === "any") {
       const matches = predicate.predicates.map((child) => match(note, child, item));
@@ -545,7 +555,7 @@ export function evaluateQueryWithColumns(model: CollectionModel, query: Descript
       } else related = [...(graph.targets.get(note.path)?.[predicate.relationship] ?? [])].map((path) => byPath.get(path)!);
       if (predicate.context_note === true) related = related.filter((target) => target.path === contextNote);
       related = related.filter((target) => admitted(target.noteType, predicate.note_types));
-      related = related.filter((target) => usable(target) && (!predicate.where || match(target, predicate.where)));
+      related = related.filter((target) => usable(target) && (!predicate.where || matchRelated(target, predicate.where)));
       const minimum = predicate.count ? (predicate.count.min ?? 0) : 1;
       return related.length >= minimum && related.length <= (predicate.count?.max ?? Infinity);
     }

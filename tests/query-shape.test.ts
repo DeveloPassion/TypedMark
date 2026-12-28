@@ -48,7 +48,7 @@ describe("the shape of a query", () => {
     ];
     const started = performance.now();
     for (const [schema, value] of artifacts) {
-      const message = schemaMessage(registry.validate(schema, value), value);
+      const message = schemaMessage(registry.explain(schema, value), value);
       expect(message).toContain('operator is "in", and must be one of exists, equals');
       expect(message.length).toBeLessThan(1200);
     }
@@ -59,7 +59,7 @@ describe("the shape of a query", () => {
     const messages: Array<[unknown, string]> = [
       [nested(3, { kind: "field", field: "a", operator: "equals" }), "where.predicates[0].predicates[0].predicates[0] needs value"],
       [{ kind: "and", predicates: [leaf] }, 'where.kind is "and", and must be one of all, any, not, path, field, relationship, item'],
-      [{ all: [leaf] }, "where needs kind"],
+      [{ all: [leaf] }, "where needs kind, which is one of all, any, not, path, field, relationship, item"],
       [{ kind: "all", predicates: [] }, "where.predicates must not be an empty list"],
       [{ ...leaf, name: 1 }, "where has no key name"],
       [
@@ -76,6 +76,26 @@ describe("the shape of a query", () => {
     expect(refusal({ ...query(leaf), select: ["path"], limit: -1, a: 1, b: 2 })).toBe(
       'CM-301: The top level has no key a; The top level has no key b; select[0] is "path", and must be object; and 1 more',
     );
+  });
+
+  test("a message is true for a choice of forms, for the name of a key, and for odd texts", () => {
+    const said = (schema: string, value: unknown) => schemaMessage(registry.explain(schema, value), value);
+    const view = { specification_version: "0.4.0", view: "a", description: "A", presentation: { layout: "table", fields: [{ column: "path" }] } };
+    expect(said("view.schema.json", view)).toBe("The top level needs query or dataset");
+    expect(said("view.schema.json", { ...view, dataset: "b", query: query(leaf) })).toBe("The top level must have only one of query, dataset");
+    expect(said("view.schema.json", { ...view, dataset: "b", description: Symbol("<<") })).toBe("description is Symbol(<<), and must be string");
+    const mapped = (definition: unknown) => ({
+      ...query(leaf),
+      select: [{ kind: "mapped_field", as: "a", definition, sources: [{ note_types: ["a"], field: "a" }] }],
+    });
+    expect(said("query.schema.json", mapped({ type: "text", generated: "auto" }))).toBe(
+      'select[0].definition.generated is "auto", and must be false, or must be one of now, now_on_write, uuid, ulid, or must be object',
+    );
+    const odd = said("query.schema.json", mapped({ type: "object", fields: { [`my\n\u202e${"x".repeat(3000)}`]: { type: "text" } } }));
+    expect(odd).toStartWith('select[0].definition.fields has the key "my\\n\\u202e');
+    expect(odd.length).toBeLessThan(250);
+    expect(said("query.schema.json", query(nested(98, { kind: "field", x: 1, y: 2 }))).length).toBeLessThan(600);
+    expect(refusal(query({ kind: "path", value: "a" }))).toBe("CM-301: where needs operator, which is one of equals, under, regex");
   });
 
   test("the choice accepts the same values as the published schema", () => {
