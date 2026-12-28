@@ -36,6 +36,7 @@ Extends the [creation decision](076-create-and-refresh.md), the [read decision](
 
 ## Limits
 
+- A default above 2^53 with an exponent or a fraction is asked for, also a complete one such as `1e23`. The effective schema has only its value, which does not show what was written.
 - A decimal with a fraction is a binary64 number, as before. A writer refuses one with more digits than a number keeps, and `read` shows it as text.
 - A JavaScript number above 2^53 is still refused by the server, because the code can have rounded it. It takes a `BigInt`.
 

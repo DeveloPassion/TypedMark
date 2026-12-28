@@ -31,7 +31,7 @@ import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
 import { followsLine04 } from "./specification-lines";
 import { inexactDecimal } from "./exact-integers";
-import { exactJson } from "./exact-reading";
+import { exactData, exactJson, withExactIntegers } from "./exact-reading";
 import type { MaterializationRuntime } from "./materialization";
 import type { ValidationResult } from "./types";
 import { candidateTypes, readCollectionModel, reusing, selectNoteType, type Reuse } from "./validator";
@@ -195,8 +195,18 @@ const keyComment = (line: string, width: number): string | undefined => /^\s*:\s
 
 /** A list, or a block mapping, changes in place: the items that stay keep their comments and quotes. Undefined for any other change, and for a list in flow style without a comment. */
 function grown(lines: readonly string[], key: string, value: unknown, width: number): string[] | undefined {
+  try {
+    const larger = changedInPlace(lines, key, value, width);
+    // An alias can repeat a value that changed. Then the text does not say the new value, and all of it is written again.
+    return larger && sameData((exactData(parseDocument(larger.join("\n"), YAML)) as Data)[key], value) ? larger : undefined;
+  } catch {
+    // An alias of another entry, or of an item that is gone.
+    return undefined;
+  }
+}
+function changedInPlace(lines: readonly string[], key: string, value: unknown, width: number): string[] | undefined {
   // An item that stays is written again, with each digit of its integers.
-  const document: Document = parseDocument(lines.join("\n"), { ...YAML, intAsBigInt: true });
+  const document = withExactIntegers(parseDocument(lines.join("\n"), { ...YAML, intAsBigInt: true }));
   const node = document.get(key, true);
   if (
     document.errors.length ||
@@ -205,13 +215,7 @@ function grown(lines: readonly string[], key: string, value: unknown, width: num
     !node.items.length
   )
     return undefined;
-  let current: unknown;
-  try {
-    current = node.toJS(document);
-  } catch {
-    // An alias of another entry.
-    return undefined;
-  }
+  const current = (document.toJS({ maxAliasCount: -1 }) as Data)[key];
   if (Array.isArray(current) && Array.isArray(value)) {
     if (!value.length) return undefined;
     // The parser gives the list the comment of the key and the comment above the first item. Each stays with its owner.
@@ -239,8 +243,10 @@ function grown(lines: readonly string[], key: string, value: unknown, width: num
       if (sameData(old[name], item)) continue;
       const present = node.get(name, true);
       // An explicit tag is the type of the old value, so it goes with that value.
-      if (isScalar(present) && !present.tag && (item === null || typeof item !== "object")) present.value = item;
-      else node.set(name, document.createNode(item));
+      if (isScalar(present) && (item === null || typeof item !== "object")) {
+        present.value = item;
+        if (present.tag?.startsWith("tag:yaml.org,2002:")) present.tag = undefined;
+      } else node.set(name, document.createNode(item));
     }
     if (!node.items.length) return undefined;
   } else return undefined;

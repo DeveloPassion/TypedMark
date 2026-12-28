@@ -45,17 +45,19 @@ function largeOf(source: string, value: number): bigint | undefined {
 /** The integer of a YAML scalar when it is above 2^53. */
 export const largeInteger = ({ value, source = "" }: Scalar): bigint | undefined => (typeof value === "number" ? largeOf(source, value) : undefined);
 
-/** The data of a YAML document with each digit of its integers. The document stays as it is. */
-export function exactData(document: Document): unknown {
-  const exact = document.clone() as Document;
-  visit(exact, {
+/** Gives each large integer of a YAML document as a bigint, also where the document is written again. */
+export function withExactIntegers(document: Document): Document {
+  visit(document, {
     Scalar(_, node) {
       const integer = largeInteger(node);
       if (integer !== undefined) node.value = integer;
     },
   });
-  return exact.toJS({ maxAliasCount: -1 });
+  return document;
 }
+
+/** The data of a YAML document with each digit of its integers. The document itself does not change. */
+export const exactData = (document: Document): unknown => withExactIntegers(document.clone() as Document).toJS({ maxAliasCount: -1 });
 
 /** The data of the frontmatter that `text` has. The first reading also refuses a document whose aliases grow too much. */
 export function dataOf(document: Document, text: string): unknown {
@@ -111,7 +113,6 @@ export function exactJson(value: unknown, indent?: number): string {
   const plain = write("");
   if (!large) return plain;
   // A mark that no text of the value has.
-  let mark = "#";
-  while (plain.includes(mark)) mark += "#";
+  const mark = "#".repeat(1 + (plain.match(/#+/gu) ?? []).reduce((most, run) => Math.max(most, run.length), 0));
   return write(mark).replace(new RegExp(`"${mark}(-?[0-9]+)"`, "gu"), "$1");
 }

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { applyCreate, planCreate } from "../src/create";
-import { applyEdit, planEdit } from "../src/edits";
+import { applyEdit, editFrontmatter, planEdit } from "../src/edits";
 import { answerJson, columnsAsText } from "../src/exact-integers";
 import { exactJson, integerOf, parseJson, type Integer } from "../src/exact-reading";
 import { expansionValues } from "../src/expansion-sources";
@@ -448,17 +448,17 @@ test("exact JSON changes no text, and a long decimal is read in a short time", (
   const value = { a: "\u0000123", b: "#5", c: '"##7"', d: BigInt(big) };
   expect(exactJson(value)).toBe(`{"a":"\\u0000123","b":"#5","c":"\\"##7\\"","d":${big}}`);
   const started = performance.now();
+  expect(JSON.parse(exactJson(["#".repeat(300_000), 2n]))).toEqual(["#".repeat(300_000), 2]);
   expect(parseMarkdown(`---\nn: 1.${"0".repeat(200_000)}1e300\n---\n`).data.n).toBe(1e300);
   expect(performance.now() - started).toBeLessThan(2000);
 });
 
-test("a value with an explicit tag gets the type of its new value", () => {
-  const root = collection(
-    { item: { frontmatter: "{o: {type: object, fields: {a: {type: any}, b: {type: any}}}}" } },
-    {
-      "N/A.md": "---\nnote_type: item\no:\n  a: !!str 5\n  b: 1\n---\n",
-    },
-  );
-  applyEdit(root, planEdit(root, schemaDirectory, { path: "N/A.md", set: { o: { a: 7, b: 1 } } }));
-  expect(text(root, "N/A.md")).toContain("  a: 7\n  b: 1\n");
+test.each([
+  ["an explicit tag goes with the old value", "\n  a: !!str 5 # why\n  b: 1", { a: 7, b: 1 }, "\n  a: 7 # why\n  b: 1\n"],
+  ["an alias keeps its value, not the new one of its anchor", "\n  a: &x 5\n  b: *x", { a: 7, b: 5 }, "\n  a: 7\n  b: 5\n"],
+  ["an alias of a tagged value too", "\n  a: &x !!str 5\n  b: *x", { a: 7, b: "5" }, '\n  a: 7\n  b: "5"\n'],
+  ["an alias can lose its anchor", "\n  a: &x 5\n  b: *x", { b: 5 }, "\n  b: 5\n"],
+  ["an item with a point keeps its comment", `\n  - ${big}.0 # why`, [BigInt(big), 1], `\n  - ${big} # why\n  - 1\n`],
+])("an edit in place: %s", (_, before, value, after) => {
+  expect(editFrontmatter(`---\no:${before}\nz: 1\n---\n`, { o: value })).toBe(`---\no:${after}z: 1\n---\n`);
 });

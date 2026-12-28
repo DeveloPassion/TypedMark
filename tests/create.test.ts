@@ -718,8 +718,13 @@ test("a decimal above 2^53 in a default or in the template is asked for, and an 
   const rounded = (field: string) => `The default of ${field} is a decimal above 2^53, which this tool would round, so it needs a value`;
   expect(create(root, "long", {}, { name: "long" }).content).toContain("a: 1000000000000000000001\n");
   expect(create(root, "exact", {}, { name: "exact" }).content).toContain(`    - ${big}\n`);
-  schema("point", `{a: {type: any, default_value: [${big}.0, 1e23]}}`);
-  expect(create(root, "point", {}, { name: "point" }).content).toContain(`a:\n  - ${big}\n  - 1e+23\n`);
+  schema("point", `{a: {type: any, default_value: [${big}.0]}}`);
+  expect(create(root, "point", {}, { name: "point" }).content).toContain(`a:\n  - ${big}\n`);
+  // The value of a schema does not show whether it was rounded.
+  for (const [type, value] of Object.entries({ short: "1e23", fraction: "100000000000000000000.5" })) {
+    schema(type, `{a: {type: number, default_value: ${value}}}`);
+    expect(asked(type)).toEqual([["a", rounded("a")]]);
+  }
   expect(asked("inner", { o: { t: "x" } })).toEqual([["o", rounded("o.i")]]);
   expect(asked("partly")).toEqual([["o", rounded("o.i")]]);
   expect(asked("items", { l: [{ t: "x", i: 1 }, { t: "y" }] })).toEqual([["l", rounded("l.i")]]);

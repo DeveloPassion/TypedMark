@@ -4,7 +4,6 @@ import { configurationIssues, type CollectionModel, type PlannedFiles } from "./
 import { collectionState, withNotesOf } from "./collection-state";
 import { holdsItself } from "./cycles";
 import { applyEdit, blockedTargets, EditError, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
-import { digitsOf } from "./canonical";
 import { inexactDecimal } from "./exact-integers";
 import { compileExpression } from "./expressions";
 import { explained, hintsOf, mustBeEmpty, type FieldNeed } from "./field-needs";
@@ -444,9 +443,9 @@ function refusals(model: CollectionModel, noteType: string, given: Data, name: s
 
 const nameNeed = (message: string, { note_name_regex: regex }: StoragePatterns) => ({ message, ...(regex === undefined ? {} : { regex }) });
 
-/** The path of a default that the note got, and that this tool can have rounded: a decimal above 2^53 with all the digits that a number has. An integer is a bigint there, and a short decimal such as `1e23` is complete. `source` is what the caller or the template gives. */
+/** The path of a default that the note got, and that this tool can have rounded: a decimal above 2^53, because an integer is a bigint there. The value alone does not show whether it was `1e23` or had a fraction. `source` is what the caller or the template gives. */
 function roundedDefault(path: string, value: unknown, definition: FieldDefinition, source: unknown): string | undefined {
-  if (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value) && digitsOf(String(value)).length > 15)
+  if (typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value))
     return isTemplatePlaceholder(source ?? null, definition) ? path : undefined;
   const { items = { type: "any" }, fields = {} } = definition;
   if (Array.isArray(value))
