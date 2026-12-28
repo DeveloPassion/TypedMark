@@ -14,7 +14,7 @@ function folder(): string {
   roots.push(root);
   return root;
 }
-const works = (root: string) => fs.readdirSync(root).filter(isWork);
+const works = (root: string) => fs.readdirSync(root).filter(isWork).sort();
 const owner = (root: string, value: unknown, name = WORK) => {
   fs.mkdirSync(join(root, name), { recursive: true });
   fs.writeFileSync(join(root, name, "writer"), JSON.stringify(value));
