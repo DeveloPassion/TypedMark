@@ -227,7 +227,9 @@ test("an answer is the one of the CLI", async () => {
   ];
   // Each command starts a process, so they run beside each other.
   const printed = await Promise.all(
-    same.map(async ([, args]) => new Response(Bun.spawn(["bun", cliPath, ...args, "--schemas", schemaDirectory], { stderr: "ignore" }).stdout).json()),
+    same.map(async ([, args]) =>
+      new Response(Bun.spawn(["bun", cliPath, ...args, ...(args.length > 1 ? ["--schemas", schemaDirectory] : [])], { stderr: "ignore" }).stdout).json(),
+    ),
   );
   for (const [index, [call]] of same.entries()) {
     const { result, error } = await execute(`return typedmark.${call}`);

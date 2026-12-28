@@ -196,7 +196,7 @@ async function main(): Promise<void> {
     // Read-only: evaluates and arranges one saved view, as text or as the JSON presentation.
     const language = languageTag();
     const presentation = presentView(collectionAt(target), schemas(), first, language, (notice) => console.error(`Notice: ${notice}`));
-    process.stdout.write(option("--format") === "json" ? `${JSON.stringify(withoutCycles(presentation), null, 2)}\n` : renderPresentation(presentation));
+    process.stdout.write(option("--format") === "json" ? `${json(presentation)}\n` : renderPresentation(presentation));
   } else if (command === "translations") {
     // Read-only: what a translation file of this language needs.
     const language = languageTag()!;
