@@ -88,15 +88,104 @@ test("an operation that fails throws an error that the code can catch", async ()
 });
 
 test("the values for an operation keep their kind", async () => {
-  expect((await run("return typedmark.echo('n1', 5n, undefined, { a: 1.5, b: null, c: [new Date(0)] })")).value).toEqual([
+  expect((await run("return typedmark.echo('n1', 5n, undefined, { a: 1.5, b: null, c: [new Set([1]), new Map([['k', 'v']])] })")).value).toEqual([
     "sn1",
     "n5",
     "u",
-    { a: 1.5, b: null, c: ["s1970-01-01T00:00:00.000Z"] },
+    { a: 1.5, b: null, c: [[1], { k: "sv" }] },
   ]);
   for (const value of ["NaN", "1 / 0", "() => 1", "Symbol()", "Promise.resolve(1)", "{ a: [NaN] }"])
     expect((await run(`return typedmark.echo(${value})`)).error?.name).toBe("TypeError");
   expect((await run("const a = {}; a.a = a; typedmark.echo(a)")).error?.name).toBe("TypeError");
+});
+
+test("an object around a value is that value, and no letter before a text gets lost", async () => {
+  const boxed = "[new String('soon'), new String('n12'), new String('u'), Object('hello'), new Number(5), Object(5n), new Boolean(false)]";
+  expect((await run(`return typedmark.echo(${boxed})`)).value).toEqual([["ssoon", "sn12", "su", "shello", 5, "n5", false]]);
+  expect((await run(`return ${boxed}`)).value).toEqual(["soon", "n12", "u", "hello", 5, 5, false]);
+  expect((await run("return new Number(NaN)")).value).toBe("NaN");
+});
+
+test("a value that JSON would change without a word is refused", async () => {
+  const wrong: Record<string, string> = {
+    "new Number(NaN)": "NaN is no value",
+    "new Date('31/02/2027')": "This Date is invalid",
+    "new Date(Date.UTC(2027, 1, 3, 10))": "Give the text, such as 2027-02-03 or 2027-02-03T10:00:00.000Z",
+    "/a/": "Give its text",
+  };
+  for (const [value, message] of Object.entries(wrong))
+    expect([value, (await run(`return typedmark.echo({ a: [${value}] })`)).error]).toEqual([
+      value,
+      { name: "TypeError", message: expect.stringContaining(message), line: 1 },
+    ]);
+});
+
+test("the code cannot change what an operation gets", async () => {
+  for (const to of ["null", "5", "'abc'", "undefined", "({ length: 1, 0: 'x' })"])
+    expect((await run(`Array.prototype.toJSON = () => ${to}; const got = typedmark.echo(["a"]); delete Array.prototype.toJSON; return got`)).value).toEqual([
+      ["sa"],
+    ]);
+  const changes =
+    "const [boxed, map] = [new String('t'), new Map([['k', 1]])]; BigInt.prototype.toJSON = () => 7; Object.keys = Object.fromEntries = String = Number = Reflect.apply = null; Array.prototype.push = null;";
+  expect((await run(`${changes} return typedmark.echo({ a: 5n, b: boxed }, map)`)).value).toEqual([{ a: "n5", b: "st" }, { k: 1 }]);
+});
+
+test("a promise that fails and that nobody waits for is an error", async () => {
+  const call: Call = () => JSON.stringify({ error: { message: "No note", rule_id: "NL-19", paths: ["a.md"] } });
+  const lost = [
+    "[1].forEach(async () => { typedmark.echo() })",
+    "[1].forEach(() => work())",
+    "[1].map(async () => typedmark.echo())",
+    "(async () => { typedmark.echo() })()",
+    "work()",
+    "if (true) work(); else work()",
+    "true && work()",
+    "Promise.reject(1).catch(() => typedmark.echo())",
+    "new Promise(() => typedmark.echo())",
+  ];
+  for (const code of lost) {
+    const { value, error } = await run(`const work = async () => typedmark.echo();\n${code}\nreturn 1`, { call });
+    expect([code, value, error]).toEqual([
+      code,
+      undefined,
+      {
+        name: "Error",
+        message: expect.stringMatching(/^A promise failed, and the code did not wait .* The reason: No note$/su),
+        rule_id: "NL-19",
+        paths: ["a.md"],
+        line: code.includes("work()") ? 1 : 2,
+      },
+    ]);
+  }
+  expect((await run("[1, 2].forEach(async () => { throw 1 })")).error?.message).toStartWith("2 promises failed");
+  const waited = [
+    "let p; p = work(); try { await p } catch {}",
+    "const p = [1].map(work); await Promise.allSettled(p)",
+    "await work().catch(() => {})",
+    "work().catch(() => {})",
+    "[1].forEach(async () => { try { await work() } catch {} })",
+    "const all = {}; [1].forEach((n) => (all[n] = work())); await Promise.allSettled(Object.values(all))",
+  ];
+  for (const code of waited)
+    expect([code, await run(`const work = async () => typedmark.echo();\n${code}\nreturn 1`, { call })]).toEqual([
+      code,
+      { value: 1, error: undefined, logs: [] },
+    ]);
+});
+
+test("the functions around a dropped value change nothing else", async () => {
+  const code = `"use strict"; // a comment
+    const got = []
+    ;[1, 2].forEach(function (n, at) { got.push(this.k, n, at) }, { k: "k" })
+    new Map([[1, 2]]).forEach((value, key) => got.push(value, key))
+    got.push(1), got.push(2)
+    got.at(0)?.at(0)
+    for (const n of [3]) got.push(n)
+    if (got.length) got.push(4) /* a */ ; else got.push(5)
+    ;(function () { got.push(typeof this) })()
+    return got`;
+  expect((await run(code)).value).toEqual(["k", 1, 0, "k", 2, 1, 2, 1, 1, 2, 3, 4, "undefined"]);
+  expect((await run("typedmark.echo(1)\n\nnull.x")).error).toMatchObject({ name: "TypeError", line: 3 });
 });
 
 test("a name that is no operation is an error, also a name of each object", async () => {
@@ -108,6 +197,7 @@ test("a name that is no operation is an error, also a name of each object", asyn
 });
 
 test("the log comes back, up to a limit", async () => {
+  expect((await run("console.log('a\\0b\\n', '😀')")).logs).toEqual(["a\0b\n 😀"]);
   expect((await run("console.log('a', { b: 1n }); console.error(new TypeError('no')); throw 1")).logs).toEqual(['a {"b":1}', "TypeError: no"]);
   const sandbox = limited({ logLines: 3, log: 20 });
   const full = "(the log is full, so the rest is left out)";
@@ -172,6 +262,66 @@ test("the code has limits for memory, stack, length, values, and result", async 
   expect((await run("typedmark.echo('x'.repeat(1e6))")).error?.message).toContain("the limit is 1000000");
   expect((await run("return 'x'.repeat(200000)")).error?.message).toStartWith("The result has 200002 characters of JSON, and the limit is 100000. Return less");
   expect((await run("return 1")).value).toBe(1);
+});
+
+test("an error has the limit of a result", async () => {
+  const large = [
+    "throw new Error('mm' + 'x'.repeat(3e6))",
+    "throw 'mm' + 'x'.repeat(3e6)",
+    "throw Object.assign(new Error('mm'), { name: 'n'.repeat(1e6) })",
+    "throw Object.assign(new Error('mm'), { rule_id: 'r'.repeat(1e6) })",
+    "throw Object.assign(new Error('mm'), { paths: Array(1e5).fill('p') })",
+    // Six characters of JSON for each one.
+    "throw new Error('mm' + '\\u0001'.repeat(30000))",
+    "throw new Error('mm' + 'x'.repeat(5e7))",
+  ];
+  for (const code of large) {
+    const { error } = await run(code);
+    expect([code, error]).toEqual([
+      code,
+      {
+        name: "ResultLimit",
+        message: expect.stringMatching(/^The error has more than 100000 characters.* It starts with: mm/su),
+        ...(code.includes("throw 'mm") ? {} : { line: 1 }),
+      },
+    ]);
+    expect(JSON.stringify(error).length).toBeLessThan(5_000);
+  }
+  expect((await run("throw new Error('x'.repeat(90000))")).error?.message).toHaveLength(90_000);
+  expect((await run("throw Object.assign(new Error('a'), { rule_id: 5, paths: 'p' })")).error).toEqual({ name: "Error", message: "a", line: 1 });
+});
+
+test("a process that ended between two codes is replaced, and one that ends in a code is an error", async () => {
+  const sandbox = limited({});
+  const pids = () => {
+    const list =
+      process.platform === "win32"
+        ? [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${process.pid} AND Name='bun.exe'" | ? CommandLine -match sandbox-process).ProcessId`,
+          ]
+        : ["pgrep", "-P", `${process.pid}`, "-f", "sandbox-process"];
+    return Bun.spawnSync(list).stdout.toString().trim().split(/\s+/u).filter(Boolean).map(Number);
+  };
+  const others = new Set(pids());
+  await run("return 1", { sandbox });
+  const kill = () =>
+    pids()
+      .filter((pid) => !others.has(pid))
+      .forEach((pid) => process.kill(pid, "SIGKILL"));
+  kill();
+  expect((await run("return 2", { sandbox })).value).toBe(2);
+  // The answer goes to a process that is gone, and is longer than what a pipe takes at once.
+  const call: Call = () => {
+    kill();
+    return JSON.stringify({ value: "x".repeat(5_000_000) });
+  };
+  expect(await run("return typedmark.echo().length", { sandbox, call }).catch((error) => error)).toMatchObject({
+    message: expect.stringContaining("The process of the sandbox ended"),
+  });
+  expect((await run("return 3", { sandbox })).value).toBe(3);
 });
 
 test("an answer of an operation can be large", async () => {

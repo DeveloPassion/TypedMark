@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { getCapabilities } from "../adapter";
 import { findingsOfEdit } from "../added-findings";
 import type { CollectionModel } from "../collection-model";
@@ -19,7 +20,9 @@ import { suggestTypes } from "../suggest-types";
 import { reportTranslations } from "../translation-report";
 import { LANGUAGE_TAG } from "../translations";
 import { validatedModel } from "../validator";
+import { interruption } from "../work-folder";
 import { signatureOf, type Signature } from "./arguments";
+import { diffOf } from "./diff";
 
 /*
  * The one list of operations. The tool `search`, the functions in the sandbox, and the table in
@@ -51,8 +54,10 @@ export interface Operation extends Signature {
   writes: boolean;
   /** The TypeScript of the types in the signature that JavaScript does not have. */
   types?: string;
-  /** A complete code for `execute`. */
+  /** A complete code for `execute`. Its names are samples, so it begins with a line that says so. */
   example: string;
+  /** Whether it reads nothing of the collection. */
+  apart?: true;
   run(session: Session, given: Answer): unknown;
 }
 
@@ -65,6 +70,7 @@ interface StoredPlan {
   edit: EditPlan;
   write: () => void;
 }
+const slash = (path: string) => path.replaceAll("\\", "/");
 /** Plans that wait for `apply`. They stay in this process, so no code can change one. */
 export class Plans {
   readonly #plans = new Map<string, StoredPlan>();
@@ -93,6 +99,8 @@ export class Plans {
 export class Session {
   #model: CollectionModel | undefined;
   readonly written: Written[] = [];
+  /** What the caller has to know about the state that the operations read. */
+  notice: string | undefined;
   constructor(
     readonly collection: ServedCollection,
     readonly plans: Plans,
@@ -104,11 +112,27 @@ export class Session {
     return (this.#model ??= validatedModel({ collectionRoot, schemaDirectory }, registry));
   }
 
+  /**
+   * A write that runs, or that a stopped process left, makes the collection a mix of two states.
+   * Its files can be read, so an operation answers, and the caller gets this with the answer.
+   */
+  look(): void {
+    if (this.notice) return;
+    const { collectionRoot } = this.collection;
+    const reason = interruption(collectionRoot);
+    if (!reason) return;
+    const command = `bun ${JSON.stringify(slash(join(import.meta.dir, "../cli.ts")))} update ${JSON.stringify(slash(collectionRoot))} --recover`;
+    const cure = reason.includes("--recover") ? "Ask the person who runs this server to do that" : "Read again later";
+    this.notice = `The collection can be a mix of old and new files, so do not trust this answer. ${reason.replace("update <collection> --recover", command)}. ${cure}`;
+  }
+
   /** The answer of a planner, with an id for `apply` when the plan can be written. */
   planned(operation: string, answer: Answer, plan: { path: string; edit?: EditPlan; write: () => void }): Answer {
-    const preview = { ...answer, written: false };
     const { path, edit, write } = plan;
-    if (answer.unresolved.length || !edit) return preview;
+    if (answer.unresolved.length || !edit) return { ...answer, written: false };
+    // The text of a new note is in the answer already.
+    const diff = diffOf(this.collection.collectionRoot, edit, path).filter((file) => operation !== "create" || file.path !== path);
+    const preview = { ...answer, diff, written: false };
     return this.collection.writes ? { ...preview, plan: this.plans.keep({ operation, path, edit, write }) } : { ...preview, notice: READ_ONLY };
   }
 
@@ -138,7 +162,7 @@ const languageOf = (language: string | undefined): string | undefined => {
   return language;
 };
 /** Paths in a plan use forward slashes on every system, as in the CLI. */
-const slashed = (paths: string[] = []) => paths.map((path) => path.replaceAll("\\", "/"));
+const slashed = (paths: string[] = []) => paths.map(slash);
 
 /** The plan of an edit or a rename, with the same data as the CLI prints. */
 function edited(session: Session, operation: string, request: EditRequest, fields: string[]): Answer {
@@ -158,6 +182,9 @@ const FINDING = `interface Finding {
   template_region?: string; drift_kind?: string; extension?: string; fix?: { kind: string; [detail: string]: unknown };
 }`;
 const CHECKED = `interface Checked { specification_version: string; mode: string; evaluation: "complete" | "incomplete"; valid: boolean }`;
+/** What a query and a view give for a value that is not in the file as a safe number. */
+const PROJECTED = `// A value here is the one in the file. A field that only has its default is null, although equals in where compares with the default: read() gives it in effective.
+// An integer above 2^53 is rounded here. read() gives each digit.`;
 const REASONS = `type Reasons = Array<{ path: string; results: Array<{ code: string; rule_id: string; field?: string; message: string }> }>;`;
 const CHANGES = `interface Changes {
   moves: Array<{ from: string; to: string }>;
@@ -170,9 +197,15 @@ const CHANGES = `interface Changes {
 }
 interface Plan {
   unresolved: Array<{ rule: string; message: string }>; // why the plan cannot be written; empty when it can
+  diff?: FileDiff[]; // what each file gets, this note first; absent when something is unresolved
   written: false;
-  plan?: string;   // for apply(plan); absent when something is unresolved, and on a read-only server
+  plan?: string;     // for apply(plan); absent when something is unresolved, and on a read-only server
   notice?: string;
+}
+interface FileDiff {
+  path: string; from?: string; created?: true;                    // from: the old path of a note that moves
+  parts?: Array<{ line: number; old: string[]; new: string[] }>;  // the lines that change, from this line of the old text; empty for a move alone
+  lines?: { old: number; new: number };                           // in place of parts when they are too long: how many lines change
 }
 interface AddedFinding { path: string; severity: string; rule: string; field?: string; message: string }`;
 const EDITED = `${CHANGES}
@@ -181,6 +214,8 @@ interface EditPlan extends Changes, Plan {
   recased?: Array<{ from: string; to: string }>;
   findings?: AddedFinding[];                          // what the change makes worse; it does not stop the write
 }`;
+
+const SAMPLE = "// The names here are samples. Take the types, fields, and views of this collection from typedmark.describe() and effectiveSchema(type).\n";
 
 export const OPERATIONS: readonly Operation[] = [
   {
@@ -192,6 +227,7 @@ export const OPERATIONS: readonly Operation[] = [
     returns: "Capabilities",
     types: "interface Capabilities { core: Record<string, string>; extensions: Record<string, string>; operations: Record<string, string> }",
     example: 'return typedmark.capabilities().operations["typedmark:queries"];',
+    apart: true,
     run: () => getCapabilities(),
   },
   {
@@ -229,7 +265,7 @@ export const OPERATIONS: readonly Operation[] = [
   storage: object; headings?: object; relationships?: object; mandatory_tags: string[]; unknown_field: string;
   icon?: string; template?: unknown; inputs?: string[]; count?: object; guidance?: object; conditions?: unknown[];
 }`,
-    example: 'const { fields } = typedmark.effectiveSchema("task");\nreturn Object.entries(fields).map(([name, { definition }]) => [name, definition.type]);',
+    example: `${SAMPLE}const { fields } = typedmark.effectiveSchema("task");\nreturn Object.entries(fields).map(([name, { definition }]) => [name, definition.type]);`,
     run: (session, { type }) => exportEffectiveSchema(session.model(), type),
   },
   {
@@ -251,8 +287,7 @@ export const OPERATIONS: readonly Operation[] = [
   findings: Finding[];
 }
 ${FINDING}`,
-    example:
-      'const { stored, links_in } = typedmark.read("Tasks/Call Ana.md");\nreturn { status: stored.status, linked_from: links_in.map(({ path }) => path) };',
+    example: `${SAMPLE}const { stored, links_in } = typedmark.read("Tasks/Call Ana.md");\nreturn { status: stored.status, linked_from: links_in.map(({ path }) => path) };`,
     run: (session, { note }) => readNote(session.model(), note),
   },
   {
@@ -319,6 +354,7 @@ type Predicate =
   | { kind: "relationship"; relationship: "belongs_to" | "related_to" | "contains" | "depends_on"; direction?: "outbound" | "inbound"; note_types?: string[]; where?: Predicate; count?: { min?: number; max?: number } }
   | { kind: "item"; property: ItemProperty; operator: "equals" | Order | "regex" | "contains_any" | "contains_all"; value: unknown };
 type ItemProperty = "text" | "status" | "checked" | "line" | "depth" | "parent_line" | "heading" | "links";
+${PROJECTED}
 interface QueryResult {
   evaluation: "complete" | "incomplete";
   rows: Array<Record<string, unknown>>;
@@ -327,7 +363,7 @@ interface QueryResult {
   skipped?: string[]; skipped_details?: Reasons; unreadable?: Reasons;       // notes that the query left out
 }
 ${REASONS}`,
-    example: `const { rows } = typedmark.query({
+    example: `${SAMPLE}const { rows } = typedmark.query({
   specification_version: "0.4.0",
   note_types: ["task"],
   where: { kind: "field", field: "status", operator: "equals", value: "open" },
@@ -354,7 +390,8 @@ return rows;`,
     parameters: [{ name: "view", type: "text", about: "the id of the view" }],
     options: [{ name: "language", type: "text", about: "the language of the labels, such as fr" }],
     returns: "Presentation",
-    types: `interface Row { path: string; line?: number; values: Record<string, unknown> }
+    types: `${PROJECTED}
+interface Row { path: string; line?: number; values: Record<string, unknown> }
 interface TreeNode extends Row { context: boolean; derived: string[]; children: TreeNode[] }
 interface Presentation {
   view: string; label: string; layout: string; timezone: string; fields: Array<{ column: string; label: string }>;
@@ -366,7 +403,7 @@ interface Presentation {
   notices?: string[];                      // why a translation is not used
 }
 ${REASONS}`,
-    example: 'const { layout, rows = [] } = typedmark.view("open");\nreturn { layout, paths: rows.map(({ path }) => path) };',
+    example: `${SAMPLE}const { layout, rows = [] } = typedmark.view("open");\nreturn { layout, paths: rows.map(({ path }) => path) };`,
     run: ({ collection }, { view, language }) => {
       const notices: string[] = [];
       const presentation = presentView(collection.collectionRoot, collection.schemaDirectory, view, languageOf(language), (notice) => notices.push(notice));
@@ -416,12 +453,12 @@ ${REASONS}`,
     types: `${VALUE}
 ${CHANGES}
 interface CreatePlan extends Partial<Changes>, Plan {
-  noteType: string; path?: string; content?: string;  // the text of the note, a draft while something is unresolved
+  noteType: string; path?: string; content?: string;  // the text of the note, a draft while something is unresolved; diff has only the other notes
   exists?: string;                                    // the note that is at the path already
   needs: { name?: { message: string; regex?: string }; fields: Array<{ field: string; required: boolean; input: boolean; type: string; rule?: string; message?: string; [hint: string]: unknown }> };
   findings: AddedFinding[];
 }`,
-    example: `const plan = typedmark.create("task", { values: { title: "Write the report", status: "open" } });
+    example: `${SAMPLE}const plan = typedmark.create("task", { values: { title: "Write the report", status: "open" } });
 return { path: plan.path, needs: plan.needs, unresolved: plan.unresolved, plan: plan.plan };`,
     run: (session, { type, values, name }) => {
       const { collectionRoot, schemaDirectory } = session.collection;
@@ -437,7 +474,8 @@ return { path: plan.path, needs: plan.needs, unresolved: plan.unresolved, plan: 
     name: "edit",
     description:
       "Plans new values for the frontmatter of one note, with the move, the links, and the other notes that follow from them. It writes nothing before apply(plan). It does not change the body.",
-    words: "change update set unset remove field value property status frontmatter archive tag modify mark complete done",
+    words:
+      "change update set unset remove delete deleted erase trash restore undelete field value property status frontmatter archive tag modify mark complete done",
     writes: true,
     parameters: [{ name: "path", type: "text", about: "the path of the note from the root of the collection, with .md" }],
     options: [
@@ -447,7 +485,7 @@ return { path: plan.path, needs: plan.needs, unresolved: plan.unresolved, plan: 
     ],
     returns: "EditPlan",
     types: `${VALUE}\n${EDITED}`,
-    example: `const plan = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" }, unset: ["note"] });
+    example: `${SAMPLE}const plan = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" }, unset: ["note"] });
 return { moves: plan.moves, findings: plan.findings, unresolved: plan.unresolved, plan: plan.plan };`,
     run: (session, { path, set = {}, unset = [], onlyNote }) => {
       const twice = unset.find((field: string) => Object.hasOwn(set, field));
@@ -469,7 +507,7 @@ return { moves: plan.moves, findings: plan.findings, unresolved: plan.unresolved
     options: [{ name: "onlyNote", type: "flag", about: "move only the note, and not the rest of its own folder" }],
     returns: "EditPlan",
     types: EDITED,
-    example: `const plan = typedmark.rename("Tasks/Call Ana.md", "Tasks/Call Ana again.md");
+    example: `${SAMPLE}const plan = typedmark.rename("Tasks/Call Ana.md", "Tasks/Call Ana again.md");
 return { rewrites: plan.rewrites, unresolved: plan.unresolved, plan: plan.plan };`,
     run: (session, { path, to, onlyNote }) => edited(session, "rename", { path, renameTo: to, onlyNote }, []),
   },
@@ -498,7 +536,7 @@ interface RetypePlan extends Plan {
   moves: Changes["moves"]; rewrites: Changes["rewrites"]; refreshed: unknown[]; notEvaluated: unknown[]; retargeted: unknown[];
   affected: Array<{ path: string; severity: string; stops: boolean; rule: string; field?: string; message: string }>; // what gets worse on other notes
 }`,
-    example: `const plan = typedmark.retype("Tasks/Call Ana.md", "project");
+    example: `${SAMPLE}const plan = typedmark.retype("Tasks/Call Ana.md", "project");
 return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolved: plan.unresolved, plan: plan.plan };`,
     run: (session, { path, to, map, values, accept }) => {
       const { collectionRoot, schemaDirectory } = session.collection;
@@ -512,14 +550,14 @@ return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolve
   {
     name: "apply",
     description:
-      "Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when anything in the collection changed since the plan. Then make the plan again. Look at the plan before you apply it.",
-    words: "write save commit execute confirm plan perform",
+      "Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
+    words: "write save commit execute confirm plan perform several many",
     writes: true,
     parameters: [{ name: "plan", type: "text", about: "the id in the field plan of a plan. It works once" }],
     returns: "Applied",
     types:
       "interface Applied { written: true; operation: string; path: string; files: string[]; removed: string[]; carried: Array<{ from: string; to: string }> }",
-    example: `const { plan, unresolved } = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" } });
+    example: `${SAMPLE}const { plan, unresolved } = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" } });
 return plan ? typedmark.apply(plan) : unresolved;`,
     run: (session, { plan }) => session.apply(plan),
   },
@@ -539,6 +577,30 @@ const EMPTY = new Set(
     "the an of to in for and or is are be my me with how do does can what which all it its this that from on by at as want need please operation typedmark",
   ),
 );
+
+const HINTS: ReadonlyArray<readonly [words: string, hint: string]> = [
+  [
+    "delete deleted remove erase trash destroy",
+    'No operation deletes a file. edit(path, { set: { deleted: true } }) marks a note as deleted, and queries leave it out then. edit(path, { unset: ["field"] }) removes a field',
+  ],
+  [
+    "undo revert rollback back restore undelete recover",
+    "No operation undoes a write. Plan the opposite change with the old values, which the diff of the plan showed. The person can have another copy of the files",
+  ],
+  [
+    "body content text append paragraph section write",
+    "No operation changes the body of a note. create, edit, rename, and retype change its frontmatter, its path, its type, and its links",
+  ],
+  [
+    "overdue date today",
+    'A query compares a date with a text such as "2027-01-31". The sandbox knows the time of today: new Date().toISOString().slice(0, 10)',
+  ],
+];
+/** What this server cannot do, for a need that names it. */
+export const hintsFor = (need: string): string[] => {
+  const wanted = new Set(wordsOf(need));
+  return HINTS.filter(([words]) => wordsOf(words).some((word) => wanted.has(word))).map(([, hint]) => hint);
+};
 
 /** The operations for a need, the best one first. Without a word that helps, it is each operation. */
 export function findOperations(need: string): Operation[] {

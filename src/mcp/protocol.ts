@@ -85,6 +85,9 @@ export const cancelledBy = (message: unknown): RequestId | undefined => {
 export const requestId = (message: unknown): RequestId | undefined =>
   isMapping(message) && typeof message.method === "string" && isId(message.id) ? message.id : undefined;
 
+/** Whether a client asks for a sign of life. The answer depends on nothing, so it does not have to wait for another request. */
+export const isPing = (message: unknown): boolean => isMapping(message) && message.method === "ping";
+
 const metaOf = ({ _meta: meta }: Data): Data => (isMapping(meta) ? meta : {});
 const versionOf = (params: Data): unknown => metaOf(params)[`${META}/protocolVersion`];
 
@@ -127,8 +130,9 @@ export function protocolHandler(tools: readonly Tool[], instructions: string, lo
     // The era without a session has no ping. A client of the other one can send it before `initialize`.
     if (method === "ping" && versionOf(params) === undefined) return {};
     const answer = Object.hasOwn(methods, method) ? methods[method] : undefined;
+    // The version counts first: the methods of a version that this server does not have can be other ones.
+    const stateless = (answer || versionOf(params) !== undefined) && isStateless(method, params);
     if (!answer) throw new ProtocolError(METHOD_NOT_FOUND, `Method not found: ${method}`);
-    const stateless = isStateless(method, params);
     const result = await answer();
     if (!result || !stateless) return result && { ...result };
     // The list depends on how the server was started, so nobody keeps it.

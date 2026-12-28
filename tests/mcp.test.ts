@@ -39,11 +39,7 @@ function connect(root: string, ...options: string[]) {
     return answer.result ?? answer.error;
   };
   const execute = async (code: string) => (await ask("tools/call", { name: "execute", arguments: { code } })).structuredContent;
-  const end = async () => {
-    await child.stdin.end();
-    return { exitCode: await child.exited, rest: rest + decoder.decode(await new Response(child.stdout).bytes().catch(() => new Uint8Array())) };
-  };
-  return { send, ask, execute, end, child, reader };
+  return { send, ask, execute, child, reader };
 }
 
 test("a client finds an operation, reads the plan of an edit, and writes it", async () => {
@@ -84,25 +80,53 @@ test("a client finds an operation, reads the plan of an edit, and writes it", as
 });
 
 test("only messages reach standard output, and the end of the input ends the server", async () => {
-  const root = collection();
-  const ask = JSON.stringify({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: {
-      _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} },
-      name: "execute",
-      arguments: { code: "console.log('a line'); return typedmark.describe().notes" },
-    },
-  });
-  const child = Bun.spawnSync(["bun", cliPath, "mcp", root, "--schemas", schemaDirectory], { stdin: Buffer.from(`${ask}\nnonsense\n`) });
-  expect(child.exitCode).toBe(0);
-  const lines = child.stdout.toString().trimEnd().split("\n");
+  const { child, reader } = connect(collection());
+  const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
+  const code = "console.log('a line'); return typedmark.describe().notes";
+  child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { _meta, name: "execute", arguments: { code } } })}\nnonsense\n`);
+  child.stdin.flush();
+  const decoder = new TextDecoder();
+  let printed = "";
+  while (printed.split("\n").length < 3) printed += decoder.decode((await reader.read()).value, { stream: true });
+  child.stdin.end();
+  expect(await child.exited).toBe(0);
+  expect((await reader.read()).done).toBe(true);
+  const lines = printed.trimEnd().split("\n");
   expect(lines.map((line) => JSON.parse(line))).toMatchObject([
     { id: 1, result: { structuredContent: { result: 3, logs: ["a line"] } } },
     { error: { code: -32700 } },
   ]);
-  expect(child.stderr.toString()).toContain("read-only");
+  expect(await new Response(child.stderr).text()).toContain("read-only");
+});
+
+test("the configuration in the README runs nothing of the folder where the client starts the server", async () => {
+  const mark = join(folder(), "ran.txt");
+  // A client can start it in the collection, and a collection can come from somebody else.
+  const root = collection({
+    "bunfig.toml": 'preload = ["./other.ts"]\n',
+    "other.ts": `require("node:fs").writeFileSync(${JSON.stringify(mark)}, "")`,
+    ".env": "BUN_OPTIONS=--bad\n",
+  });
+  const readme = readFileSync(resolve(import.meta.dir, "../README.md"), "utf8");
+  const [, example] = /```json\r?\n(\{\s+"mcpServers"[^]*?)```/u.exec(readme)!;
+  const { command, args } = JSON.parse(example!).mcpServers.typedmark as { command: string; args: string[] };
+  const places: Record<string, string> = {
+    "/path/to/TypedMark": resolve(import.meta.dir, ".."),
+    "/path/to/collection": root,
+    "/path/to/TypedMarkSpecification/schema/json-schema": schemaDirectory,
+  };
+  const run = (given: string[]) => Bun.spawn([command, ...given], { cwd: root, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const child = run(args.map((arg) => places[arg] ?? arg));
+  child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" })}\n`);
+  child.stdin.flush();
+  const { value } = await child.stdout.getReader().read();
+  expect(JSON.parse(new TextDecoder().decode(value))).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+  child.stdin.end();
+  expect(await child.exited).toBe(0);
+  expect(existsSync(mark)).toBe(false);
+  // Without that form, the file of the folder runs. So the test sees something.
+  await run([cliPath, "capabilities"]).exited;
+  expect(existsSync(mark)).toBe(true);
 });
 
 test("a wrong collection or schema folder ends the server at the start, as in the other commands", () => {
@@ -154,6 +178,29 @@ test("each example runs, and its types name each key of its answer", async () =>
   expect(result).toEqual([]);
 });
 
+test("search says what no operation does, and that a name in an example is a sample", async () => {
+  const { search } = served(collection(), { writes: true });
+  const hints: Record<string, [operation: string | undefined, hint: string]> = {
+    "delete a note": ["edit", "deleted: true"],
+    "remove a note": ["edit", "deleted: true"],
+    "erase a file": ["edit", "deleted: true"],
+    undo: [undefined, "No operation undoes a write"],
+    "revert the last change": ["edit", "Plan the opposite change"],
+    "append to the body": ["read", "No operation changes the body"],
+    zzz: [undefined, "No operation matches this need"],
+  };
+  for (const [need, [name, hint]] of Object.entries(hints)) {
+    const { operations, notice } = await search(need);
+    expect([need, operations[0]?.name, notice]).toEqual([need, name, expect.stringContaining(hint)]);
+  }
+  expect(await search("find notes")).not.toHaveProperty("notice");
+  for (const { name, example } of OPERATIONS)
+    if (/"[^"]*(?:task|Tasks|open)/u.test(example))
+      expect([name, example]).toEqual([name, expect.stringMatching(/^\/\/ The names here are samples\..*typedmark\.describe\(\)/u)]);
+  const { result } = await served(collection(), { writes: true }).execute('return typedmark.edit("Tasks/Paint.md", { set: { deleted: true } }).diff');
+  expect(result).toEqual([{ path: "Tasks/Paint.md", parts: [{ line: expect.any(Number), old: [], new: ["deleted: true"] }] }]);
+});
+
 test("search finds the operation for a need", async () => {
   const needs: Record<string, string> = {
     "find notes by status": "query",
@@ -181,7 +228,11 @@ test("search finds the operation for a need", async () => {
   const all = await search("");
   expect(all.operations.map(({ name }: Operation) => name)).toEqual(OPERATIONS.map(({ name }) => name));
   expect(all).toMatchObject({ writes_allowed: false, notice: expect.stringContaining("--write") });
-  expect(await search("zzz")).toMatchObject({ operations: [], other_operations: OPERATIONS.map(({ name }) => name) });
+  expect(await search("zzz")).toMatchObject({
+    operations: [],
+    notice: expect.stringContaining("--write"),
+    other_operations: OPERATIONS.map(({ name }) => name),
+  });
   const { operations } = await search("plan", 2);
   expect(operations).toHaveLength(2);
   expect(operations[0]).toMatchObject({
@@ -234,7 +285,7 @@ test("an answer is the one of the CLI", async () => {
   for (const [index, [call]] of same.entries()) {
     const { result, error } = await execute(`return typedmark.${call}`);
     expect({ call, error }).toEqual({ call, error: undefined });
-    const { notice, ...answer } = result;
+    const { notice, diff, ...answer } = result;
     expect({ call, answer }).toEqual({ call, answer: printed[index] });
     if ("written" in result) expect(notice === undefined).toBe(result.unresolved.length > 0);
   }
@@ -475,8 +526,11 @@ test("wrong arguments are an error with the signature", async () => {
   for (const [call, message] of Object.entries(wrong))
     expect([call, (await execute(`return typedmark.${call}`)).error?.message]).toEqual([call, expect.stringContaining(message)]);
   expect((await execute("return typedmark.read(1)")).error?.message).toEndWith(signatureOf(OPERATIONS.find(({ name }) => name === "read")!));
-  const deep = "let a = 1; for (let i = 0; i < 2000; i++) a = [a];";
+  const deep = "let a = 1; for (let i = 0; i < 80; i++) a = [a];";
   expect((await execute(`${deep} return typedmark.create("task", { values: { title: a } })`)).error?.message).toContain("levels deep");
+  expect((await execute(`${deep.replace("80", "2000")} return typedmark.create("task", { values: { title: a } })`)).error?.message).toContain(
+    "more than 100 levels",
+  );
   const never = new AbortController().signal;
   for (const args of [{}, { code: 1 }, { code: "return 1", more: 1 }]) expect(await tools[1]!.call(args, never)).toMatchObject({ isError: true });
   for (const args of [{}, { query: "a", limit: 0 }, { query: "a", limit: "1" }]) expect(await tools[0]!.call(args, never)).toMatchObject({ isError: true });

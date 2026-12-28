@@ -3,7 +3,7 @@ export const TOO_LONG = Symbol("too long");
 
 /**
  * Cuts a stream of bytes into lines. A chunk can end anywhere, also inside a character, so only
- * complete lines leave as bytes and the reader decodes them.
+ * complete lines leave as bytes and the reader decodes them. A line without its end is no message.
  */
 export class LineSplitter {
   #parts: Uint8Array[] = [];
@@ -19,11 +19,6 @@ export class LineSplitter {
       start = end + 1;
     }
     this.#add(chunk.subarray(start));
-  }
-
-  /** The last line, when the stream ends without a line feed. */
-  *end(): Generator<Uint8Array | typeof TOO_LONG> {
-    if (this.#size) yield this.#take();
   }
 
   #add(part: Uint8Array): void {

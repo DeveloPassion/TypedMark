@@ -402,15 +402,18 @@ the server itself. Most clients take a configuration like this one, with absolut
   "mcpServers": {
     "typedmark": {
       "command": "bun",
-      "args": ["/path/to/TypedMark/src/cli.ts", "mcp", "/path/to/collection", "--schemas", "/path/to/TypedMarkSpecification/schema/json-schema"]
+      "args": ["--cwd", "/path/to/TypedMark", "src/cli.ts", "mcp", "/path/to/collection", "--schemas", "/path/to/TypedMarkSpecification/schema/json-schema"]
     }
   }
 }
 ```
 
-The server has two tools. `search` finds an operation, and `execute` runs JavaScript that calls
-the operations and returns only what the assistant needs. The server is read-only. Add `"--write"` to
-`args` to let it write. A change is then still a plan first, and a second call writes it.
+Keep `--cwd` in front of the script. Without it, `bun` reads the `bunfig.toml` of the folder where the client
+starts the server, and runs the code that this file names. That folder can be a collection of somebody else.
+
+The server has two tools. `search` finds an operation, and `execute` runs JavaScript that calls the operations
+and returns only what the assistant needs. The server is read-only. Add `"--write"` to `args` to let it write. A
+change is then still a plan first, and a second call writes it.
 The [server documentation](docs/mcp.md) has the operations and the limits. See also the
 [server decision](docs/decisions/080-mcp-server.md).
 

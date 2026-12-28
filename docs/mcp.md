@@ -1,15 +1,20 @@
 # The MCP server
 
-`bun src/cli.ts mcp <collection> --schemas <directory> [--write]` serves one collection over the Model
-Context Protocol, on standard input and output. The [README](../README.md#mcp-server) says how to add it to
-a client, and the [server decision](decisions/080-mcp-server.md) gives the reasons.
+`bun --cwd <TypedMark folder> src/cli.ts mcp <collection> --schemas <directory> [--write]` serves one collection
+over the Model Context Protocol, on standard input and output. The paths are absolute, because `--cwd` changes the
+folder. It must stay in front of the script: without it, `bun` runs what the `bunfig.toml` of the client's folder
+names. The [README](../README.md#mcp-server) says how to add the server to a client, and the
+[server decision](decisions/080-mcp-server.md) gives the reasons.
 
 ## Tools
 
 - `search` takes a `query`, what you want to do in a few words, and a `limit`. It gives the operations with
-  their signatures, types, and examples. An empty `query` gives all of them.
+  their signatures, types, and examples. An empty `query` gives all of them. `notice` says what no operation does,
+  such as to delete a file or to undo a write.
 - `execute` takes `code`, the body of an async JavaScript function. It gives `result`, what the code
-  returned, `logs`, the lines of `console.log`, and `written`, what `apply` wrote.
+  returned, `logs`, the lines of `console.log`, and `written`, what `apply` wrote. `notice` says when another
+  write runs or was interrupted, so that the answer can mix two states of the collection. Then the person has to
+  wait, or to run the command in the notice.
 
 ```js
 const { rows } = typedmark.query({
@@ -20,8 +25,16 @@ const { rows } = typedmark.query({
 return Object.entries(Object.groupBy(rows, ({ status }) => status)).map(([status, tasks]) => [status, tasks.length]);
 ```
 
+The count of `null` has the tasks without a `status` in the file. A query compares with the default of a field,
+and gives the value of the file. It also rounds an integer above 2^53. `typedmark.read(note)` has the default in
+`effective`, and each digit in `stored`.
+
 An operation answers directly, without `await`. One that fails throws an `Error` with `message`, `rule_id`,
-and `paths`.
+and `paths`. A promise that fails and that the code does not wait for, as in `notes.forEach(async ...)`, is the error
+of the code. One that has a name, as in `const p = change()`, is not: put `await` before it.
+
+A value of a note is JSON or a `BigInt`. `NaN`, an infinite number, a `Date`, and a regular expression are refused in a
+value. Give a date as text, such as `"2027-01-31"`. In a result, `NaN` and an infinite number are text.
 
 ## Operations
 
@@ -44,7 +57,7 @@ This table comes from `src/mcp/catalog.ts`. A test compares them, and shows the 
 | `typedmark.edit(path: string, options?: { set?: Record<string, Value>; unset?: string[]; onlyNote?: boolean }): EditPlan` | yes | Plans new values for the frontmatter of one note, with the move, the links, and the other notes that follow from them. It writes nothing before apply(plan). It does not change the body. |
 | `typedmark.rename(path: string, to: string, options?: { onlyNote?: boolean }): EditPlan` | yes | Plans a new path for one note, and rewrites the links of the other notes to it. It writes nothing before apply(plan). |
 | `typedmark.retype(path: string, to: string, options?: { map?: Record<string, string>; values?: Record<string, Value>; accept?: string[] }): RetypePlan` | yes | Plans another type for one note. Values and sections that the new type does not have stay in the note, in a block. It writes nothing before apply(plan). |
-| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when anything in the collection changed since the plan. Then make the plan again. Look at the plan before you apply it. |
+| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it. |
 
 <!-- /operations -->
 
@@ -52,7 +65,20 @@ This table comes from `src/mcp/catalog.ts`. A test compares them, and shows the 
 
 `create`, `edit`, `rename`, and `retype` never write. Without `--write`, they are previews. With it, a plan
 with nothing in `unresolved` has an id in `plan`, and `typedmark.apply(id)` writes it, completely or not
-at all. An id works once. When anything in the collection changed since the plan, `apply` refuses, and the plan has to be made again.
+at all. `diff` has the lines that change in each file, with the old and the new text, and `content` has the text of a new
+note. When all parts of the diff have more than 40,000 characters, the later files only have their numbers of lines.
+
+An id works once. When anything in the collection changed since the plan, `apply` refuses, and the plan has to be made
+again. An `apply` is such a change too, so it makes every other plan useless. For several changes, plan one and
+apply it, and then plan the next one:
+
+```js
+for (const path of ["Tasks/A.md", "Tasks/B.md"]) {
+  const { plan, unresolved } = typedmark.edit(path, { set: { status: "done" } });
+  if (!plan) throw new Error(`${path}: ${unresolved[0].message}`);
+  typedmark.apply(plan);
+}
+```
 
 `--write` lets the assistant write without another question of this server. An MCP client can ask before
 each call.
@@ -67,6 +93,10 @@ each call.
 | Memory of the code | 128 MB |
 | Values for one operation | 1,000,000 characters of JSON |
 | Answer of one operation | 10,000,000 characters of JSON |
-| Result | 100,000 characters of JSON |
+| Result, and error | 100,000 characters of JSON |
 | Log | 100 lines, 10,000 characters |
 | Plans that wait for `apply` | 20 |
+
+When the client closes standard input, an operation that runs comes to its end, so that no write stops in the middle.
+Nothing else starts, no answer follows, and the server ends. So a client has to wait for its answers before it
+closes the input.

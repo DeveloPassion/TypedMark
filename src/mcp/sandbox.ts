@@ -103,9 +103,15 @@ class SandboxProcess {
     }
   }
 
+  /** A process that ended takes nothing any more. `next` says so, and nothing else has to. */
   send(line: string): void {
-    this.#child.stdin.write(`${line}\n`);
-    this.#child.stdin.flush();
+    const ignore = () => {};
+    try {
+      Promise.resolve(this.#child.stdin.write(`${line}\n`)).catch(ignore);
+      Promise.resolve(this.#child.stdin.flush()).catch(ignore);
+    } catch {
+      // The same, for a pipe that is closed already.
+    }
   }
 
   /** The next message, or why there is none. */
@@ -158,7 +164,8 @@ export class Sandbox {
     if (code.length > limits.code) return { error: { message: `The code has ${code.length} characters, and the limit is ${limits.code}` }, logs };
     const seconds = (time: number) => `${time / 1000} s`;
     const tooSlow = { message: `The code ran longer than ${seconds(limits.time)}, without the time of the operations`, name: "TimeLimit" };
-    const sandbox = this.#idle?.alive ? this.#idle : new SandboxProcess();
+    const idle = this.#idle?.alive ? this.#idle : undefined;
+    const sandbox = idle ?? new SandboxProcess();
     this.#idle = undefined;
     let [started, used, worked] = [false, 0, 0];
     let ended = false;
@@ -170,6 +177,8 @@ export class Sandbox {
         if (started) used += performance.now() - from;
         if (message === "cancelled") return undefined;
         if (message === "late" && started) return { error: tooSlow, logs };
+        // An idle process can end at each moment. Its code did not start, so another process can run it.
+        if (message === "ended" && !started && idle) return await this.run({ code, operations, call, signal });
         if (typeof message === "string") throw new Error(`The process of the sandbox ${started ? "ended" : "did not start"} (${await sandbox.end()})`);
         const { kind, text } = message;
         if (kind === "start") started = true;
@@ -179,6 +188,9 @@ export class Sandbox {
             const spent = `The operations of this code took ${seconds(Math.round(worked))}, and after ${seconds(limits.operations)} no further one starts`;
             return { error: { message: `${spent}. Do the rest in another call`, name: "TimeLimit" }, logs };
           }
+          // The input of the server gets a turn, so that no operation starts after a cancellation or the end of the input.
+          await new Promise((resolve) => setImmediate(resolve));
+          if (signal.aborted) return undefined;
           const { operation, given } = JSON.parse(text) as { operation: string; given: string };
           const begin = performance.now();
           const answer = call(operation, given);

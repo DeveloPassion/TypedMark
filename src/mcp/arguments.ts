@@ -39,6 +39,7 @@ function valueOf(raw: unknown, place: Place, depth = 0): unknown {
   if (isText(raw)) return textOf(raw, place);
   if (raw === ABSENT) throw new InputError(`${place} is undefined. Give null for an empty value`);
   if (typeof raw === "string") {
+    if (!/^n-?[0-9]+$/u.test(raw)) throw new InputError(`${place} is no value of JSON`);
     const integer = BigInt(raw.slice(1));
     return Number.isSafeInteger(Number(integer)) ? Number(integer) : integer;
   }
