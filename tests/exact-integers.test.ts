@@ -458,6 +458,8 @@ test.each([
   ["an alias keeps its value, not the new one of its anchor", "\n  a: &x 5\n  b: *x", { a: 7, b: 5 }, "\n  a: 7\n  b: 5\n"],
   ["an alias of a tagged value too", "\n  a: &x !!str 5\n  b: *x", { a: 7, b: "5" }, '\n  a: 7\n  b: "5"\n'],
   ["an alias can lose its anchor", "\n  a: &x 5\n  b: *x", { b: 5 }, "\n  b: 5\n"],
+  ["a new null field keeps the comments", "\n  a: 1 # why", { a: 1, n: null }, "\n  a: 1 # why\n  n: null\n"],
+  ["a key that YAML reads as a number changes in its place", "\n  2026: 5 # why\n  true: 1", { 2026: 7 }, "\n  2026: 7 # why\n"],
   ["an item with a point keeps its comment", `\n  - ${big}.0 # why`, [BigInt(big), 1], `\n  - ${big} # why\n  - 1\n`],
 ])("an edit in place: %s", (_, before, value, after) => {
   expect(editFrontmatter(`---\no:${before}\nz: 1\n---\n`, { o: value })).toBe(`---\no:${after}z: 1\n---\n`);

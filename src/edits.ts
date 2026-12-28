@@ -238,15 +238,17 @@ function changedInPlace(lines: readonly string[], key: string, value: unknown, w
     }
   } else if (isMap(node) && value !== null && typeof value === "object" && !Array.isArray(value)) {
     const [old, next] = [current as Data, value as Data];
-    for (const name of Object.keys(old)) if (!Object.hasOwn(next, name)) node.delete(name);
+    // A key such as `2026` is a number in the document, and a text in the data.
+    const keyOf = (name: string): unknown => node.items.find(({ key }) => isScalar(key) && String(key.value) === name)?.key ?? name;
+    for (const name of Object.keys(old)) if (!Object.hasOwn(next, name)) node.delete(keyOf(name));
     for (const [name, item] of Object.entries(next)) {
-      if (sameData(old[name], item)) continue;
-      const present = node.get(name, true);
+      if (Object.hasOwn(old, name) && sameData(old[name], item)) continue;
+      const present = node.get(keyOf(name), true);
       // An explicit tag is the type of the old value, so it goes with that value.
       if (isScalar(present) && (item === null || typeof item !== "object")) {
         present.value = item;
         if (present.tag?.startsWith("tag:yaml.org,2002:")) present.tag = undefined;
-      } else node.set(name, document.createNode(item));
+      } else node.set(keyOf(name), document.createNode(item));
     }
     if (!node.items.length) return undefined;
   } else return undefined;
