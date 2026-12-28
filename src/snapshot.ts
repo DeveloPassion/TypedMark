@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { MemoryFiles } from "./collection-files";
 import { InputError } from "./errors";
 import { parseMarkdown } from "./frontmatter";
-import { ignoresCase } from "./names-on-disk";
+import { CONFIGURATION, ignoresCase } from "./names-on-disk";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
 import { isWork } from "./work-folder";
 
@@ -28,6 +28,8 @@ interface Capture {
   files: Map<string, Buffer>;
   blockedPaths: Set<string>;
   includedDirectories: Set<string>;
+  /** Whether the disk finds a name in another case. */
+  folds: boolean;
 }
 
 /**
@@ -39,7 +41,7 @@ export function stableFiles(root: string, options: SnapshotOptions = {}): Snapsh
   const captured = capture(root, wanted);
   const print = fingerprint(captured);
   if (fingerprint(capture(root, wanted)) !== print) throw new SnapshotChangedError("The collection changed while its snapshot was being read");
-  const files = () => new MemoryFiles(captured.files, { ignoresCase: ignoresCase(root), folders: captured.includedDirectories });
+  const files = () => new MemoryFiles(captured.files, { ignoresCase: captured.folds, folders: captured.includedDirectories });
   return { files, blockedPaths: captured.blockedPaths, fingerprint: print };
 }
 
@@ -92,7 +94,7 @@ function capture(root: string, options: CaptureOptions): Capture {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (!prefix && isWork(entry.name)) continue;
       // The configuration was read already, also when the folder lists it in another case.
-      if (!prefix && folds && files.has("typedmark.md") && entry.name.toLowerCase() === "typedmark.md") continue;
+      if (!prefix && folds && files.has("typedmark.md") && CONFIGURATION.test(entry.name)) continue;
       const path = prefix + entry.name;
       const absolute = join(directory, entry.name);
       const logicalPath = path.normalize("NFC");
@@ -120,11 +122,12 @@ function capture(root: string, options: CaptureOptions): Capture {
     }
   };
   visit(root);
-  return { files, blockedPaths, includedDirectories };
+  return { files, blockedPaths, includedDirectories, folds };
 }
 
 function fingerprint(captured: Capture): string {
   return JSON.stringify({
+    folds: captured.folds,
     files: [...captured.files]
       .map(([path, content]) => [path, createHash("sha256").update(content).digest("hex")])
       .sort(([left], [right]) => (left! < right! ? -1 : left! > right! ? 1 : 0)),

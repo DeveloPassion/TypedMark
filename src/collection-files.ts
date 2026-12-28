@@ -69,11 +69,10 @@ export function diskFiles(root: string): CollectionFiles {
 
 const NOTHING = new Uint8Array();
 /**
- * The form that a disk without case compares: each character by itself, in upper case. A name such as
- * `ß.md` has no other form there, although `toLowerCase` gives the same text for `ẞ.md`.
+ * The form in which a disk without case compares a name. The format has only names in ASCII, and only those are
+ * looked up in a form that no list gave. The rules of JavaScript for other letters are not the ones of a disk.
  */
-const folded = (name: string) =>
-  name.replace(/[^]/gu, (character) => (character.toUpperCase().length === character.length ? character.toUpperCase() : character));
+const folded = (name: string) => name.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
 
 class Folder {
   readonly entries = new Map<string, Folder | Uint8Array>();

@@ -302,6 +302,15 @@ test("a disk that ignores case finds a folder of the format in another case, als
     "2",
     false,
   ]);
+  // Upper case of `ſ` is `S` in JavaScript, and not on a disk.
+  expect(
+    types(true).length +
+      [
+        ...new OpenCollection(registry, new MemoryFiles([files[0], [".typedmark/ſchemas/project.md", files[1][1]]], { ignoresCase: true }))
+          .model()
+          .schemas.keys(),
+      ].length,
+  ).toBe(1);
   expect([memory.delete("A/N.md"), memory.delete("A/n.md"), memory.exists("a/n.md")]).toEqual([false, true, false]);
 });
 

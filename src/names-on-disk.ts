@@ -154,10 +154,13 @@ export function listedName(path: string): string | undefined {
   return same.length === 1 && occupied(path) ? same[0] : undefined;
 }
 
+/** The configuration in any case. Without the flag `u`, no letter outside ASCII is equal to one of these. */
+export const CONFIGURATION = /^typedmark\.md$/i;
+
 /** Whether the disk of a collection finds a file under its name in another case. The configuration is the file that is there. */
 export function ignoresCase(root: string): boolean {
   const names = listed(root);
-  const own = names.find((name) => name.toLowerCase() === "typedmark.md");
+  const own = names.find((name) => CONFIGURATION.test(name));
   const other = own === "typedmark.md" ? "TYPEDMARK.MD" : "typedmark.md";
   return own !== undefined && !names.includes(other) && occupied(join(root, other));
 }
