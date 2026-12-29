@@ -67,6 +67,22 @@ export function diskFiles(root: string): CollectionFiles {
   };
 }
 
+/** The files of a folder with new ones beside them, which are not written yet. */
+export function withFiles(base: CollectionFiles, added: MemoryFiles): CollectionFiles {
+  const isFolder = (files: CollectionFiles, path: string) => files.exists(path) && (path === "" || files.kind(path) === "folder");
+  return {
+    exists: (path) => added.exists(path) || base.exists(path),
+    kind: (path) => added.kind(path) ?? base.kind(path),
+    list: (folder) => {
+      const isNew = isFolder(added, folder);
+      const entries = new Map((isNew && !isFolder(base, folder) ? [] : base.list(folder)).map((entry) => [entry.name, entry]));
+      for (const entry of isNew ? added.list(folder) : []) if (!entries.has(entry.name)) entries.set(entry.name, entry);
+      return [...entries.values()].sort(byName);
+    },
+    read: (path) => (added.has(path) ? added : base).read(path),
+  };
+}
+
 const NOTHING = new Uint8Array();
 /**
  * The form in which a disk without case compares a name. The format has only names in ASCII, and only those are

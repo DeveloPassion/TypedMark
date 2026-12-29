@@ -90,8 +90,6 @@ extends [031](031-validation-fixes.md).
   the link, the move is left out. When a place reads the link, a second repair can file that note.
 - A note gets nothing when one of its new values causes a problem, also when its other fixes could be done
   alone. `--rule` does the other ones. Only a move is left out alone, when the values of the note do not ask for it.
-- A note that only follows another one keeps its `updated_at`
-  ([#119](https://github.com/DeveloPassion/TypedMark/issues/119)).
 - A second repair can do more when `skipped` had a move. On a disk that ignores case, a note cannot
   move to `Projects/` before the last note left the folder with the name `projects`. A note whose
   place depends on its own place stays, and so does a note that is stored beside it.

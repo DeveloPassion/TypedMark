@@ -216,9 +216,8 @@ test("the preservation fence outgrows backtick runs in preserved content (RT-17)
   expect(parse(block(body)!.literal!)[0].sections[0].markdown).toBe("````js\nconst x = 1;\n````");
 });
 
-test("refuses unknown notes, abstract or missing targets, and no-op re-typing (RT-1)", () => {
+test("refuses unknown notes and missing targets (RT-1)", () => {
   const root = collection({ "Work/Launch.md": task, "Work/Other.md": other });
   expect(planRetype(root, schemaDirectory, "Work/Missing.md", "note").unresolved).toMatchObject([{ rule: "RT-1" }]);
   expect(planRetype(root, schemaDirectory, "Work/Launch.md", "nothing").unresolved).toMatchObject([{ rule: "RT-1" }]);
-  expect(planRetype(root, schemaDirectory, "Work/Launch.md", "task").unresolved).toMatchObject([{ rule: "RT-1" }]);
 });

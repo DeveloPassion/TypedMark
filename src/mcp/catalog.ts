@@ -528,15 +528,15 @@ return { rewrites: plan.rewrites, unresolved: plan.unresolved, plan: plan.plan }
   {
     name: "retype",
     description:
-      "Plans another type for one note. Values and sections that the new type does not have stay in the note, in a block. It writes nothing before apply(plan).",
-    words: "change type convert note_type turn into transform",
+      "Plans another type for one note. Values and sections that the new type does not have stay in the note, in a block. A note without a type gets its first one, and a note that has the type already gets the headings, tags, and place that it lacks. It writes nothing before apply(plan).",
+    words: "change type convert note_type turn into transform first type untyped missing headings",
     writes: true,
     parameters: [
       { name: "path", type: "text", about: "the path of the note from the root of the collection, with .md" },
       { name: "to", type: "text", about: "the name of the new type" },
     ],
     options: [
-      { name: "map", type: "names", about: "for a field of the old type, the field of the new type that gets its value" },
+      { name: "map", type: "names", about: "for a field that the note has, the field of the new type that gets its value" },
       { name: "values", type: "values", about: "values that the new type needs" },
       { name: "accept", type: "texts", about: "the paths of other notes that may get an error by this change" },
     ],
@@ -546,7 +546,7 @@ ${CHANGES}
 interface RetypePlan extends Plan {
   path: string; targetPath: string; from: string; to: string;
   carried: string[]; preservedFields: string[]; preservedSections: string[]; restoredFields: string[]; restoredSections: string[];
-  addedTags: string[]; addedHeadings: string[]; completed: string[]; notRewritten: string[];
+  addedTags: string[]; addedHeadings: string[]; undeclared: string[]; leftBehind: string[]; inverse: Changes["inverse"]; completed: string[]; notRewritten: string[];
   moves: Changes["moves"]; rewrites: Changes["rewrites"]; refreshed: unknown[]; notEvaluated: unknown[]; retargeted: unknown[];
   affected: Array<{ path: string; severity: string; stops: boolean; rule: string; field?: string; message: string }>; // what gets worse on other notes
 }`,

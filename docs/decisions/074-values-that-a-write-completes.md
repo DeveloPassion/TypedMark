@@ -44,8 +44,8 @@ The plan lists these fields in `completed`, so a preview shows them.
   the case (DeveloPassion/TypedMarkSpecification#224).
 - The renamed note is written at the time of the rename, so its `updated_at` changes. A
   note that only gets a new spelling of a link keeps its `updated_at`: the link reaches
-  the same note as before. The same is true for a note that follows another one, except when
-  a derived value reads its new name. Then the note is written, and completed as each other.
+  the same note as before. A note that follows another one gets the time of the move since
+  [085](085-notes-that-exist.md#a-note-that-follows-another-one).
 - A date part of a source that is no valid date stays as it is. `FDR-297` asks for null only
   when the source has no value, and the finding about the source comes first.
 - A generated value that would break its own field is not written (`FDR-65`).

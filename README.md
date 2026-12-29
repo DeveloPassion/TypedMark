@@ -38,6 +38,9 @@ bun run validate run-vector <vector-directory> --schemas <specification-schema-d
 # Instantiate a system as a self-contained working collection
 bun run validate instantiate <system-directory> <target-directory> --name <collection-name> --schemas <specification-schema-directory>
 
+# Plan making a folder of notes a collection, without a change of any note; add --write to apply
+bun run validate adopt <folder> --system <system-directory> --name <collection-name> --description <text> --schemas <specification-schema-directory>
+
 # Combine several systems into one new collection; a later source wins
 bun run validate compose <target-directory> --name <collection-name> --description <text> --source <system-directory> --source <system-directory> --schemas <specification-schema-directory>
 
@@ -272,7 +275,7 @@ leaves lose their back-link, notes that it reaches gain one, and the plan lists 
 See the [inverse-link decision](docs/decisions/062-inverse-links-on-edit.md).
 The report of `edit` and `rename` lists the errors and warnings that the change adds
 to the collection, in the preview too. They do not stop the write.
-`edit`, `rename`, and `retype` also store the derived fields and refresh `updated_at`. They stop
+`edit`, `rename`, and `retype` also store the derived fields and refresh `updated_at`, also of a note that moves with another one. They stop
 before a change of an `immutable` value, and the plan names the canvases and bases that still
 have the old place of a note. See the
 [completed-values decision](docs/decisions/074-values-that-a-write-completes.md).
@@ -316,7 +319,7 @@ a path that starts with `--` is written the same way, or goes after a separate `
 `bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`. All options go before that `--`.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`create`, `edit`, `rename`, `retype`, `repair`, `update`, `upgrade`, and `add` write everything or nothing. If a process
+`create`, `edit`, `rename`, `retype`, `repair`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
@@ -657,6 +660,16 @@ Links of other notes keep their note. The plan stops, and names each other note 
 would get an error or lose its link, until you change that note or pass
 `--accept <note>`. See the
 [other-notes decision](docs/decisions/064-retype-other-notes.md).
+A note without a type gets its first one with the same command, and a note that has the type already
+gets what it lacks: mandatory tags, required headings, constant and derived values, and its place. Nothing leaves the
+note then. `--map old=new` gives a field the name that the type has, and `--set` a value that is missing.
+See the [decision about notes that exist](docs/decisions/085-notes-that-exist.md).
+`bun src/cli.ts adopt <folder> --system <system>... --name <name> --description <text>
+--schemas <dir> [--starters] [--write]` makes a folder with notes a collection. It writes
+`typedmark.md` and the metadata directory, and changes no note. `notes` says how many notes have a type already, and
+`findings` what they do not meet yet. After it, `suggest-types` proposes types, `retype` gives a
+note its type, and `repair` puts the notes with a type in order. See the same
+[decision](docs/decisions/085-notes-that-exist.md).
 `bun src/cli.ts update <collection> --from <old-system> --to <new-system>
 [--source <other-system>]... --schemas <dir> [--write]` moves a collection to a newer
 release of one source system; `--source` names each other one. It keeps local changes, migrates the notes from `history.md`, and prints
@@ -679,7 +692,8 @@ beside the note a single link field points to, e.g.
 [linked-note storage decision](docs/decisions/025-linked-note-storage.md).
 `bun src/cli.ts suggest-types <collection> --schemas <dir> [--write]` suggests
 types for notes that associate with none, with reasons and a confidence; it
-never affects conformance. See the
+never affects conformance. `--write` adds `note_type` to the notes with a sure suggestion, when they then have no
+error, and `skipped` names the other ones with the reason. See the
 [type-suggestions decision](docs/decisions/026-type-suggestions.md).
 Numeric and timestamp scalar text is retained beyond native Number/Date precision.
 Highly shared source-root graphs can still exceed the reader's alias budget after
@@ -693,7 +707,7 @@ arbitrary legal-file discovery is not defined by the specification. Source and
 destination cannot overlap, including through a junction alias. Files are staged
 with exclusive creation, checked under strict validation, and published only
 after the complete scaffold conforms. Instantiation migrates no existing
-collection; `update` and `add` do.
+collection; `update` and `add` do, and `adopt` starts one in a folder that exists.
 
 The [0.4.0 evidence](evidence/0.4.0/README.md) records the conformance of tooling 0.10.0,
 the [0.3.0 evidence](evidence/0.3.0/README.md) that of tooling 0.9.0, and the [0.2.0 evidence](evidence/0.2.0/README.md) that of tooling 0.8.0. The checked-in [0.1.0 evidence](evidence/0.1.0/README.md) records the exact

@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { CORE_FIELDS, noteFieldDefinitions, refuseConfiguration, type CollectionNote } from "./collection-model";
 import { storageAccepts } from "./automation-rules";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
-import { parseMarkdownWithNodes } from "./frontmatter";
-import { EditError } from "./edits";
+import { addedFindings } from "./added-findings";
+import { EditError, setNoteField } from "./edits";
 import { collectionState, refuseChanged } from "./collection-state";
 import { digest, interruption, writeFiles } from "./journal";
-import { namesOnDisk } from "./names-on-disk";
-import { readCollectionModel, type Reuse } from "./validator";
+import { namesOnDisk, severalFiles } from "./names-on-disk";
+import { compareUnicodeCodePoints } from "./order";
+import { readCollectionModel, reusing, type Reuse } from "./validator";
 
 type Data = Record<string, unknown>;
 export type Confidence = "high" | "medium" | "low";
@@ -101,44 +102,94 @@ function score(
   return { type, score: Math.round(Math.max(0, total) * 100) / 100, reasons };
 }
 
+export interface AppliedSuggestions {
+  /** The notes that have a type now. */
+  applied: string[];
+  /** Notes with a sure suggestion that stay as they are, and why. */
+  skipped: Array<{ path: string; type: string; reason: string }>;
+}
+
 /**
- * Store note_type on notes whose suggestion is high-confidence, keeping each
- * change only when the note then validates without errors. Returns the paths
- * that were typed.
+ * Store note_type on notes whose suggestion is high-confidence, all in one write. A note keeps the
+ * rest of its text, and gets its type only when it then validates without errors and no other note
+ * gets a new one.
  */
-export function applySuggestions(collectionRoot: string, schemaDirectory: string, suggestions: TypeSuggestion[]): string[] {
+export function applySuggestions(collectionRoot: string, schemaDirectory: string, suggestions: TypeSuggestion[], reuse: Reuse = {}): AppliedSuggestions {
   const interrupted = interruption(collectionRoot);
   if (interrupted) throw new EditError("ER-14", interrupted);
-  const applied: string[] = [];
+  const kept = reusing(schemaDirectory, reuse);
+  const state = collectionState(collectionRoot);
   const disk = namesOnDisk(collectionRoot);
-  for (const suggestion of suggestions) {
-    const type = suggestion.confidence === "high" ? suggestion.candidates[0]?.type : undefined;
-    const [name, ...others] = disk.forms(suggestion.path);
+  const before = readCollectionModel({ collectionRoot, schemaDirectory }, kept).report.results;
+  const skipped: AppliedSuggestions["skipped"] = [];
+  const typed = new Map<string, { type: string; name: string; original: Buffer; content: Buffer }>();
+  const skip = (path: string, type: string, reason: string) => skipped.push({ path, type, reason });
+  for (const { path, confidence, candidates } of suggestions) {
+    const type = confidence === "high" ? candidates[0]?.type : undefined;
+    if (!type) continue;
+    const [name, ...others] = disk.forms(path);
     // A path that stands for several files does not tell which one gets the type.
-    if (!type || others.length) continue;
-    const file = join(collectionRoot, name!);
-    const state = collectionState(collectionRoot);
-    const original = readFileSync(file);
-    const document = parseMarkdownWithNodes(original, { preserveBodyLineEndings: true });
-    let yaml = `note_type: ${type}\n`;
-    if (document.frontmatter) {
-      document.frontmatter.set("note_type", type);
-      yaml = document.frontmatter.toString();
+    if (others.length) {
+      skip(path, type, severalFiles(path, others.length + 1));
+      continue;
     }
-    const typed = Buffer.from(`---\n${yaml}---\n${document.body}`);
-    // The type is checked before it is written, so there is nothing to take back.
-    const planned = { content: new Map([[suggestion.path, typed]]), removed: new Set<string>(), moved: new Map<string, string>(), folders: [] };
-    const { results } = readCollectionModel({ collectionRoot, schemaDirectory }, { planned }).report;
-    if (results.some((result) => result.path === suggestion.path && result.severity === "error")) continue;
-    // Through the journal, so that no other writer starts in the middle, and no text that was saved since is lost.
+    const original = readFileSync(join(collectionRoot, name!));
+    const text = original.toString("utf8");
+    try {
+      if (!Buffer.from(text).equals(original)) throw new EditError("ER-14", "The file is not valid UTF-8");
+      typed.set(path, { type, name: name!, original, content: Buffer.from(setNoteField(text, "note_type", type, ["note_type"])) });
+    } catch (error) {
+      if (!(error instanceof EditError)) throw error;
+      skip(path, type, error.message);
+    }
+  }
+  /** The first error that these types bring, for each note. */
+  const errorsWith = (paths: readonly string[]): Map<string, string> => {
+    const content = new Map(paths.map((path) => [path, typed.get(path)!.content]));
+    const planned = { content, removed: new Set<string>(), moved: new Map<string, string>(), folders: [] };
+    const { results } = readCollectionModel({ collectionRoot, schemaDirectory }, { ...kept, planned }).report;
+    const own = results.filter(({ path }) => content.has(path));
+    const others = addedFindings(before, results, []).filter(({ path }) => !content.has(path));
+    const errors = [...own, ...others].filter(({ severity }) => severity === "error").reverse();
+    return new Map(errors.map(({ path, rule_id, message }) => [path, `${rule_id}: ${message}`]));
+  };
+  let good: string[] = [];
+  /** Add these notes to the good ones. When another note gets an error, a half at a time finds the note that brings it. */
+  const add = (paths: readonly string[]): void => {
+    let left = [...paths];
+    while (left.length) {
+      const errors = errorsWith([...good, ...left]);
+      if (!errors.size) {
+        good = [...good, ...left];
+        return;
+      }
+      const wrong = left.filter((path) => errors.has(path));
+      if (wrong.length) {
+        for (const path of wrong) skip(path, typed.get(path)!.type, errors.get(path)!);
+        left = left.filter((path) => !errors.has(path));
+      } else if (left.length === 1) {
+        const [[other, reason]] = [...errors] as [[string, string]];
+        skip(left[0]!, typed.get(left[0]!)!.type, `${other} would get an error: ${reason}`);
+        return;
+      } else {
+        const middle = Math.ceil(left.length / 2);
+        add(left.slice(0, middle));
+        left = left.slice(middle);
+      }
+    }
+  };
+  add([...typed.keys()]);
+  // Through the journal, so that no other writer starts in the middle, and no text that was saved since is lost.
+  if (good.length)
     writeFiles(collectionRoot, {
-      files: [{ path: name!, content: typed, before: digest(original) }],
+      files: good.map((path) => {
+        const { name, original, content } = typed.get(path)!;
+        return { path: name, content, before: digest(original) };
+      }),
       removed: [],
       check: () => refuseChanged(state, collectionState(collectionRoot)),
     });
-    applied.push(suggestion.path);
-  }
-  return applied;
+  return { applied: good.sort(compareUnicodeCodePoints), skipped: skipped.sort((one, other) => compareUnicodeCodePoints(one.path, other.path)) };
 }
 
 // Optimal string alignment distance: insertions, deletions, substitutions and adjacent transpositions.

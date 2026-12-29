@@ -302,7 +302,7 @@ describe("suggest-types --write", () => {
     expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow("interrupted");
     rmSync(join(root, WORK), { recursive: true });
     write(root, ".typedmark/schemas/person.md", schema("person", '{folder_pattern: People, note_name_pattern: "{title}"}', ["title: {type: text}"]));
-    expect(applySuggestions(root, schemaDirectory, suggestions)).toEqual([]);
+    expect(applySuggestions(root, schemaDirectory, suggestions).applied).toEqual([]);
     expect(read(root, "Tasks/Loose.md")).toBe(loose["Tasks/Loose.md"]);
   });
 });

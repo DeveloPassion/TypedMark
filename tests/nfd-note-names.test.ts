@@ -200,7 +200,7 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
 
   test("a suggested type is stored in the file that is there", () => {
     const root = collection({ [`Work/${CAFE_NFD}.md`]: TASK(CAFE).replace("task", "taks") });
-    expect(applySuggestions(root, schemaDirectory, suggestTypes(root, schemaDirectory))).toEqual([`Work/${CAFE}.md`]);
+    expect(applySuggestions(root, schemaDirectory, suggestTypes(root, schemaDirectory)).applied).toEqual([`Work/${CAFE}.md`]);
     expect(files(root)).toEqual({ [`Work/${CAFE_NFD}.md`]: TASK(CAFE) });
   });
 });
@@ -227,7 +227,7 @@ describe.if(keepsForms)("one name in both forms", () => {
       expect(() => applyRetype(root, plan)).toThrow("unresolved");
     }
     const suggestions = [{ path: `Work/${CAFE}.md`, confidence: "high" as const, candidates: [{ type: "note", score: 1, reasons: [] }] }];
-    expect(applySuggestions(root, schemaDirectory, suggestions)).toEqual([]);
+    expect(applySuggestions(root, schemaDirectory, suggestions).applied).toEqual([]);
     expect(snapshot(root)).toEqual(before);
   });
 

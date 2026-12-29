@@ -389,7 +389,7 @@ test("a note that an edit archives stays archived when the move leaves the marke
 });
 
 const SLUG = '  slug: {type: text, computed: "${lowercase(title)}"}\n';
-test("a note that only follows another one is written only when a derived value reads its name (MN-304)", () => {
+test("a note that follows another one gets the time of the move, and keeps a stale value that does not read its name (MN-303)", () => {
   const parent = schema("Parent.", 'storage: {folder_pattern: "P/{area}"}\nfrontmatter:\n  area: {type: text}\n');
   const child = schema(
     "Child.",
@@ -397,8 +397,19 @@ test("a note that only follows another one is written only when a derived value 
   );
   const text = note("child", 'up: "[[P/a/p]]"', "due: 2026-01-01", "year: 1999", "updated_at: 2026-01-01T00:00:00Z");
   const root = collection({ "P/a/p.md": note("parent", "area: a"), "P/a/sub/c.md": text }, { parent, child });
-  expect(edit(root, { path: "P/a/p.md", set: { area: "b" } }).completed).toEqual([]);
-  expect(read(root, "P/b/sub/c.md")).toBe(text.replace("P/a/p", "P/b/p"));
+  expect(edit(root, { path: "P/a/p.md", set: { area: "b" } }).completed).toEqual([{ path: "P/b/sub/c.md", fields: ["updated_at"] }]);
+  const moved = read(root, "P/b/sub/c.md");
+  expect(moved).not.toContain("2026-01-01T00:00:00Z");
+  expect(moved.replace(/updated_at: .*/u, "updated_at: 2026-01-01T00:00:00Z")).toBe(text.replace("P/a/p", "P/b/p"));
+  // Without a time there is nothing to refresh, and a frontmatter that cannot be edited does not stop the move.
+  const plain = note("child", 'up: "[[p]]"', "due: 2026-01-01");
+  const flow = '---\n{note_type: child, up: "[[p]]", updated_at: "2026-01-01T00:00:00Z"}\n---\n';
+  const other = collection({ "P/a/p.md": note("parent", "area: a"), "P/a/sub/c.md": plain, "P/a/sub/f.md": flow }, { parent, child });
+  const plan = edit(other, { path: "P/a/p.md", set: { area: "b" } });
+  expect(plan.completed).toEqual([]);
+  expect(plan.notCompleted).toEqual([{ path: "P/b/sub/f.md", fields: ["updated_at"] }]);
+  expect(read(other, "P/b/sub/c.md")).toBe(plain);
+  expect(read(other, "P/b/sub/f.md")).toBe(flow);
 });
 
 test("an assigned derived value is judged with the final name, and the place follows a derived name (FDR-233, ER-12)", () => {

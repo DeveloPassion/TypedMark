@@ -20,6 +20,7 @@ const FORMS: ReadonlyArray<readonly [command: string, syntax: string]> = [
     "update",
     "<collection> --from <old-system> --to <new-system> --schemas <directory> [--source <other-system>]... [--keep <file>]... [--take <file>]... [--replace <file=reviewed-file>]... [--drop <type.field>]... [--value <type.field=yaml>]... [--write]",
   ],
+  ["adopt", "<folder> --system <system>... --name <collection-name> --description <text> --schemas <directory> [--starters] [--write]"],
   // It reads no system, so an option of the plan beside it is a mistake. A caller can give the schemas to every command.
   ["update", "<collection> --recover [--schemas <directory>]"],
   [

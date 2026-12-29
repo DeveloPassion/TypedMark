@@ -177,3 +177,14 @@ describe("note-folder moves (ER-16 to ER-18)", () => {
     expect(plan.carried).toEqual([]);
   });
 });
+
+test("a re-typing names the files that stay in the folder that the note leaves (ER-18)", () => {
+  const root = collection(
+    { area: { storage: required }, project: { storage: optional }, page: { storage: { folder_pattern: "Pages" } } },
+    { "Areas/House/House.md": { note_type: "area" } },
+  );
+  writeFileSync(join(root, "Areas/House/Plan.canvas"), "{}");
+  const plan = planRetype(root, schemaDirectory, "Areas/House/House.md", "page");
+  expect(plan.unresolved).toEqual([]);
+  expect(plan).toMatchObject({ targetPath: "Pages/House.md", leftBehind: ["Areas/House/Plan.canvas"] });
+});

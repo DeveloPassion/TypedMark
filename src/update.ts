@@ -22,7 +22,7 @@ import {
   type LeftOutTemplate,
   type Source,
 } from "./compose";
-import { applyEdit, EditError, editFrontmatter, exactFrontmatter, hasFrontmatter, planEdit, renameFrontmatterKey, type EditIssue } from "./edits";
+import { applyEdit, EditError, editFrontmatter, exactFrontmatter, planEdit, renameFrontmatterKey, setNoteField, type EditIssue } from "./edits";
 import { parseExpansions } from "./expansion-markers";
 import { classifyConversion, isMapping, validateManagedFieldConstraints, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
@@ -1110,12 +1110,6 @@ function mergeConfiguration(
   return changes;
 }
 
-/** Set or remove one frontmatter field of a note. A note typed by its path can have no frontmatter yet. */
-export function setNoteField(content: string, field: string, value: unknown, order: string[]): string {
-  const eol = /\r\n|\r|\n/u.exec(content)?.[0] ?? "\n";
-  const text = hasFrontmatter(content) ? content : content.replace(/^(\uFEFF?)/u, `$1---${eol}---${eol}`);
-  return editFrontmatter(text, { [field]: value }, order);
-}
 /** The tags of a note with the newly mandatory ones at the end; undefined when none is missing. `source` is the schema it had before, if any. */
 export function withMandatoryTags(
   note: ManagedNote,

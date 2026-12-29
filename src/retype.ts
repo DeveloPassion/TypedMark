@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parseDocument, stringify } from "yaml";
 import { InputError, messageOf } from "./errors";
-import { addedFindings } from "./added-findings";
+import { affectedNotes, notAccepted, type AffectedNote } from "./affected-notes";
 import { configurationIssues, noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { holdsItself } from "./cycles";
 import { markerArchived } from "./archive-markers";
@@ -12,6 +12,7 @@ import { applyEdit, blockedTargets, frontmatterDocument, planEdit, type EditPlan
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { inexactDecimal } from "./exact-integers";
 import { exactData } from "./exact-reading";
+import { BLOCK_INFO, mappingMessage, planOwnType } from "./first-type";
 import { digest, interruption } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
 import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
@@ -19,7 +20,6 @@ import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, 
 import { deepYaml } from "./nesting";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./storage";
-import type { Severity, ValidationResult } from "./types";
 import { sameData } from "./canonical";
 import { readCollectionModel, reusing, validatedModel, type Reuse } from "./validator";
 import { isWork } from "./work-folder";
@@ -38,8 +38,8 @@ import {
 } from "./writer-values";
 import type { MaterializationRuntime } from "./materialization";
 
+export type { AffectedNote };
 type Data = Record<string, unknown>;
-const BLOCK_INFO = "typedmark-preserved";
 
 export interface PreservedSection {
   heading: string;
@@ -64,20 +64,10 @@ export interface RetypeOptions {
   /** The clock of the write. */
   runtime?: MaterializationRuntime;
 }
-/** What a re-typing changes for the worse on another note: a new finding, or a link that its field no longer admits. */
-export interface AffectedNote {
-  /** The path before the re-typing. */
-  path: string;
-  severity: Severity;
-  /** Whether the plan stops until this is accepted: an error, or a lost link. */
-  stops: boolean;
-  rule: string;
-  field?: string;
-  message: string;
-}
 export interface RetypePlan {
   path: string;
   targetPath: string;
+  /** The type that the note has. Empty for a note without one. */
   from: string;
   to: string;
   carried: string[];
@@ -87,6 +77,8 @@ export interface RetypePlan {
   restoredSections: string[];
   addedTags: string[];
   addedHeadings: string[];
+  /** Fields that the type does not declare, and that stay, when the note gets its first type or keeps its type. */
+  undeclared: string[];
   unresolved: RetypeIssue[];
   /** Notes that move with a path change, the re-typed note first (RT-9, ER-13). */
   moves: Array<{ from: string; to: string }>;
@@ -101,6 +93,10 @@ export interface RetypePlan {
   notEvaluated: EditPlan["notEvaluated"];
   /** Links of `note_field` expansions that do not keep their note. */
   retargeted: EditPlan["retargeted"];
+  /** Links added and removed on the other side of inverse fields, when the note gets its first type or keeps its type. */
+  inverse: EditPlan["inverse"];
+  /** Files that stay in the folder that the note leaves (ER-18). */
+  leftBehind: string[];
   /** The note as it would be written; absent when the plan cannot be applied. */
   content?: string;
   /** What gets worse on other notes. Each error needs a decision: change that note first, or accept it. */
@@ -111,7 +107,8 @@ export interface RetypePlan {
 
 /**
  * Plan converting one managed note to another concrete type without losing
- * information (Note Re-typing, RT-1..RT-20). The plan is validated on a staged
+ * information (Note Re-typing, RT-1..RT-20). A note without a type gets its first one, and
+ * a note that has the type already gets what is missing: see `planOwnType`. The plan is validated on a staged
  * copy of the collection; nothing is written here.
  */
 export function planRetype(
@@ -142,6 +139,7 @@ export function planRetype(
     restoredSections: [],
     addedTags: [],
     addedHeadings: [],
+    undeclared: [],
     unresolved: [],
     moves: [],
     rewrites: [],
@@ -150,6 +148,8 @@ export function planRetype(
     refreshed: [],
     notEvaluated: [],
     retargeted: [],
+    inverse: [],
+    leftBehind: [],
     affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
@@ -161,15 +161,14 @@ export function planRetype(
   plan.unresolved.push(...configurationIssues(model, "RT-1"));
   if (plan.unresolved.length) return plan;
   const target = model.schemas.get(to);
+  const typable = target && !target.abstract && !model.schemaIssues?.has(to);
+  if (typable && (note ? note.noteType === to : model.documents.some((document) => document.path === path)))
+    return planOwnType({ collectionRoot, schemaDirectory, before: model, state: withNotesOf(seen, model), reuse: shared }, plan, options);
   const { values: given, unclear } = givenValues(options.values, target && noteFieldDefinitions(target));
   plan.unresolved.push(...cycleIssues(given), ...unclearIssues(unclear, model, to));
-  if (!note) unresolved("RT-1", `${notePath} is not a managed note`);
-  if (!target || target.abstract || model.schemaIssues?.has(to)) unresolved("RT-1", `${to} is not a valid concrete note type`);
+  if (!model.documents.some((document) => document.path === path)) unresolved("RT-1", `${notePath} is not a note of the collection`);
+  if (!typable) unresolved("RT-1", `${to} is not a valid concrete note type`);
   if (!note || !target || plan.unresolved.length) return plan;
-  if (note.noteType === to) {
-    unresolved("RT-1", `${notePath} already has type ${to}`);
-    return plan;
-  }
 
   const timezone = String(model.config.timezone ?? "UTC");
   const vocabularies = model.config.vocabularies;
@@ -446,33 +445,23 @@ function stageAndValidate(
     // The copy had the converted note already; the collection still has the note as it was.
     edit.read.set(plan.path, read!);
     edit.state = state;
-    const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted } = edit;
-    Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted });
-    const validate = (collectionRoot: string) => validatedModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, reuse).report.results;
-    const results = validate(stage);
+    const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind } = edit;
+    Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind });
+    const validate = (collectionRoot: string) => validatedModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, reuse);
+    const after = validate(stage);
+    const type = after.notes.find(({ path }) => path === plan.targetPath)?.noteType;
+    // Without this look, a note could lose its type when the mappings of the collection do not read `note_type`.
+    if (type !== plan.to && !after.associationIssue) unresolved(type ? "CM-73" : "CM-72", mappingMessage(plan.targetPath, plan.to, type));
+    const { results } = after.report;
     for (const { path, severity, rule_id, code, message } of results)
       if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);
-    const others = results.filter(({ path, severity }) => path !== plan.targetPath && severity !== "info");
-    if (others.length) plan.affected = addedFindings(validate(root), others, plan.moves).map(affected);
+    plan.affected = affectedNotes(() => validate(root).report.results, results, plan.targetPath, plan.moves);
     plan.affected.push(...lostLinks(before, plan));
-    const accepted = new Set(accept.map((path) => path.normalize("NFC")));
-    for (const { path, stops, rule, field, message } of plan.affected)
-      if (stops && !accepted.has(path.normalize("NFC")))
-        unresolved(rule, `${path}${field ? `, ${field}` : ""}: ${message}. Correct this first, or accept it for ${path}`);
+    for (const { rule, message } of notAccepted(plan.affected, accept)) unresolved(rule, message);
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
 }
-
-/** An expansion that is out of date is text to generate again, not a note that breaks. */
-const affected = ({ path, severity, rule_id, field, code, message }: ValidationResult): AffectedNote => ({
-  path,
-  severity,
-  stops: severity === "error" && code !== "expansion_drift",
-  rule: rule_id,
-  ...(field === undefined ? {} : { field }),
-  message: `${code}: ${message}`,
-});
 
 /** Names in other notes that reach the note now, in fields that do not admit its new type (FDR-163). A path still reaches it. */
 function lostLinks(model: CollectionModel, plan: RetypePlan): AffectedNote[] {

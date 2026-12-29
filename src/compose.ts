@@ -30,6 +30,8 @@ export interface ComposeInput {
   collectionName: string;
   description: string;
   schemaDirectory: string;
+  /** One system is enough, for a folder that becomes a collection. */
+  alone?: boolean;
 }
 export interface Collision {
   /** A governed file, a `typedmark.md#key` entry, or a scaffold note. */
@@ -98,7 +100,7 @@ export async function composeSystems(input: ComposeInput): Promise<CompositionRe
   };
   const targetRoot = resolve(input.targetRoot);
   const roots = input.sourceRoots.map((root) => resolve(root));
-  if (roots.length < 2) unresolved("SCE-55", "A composition needs at least two sources");
+  if (roots.length < (input.alone ? 1 : 2)) unresolved("SCE-55", "A composition needs at least two sources");
   for (const root of roots) if (!existsSync(join(root, "typedmark.md"))) unresolved("SCE-50", `${root} is not a system: it has no typedmark.md`);
   stop();
   checkTarget(targetRoot, roots);

@@ -21,6 +21,7 @@ import { interruption, recoverFiles } from "./journal";
 import { applyUpdate, planUpdate } from "./update";
 import { applyUpgrade, planUpgrade } from "./upgrade";
 import { planAddition } from "./add-system";
+import { applyAdoption, planAdoption } from "./adopt";
 import { findingsOfEdit } from "./added-findings";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { exportCollectionEffectiveSchema } from "./effective-schema";
@@ -156,6 +157,21 @@ async function main(): Promise<void> {
     const { files: contents, removed, state, ...summary } = plan;
     console.log(json({ ...summary, files: contents.map((file) => file.path), removed: removed.map((file) => file.path), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
+  } else if (command === "adopt") {
+    // Dry run unless --write. Only new files are written, so what the notes do not meet yet does not stop it.
+    const plan = await planAdoption({
+      folder: folderAt(target),
+      systemRoots: all("--system").map(collectionAt),
+      collectionName: needed("--name"),
+      description: needed("--description"),
+      schemaDirectory: schemas(),
+      starters: has("--starters"),
+    });
+    const write = has("--write") && !plan.unresolved.length;
+    if (write) applyAdoption(resolve(target), plan);
+    const { files, removed, state, ...summary } = plan;
+    console.log(json({ ...summary, files: files.map((file) => file.path), written: write }));
+    process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "add") {
     // Dry run unless --write, as for update; an interrupted write is put back with update --recover.
     const plan = planAddition({
@@ -192,8 +208,8 @@ async function main(): Promise<void> {
   } else if (command === "suggest-types") {
     // Advice only (#119); --write stores note_type for high-confidence suggestions that then validate.
     const suggestions = suggestTypes(collectionAt(target), schemas());
-    const typed = has("--write") ? applySuggestions(resolve(target), resolve(needed("--schemas")), suggestions) : [];
-    console.log(json({ suggestions, applied: typed }));
+    const written = has("--write") ? applySuggestions(resolve(target), schemas(), suggestions) : { applied: [] };
+    console.log(json({ suggestions, ...written }));
   } else if (command === "view") {
     // Read-only: evaluates and arranges one saved view, as text or as the JSON presentation.
     const language = languageTag();
@@ -213,7 +229,8 @@ async function main(): Promise<void> {
     }
     const plan = planRetype(collectionAt(target), schemas(), first, needed("--to"), { map, values: valuesByType("--set"), accept: paths("--accept") });
     const { content, edit, ...summary } = plan;
-    const write = has("--write") && !plan.unresolved.length;
+    // A note that has all that its type asks for is no change.
+    const write = has("--write") && !plan.unresolved.length && plan.edit!.files.length > 0;
     if (write) applyRetype(resolve(target), plan);
     console.log(json({ ...summary, written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;

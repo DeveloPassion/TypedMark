@@ -1,0 +1,194 @@
+import { afterEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { applyRetype, planRetype, type RetypeOptions } from "../src/retype";
+import { validateCollection } from "../src/validator";
+
+const roots: string[] = [];
+const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const TYPES: Record<string, string> = {
+  meeting: `storage: {folder_pattern: Meetings, note_name_pattern: "{title}"}
+mandatory_tags: [type/meeting]
+frontmatter:
+  updated_at: {type: datetime, nullable: true}
+  held_on: {type: date, nullable: false}
+  kind: {type: text, const_value: call, nullable: true}
+  actions: {type: list, items: {type: link, format: note_link, targets: [action]}, default_value: [], relationship_kind: contains, inverse: meeting}
+headings: {required_h2: [Agenda, Decisions], optional_h2: [Notes]}`,
+  action: `storage: {folder_pattern: Actions, note_name_pattern: "{title}"}
+frontmatter:
+  status: {type: text, allowed_values: [open, done], nullable: false, default_value: open}
+  meeting: {type: link, format: note_link, targets: [meeting], nullable: true, default_value: null, relationship_kind: belongs_to, inverse: actions}
+headings: {optional_h2: [Notes], allow_other_h2: false}`,
+  page: `storage: {folder_pattern: Pages, note_name_pattern: "{title}"}
+headings: {require_h1_title: true}`,
+};
+const RELATIONS: Record<string, string> = {
+  meeting: "relationships: {belongs_to: {allowed_note_types: {}}, related_to: {allowed_note_types: {}}, contains: {allowed_note_types: {action: {}}}}",
+  action: "relationships: {belongs_to: {allowed_note_types: {meeting: {max: 1}}}, related_to: {allowed_note_types: {}}}",
+};
+
+function collection(notes: Record<string, string>, config = "") {
+  const root = mkdtempSync(join(tmpdir(), "typedmark-first-"));
+  roots.push(root);
+  const files: Record<string, string> = {
+    "typedmark.md": `---\nspecification_version: 0.4.0\nname: first\ndescription: First types.\n${config}---\n`,
+    ...Object.fromEntries(
+      Object.entries(TYPES).map(([name, body]) => [
+        `.typedmark/schemas/${name}.md`,
+        `---\nspecification_version: 0.4.0\ndescription: ${name}.\n${RELATIONS[name] ? `${RELATIONS[name]}\n` : ""}${body}\n---\n`,
+      ]),
+    ),
+    ...notes,
+  };
+  for (const [path, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), source);
+  }
+  return root;
+}
+const plan = (root: string, path: string, to: string, options: RetypeOptions = {}) => planRetype(root, schemaDirectory, path, to, options);
+const text = (root: string, path: string) => readFileSync(join(root, path), "utf8");
+const errors = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.filter(({ severity }) => severity === "error");
+
+test("a note without a type gets its first one, and keeps its own text", () => {
+  const note =
+    '---\n# From my old tool\nheld_on: "2026-11-02"   # a Monday\nproject: Launch\n---\r\n\r\nIntro.\n\n## Decisions\n\nGo.\n\n## Loose ends\n\nOne.\n';
+  const root = collection({ "Inbox/Kickoff.md": note, "Diary.md": "See [[Inbox/Kickoff|the start]] and [k](Inbox/Kickoff.md).\n" });
+  const first = plan(root, "Inbox/Kickoff.md", "meeting");
+  expect(first.unresolved).toEqual([]);
+  expect(first).toMatchObject({ from: "", to: "meeting", targetPath: "Meetings/Kickoff.md", addedTags: ["type/meeting"], addedHeadings: ["Agenda"] });
+  expect(first).toMatchObject({ carried: ["held_on"], undeclared: ["project"], preservedFields: [], preservedSections: [] });
+  // A preview writes nothing.
+  expect(text(root, "Inbox/Kickoff.md")).toBe(note);
+  applyRetype(root, first);
+  const written = text(root, "Meetings/Kickoff.md");
+  expect(written).toContain('# From my old tool\nheld_on: "2026-11-02"   # a Monday\n');
+  expect(written).toContain("project: Launch\n");
+  expect(written).toContain("Intro.\n\n## Agenda");
+  expect(written.indexOf("## Agenda")).toBeLessThan(written.indexOf("## Decisions"));
+  expect(written).toEndWith("## Decisions\n\nGo.\n\n## Loose ends\n\nOne.\n");
+  expect(existsSync(join(root, "Inbox/Kickoff.md"))).toBe(false);
+  expect(text(root, "Diary.md")).toBe("See [[Meetings/Kickoff|the start]] and [k](Meetings/Kickoff.md).\n");
+  expect(errors(root)).toEqual([]);
+});
+
+test("a note without frontmatter gets some, behind its byte-order mark", () => {
+  const root = collection({ "Ideas.md": "\uFEFFJust text.\r\n" });
+  const first = plan(root, "Ideas.md", "page");
+  applyRetype(root, first);
+  expect(text(root, "Pages/Ideas.md")).toBe("\uFEFF---\r\nnote_type: page\r\n---\r\n# Ideas\r\n\r\nJust text.\r\n");
+  expect(errors(root)).toEqual([]);
+});
+
+test("nothing is written while the note would not conform, and the answer says what it needs", () => {
+  const root = collection({ "Kickoff.md": "Text.\n", "Todo.md": "---\nstatus: later\n---\n\n## Private\n\nX\n" });
+  const needs = plan(root, "Kickoff.md", "meeting");
+  expect(needs.unresolved.map(({ message }) => message).join("\n")).toContain("held_on");
+  expect(needs.edit).toBeUndefined();
+  expect(() => applyRetype(root, needs)).toThrow();
+  const wrong = plan(root, "Todo.md", "action")
+    .unresolved.map(({ message }) => message)
+    .join("\n");
+  expect(wrong).toContain("status");
+  expect(wrong).toContain("Private");
+  expect(plan(root, "Kickoff.md", "meeting", { values: { held_on: "2026-11-02" } }).unresolved).toEqual([]);
+});
+
+test("a field of the note can become another one", () => {
+  const root = collection({ "Kickoff.md": "---\ndate: 2026-11-02\nnote: x\n---\n" });
+  const first = plan(root, "Kickoff.md", "meeting", { map: { date: "held_on" } });
+  expect(first.carried).toEqual(["date -> held_on"]);
+  applyRetype(root, first);
+  expect(text(root, "Meetings/Kickoff.md")).toMatch(/held_on: 2026-11-02\n/u);
+  expect(text(root, "Meetings/Kickoff.md")).not.toMatch(/^date:/mu);
+  const refused = (map: Record<string, string>, values = {}) => {
+    const other = collection({ "Kickoff.md": "---\ndate: 2026-11-02\nheld_on: 2026-11-03\n---\n" });
+    return plan(other, "Kickoff.md", "meeting", { map, values }).unresolved.map(({ rule }) => rule);
+  };
+  expect(refused({ day: "held_on" })).toEqual(["RT-2"]);
+  expect(refused({ date: "nowhere" })).toEqual(["RT-2"]);
+  expect(refused({ date: "held_on" })).toEqual(["RT-2"]);
+  expect(refused({ date: "held_on" }, { held_on: "2026-11-04" })).toEqual(["RT-2"]);
+});
+
+test("a note comes in line with the type that it has, and a second time changes nothing", () => {
+  const note = "---\nnote_type: meeting\nheld_on: 2026-11-02\nupdated_at: 2020-01-01T00:00:00Z\nkind: visit\ntags: [work]\n---\n\n## Decisions\n\nGo.\n";
+  const root = collection({ "Inbox/Kickoff.md": note });
+  const own = plan(root, "Inbox/Kickoff.md", "meeting");
+  expect(own.unresolved).toEqual([]);
+  expect(own).toMatchObject({
+    from: "meeting",
+    targetPath: "Meetings/Kickoff.md",
+    addedTags: ["type/meeting"],
+    addedHeadings: ["Agenda"],
+    completed: ["updated_at"],
+  });
+  applyRetype(root, own);
+  const written = text(root, "Meetings/Kickoff.md");
+  expect(written).toContain("kind: call\n");
+  expect(written).not.toContain("2020-01-01");
+  expect(errors(root)).toEqual([]);
+  const again = plan(root, "Meetings/Kickoff.md", "meeting");
+  expect(again.unresolved).toEqual([]);
+  expect(again.edit!.files).toEqual([]);
+  expect(again).toMatchObject({ completed: [], addedTags: [], addedHeadings: [], moves: [] });
+});
+
+test("the headings go above a preservation block", () => {
+  const block = "```typedmark-preserved\n- from: action\n  fields:\n    status: done\n```\n";
+  const root = collection({ "Meetings/K.md": `---\nnote_type: meeting\nheld_on: 2026-11-02\ntags: [type/meeting]\n---\n\n## Agenda\n\nA\n\n${block}` });
+  applyRetype(root, plan(root, "Meetings/K.md", "meeting"));
+  expect(text(root, "Meetings/K.md")).toEndWith(`## Agenda\n\nA\n\n## Decisions\n\n${block}`);
+});
+
+test("the other side of its links follows, in both directions", () => {
+  const root = collection({
+    "Meetings/Kickoff.md":
+      "---\nnote_type: meeting\nheld_on: 2026-11-02\ntags: [type/meeting]\nactions:\n  - '[[Book a room]]'\n---\n\n## Agenda\n\n## Decisions\n",
+    "Meetings/Review.md": "---\nnote_type: meeting\nheld_on: 2026-11-03\ntags: [type/meeting]\n---\n\n## Agenda\n\n## Decisions\n",
+    "Book a room.md": "Soon.\n",
+    "Send the offer.md": '---\nmeeting: "[[Review]]"\n---\n',
+  });
+  applyRetype(root, plan(root, "Book a room.md", "action"));
+  expect(text(root, "Actions/Book a room.md")).toContain('meeting: "[[Kickoff]]"');
+  const second = plan(root, "Send the offer.md", "action");
+  expect(second.inverse).toEqual([{ path: "Meetings/Review.md", field: "actions", added: ["[[Send the offer]]"], removed: [] }]);
+  applyRetype(root, second);
+  expect(text(root, "Meetings/Review.md")).toContain("[[Send the offer]]");
+  expect(validateCollection({ collectionRoot: root, schemaDirectory }).results.filter(({ code }) => code === "inverse_mismatch")).toEqual([]);
+});
+
+test("a type that comes from the folder is stored only when the note leaves the folder", () => {
+  const config =
+    "note_type_mappings:\n  - {kind: frontmatter_field, field: note_type}\n  - {kind: folder, folder: Meetings/, note_type: meeting}\n  - {kind: folder, folder: Old/, note_type: meeting}\n";
+  const root = collection({ "Meetings/A.md": "---\nheld_on: 2026-11-02\n---\n", "Old/B.md": "---\nheld_on: 2026-11-02\n---\n" }, config);
+  applyRetype(root, plan(root, "Meetings/A.md", "meeting"));
+  expect(text(root, "Meetings/A.md")).not.toContain("note_type");
+  applyRetype(root, plan(root, "Old/B.md", "meeting"));
+  expect(text(root, "Meetings/B.md")).not.toContain("note_type");
+  expect(errors(root)).toEqual([]);
+});
+
+test("a taken place, a broken note, and a mapping that gives another type stop the plan", () => {
+  const root = collection({
+    "Pages/A.md": "---\nnote_type: page\n---\n# A\n",
+    "A.md": "Text.\n",
+    "Broken.md": "---\na: [\n---\n",
+    "Folder/C.md": "Text.\n",
+  });
+  expect(plan(root, "A.md", "page").unresolved).toMatchObject([{ rule: "ER-14" }]);
+  expect(plan(root, "Broken.md", "page").unresolved).toMatchObject([{ rule: "ER-1" }]);
+  expect(plan(root, "Missing.md", "page").unresolved).toMatchObject([{ rule: "RT-1" }]);
+  writeFileSync(
+    join(root, "typedmark.md"),
+    text(root, "typedmark.md").replace("description:", "note_type_mappings: [{kind: folder, folder: Folder/, note_type: action}]\ndescription:"),
+  );
+  expect(plan(root, "Folder/C.md", "page").unresolved).toMatchObject([{ rule: "CM-72" }]);
+  expect(plan(root, "A.md", "meeting", { values: { held_on: "2026-11-02" } }).unresolved).toMatchObject([{ rule: "CM-72" }]);
+});

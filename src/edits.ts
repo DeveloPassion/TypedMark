@@ -155,7 +155,7 @@ export function locate(text: string): { split: SplitNote; lines: Array<{ text: s
 }
 
 /** Where the body of a note starts in its text, also when its frontmatter cannot be read. */
-const bodyStart = (text: string): number => {
+export const bodyStart = (text: string): number => {
   const split = locate(text)?.split;
   return split ? text.length - split.body.length : text.startsWith("\uFEFF") ? 1 : 0;
 };
@@ -361,6 +361,13 @@ export function editNestedScalar(text: string, path: readonly string[], value: u
   return joinNote(split);
 }
 
+/** Set or remove one frontmatter field of a note that can have no frontmatter yet. */
+export function setNoteField(content: string, field: string, value: unknown, order: string[]): string {
+  const eol = /\r\n|\r|\n/u.exec(content)?.[0] ?? "\n";
+  const text = hasFrontmatter(content) ? content : content.replace(/^(\uFEFF?)/u, `$1---${eol}---${eol}`);
+  return editFrontmatter(text, { [field]: value }, order);
+}
+
 /** Rename one top-level key in place: its value, comments, and position stay as they were (ME-5). */
 export function renameFrontmatterKey(text: string, from: string, to: string): string {
   const split = splitNote(text);
@@ -421,6 +428,7 @@ export interface EditRequest {
   /** The collection before the note got the type that it has now. The links of the other notes keep the notes that they reach there (ER-10). */
   before?: CollectionModel;
   created?: CreatedNote;
+  typed?: TypedNote;
   /** The clock of the write. */
   runtime?: MaterializationRuntime;
 }
@@ -444,6 +452,25 @@ export interface CreatedNote {
   /** The collection with the note. */
   model: CollectionModel;
   fill: ExpansionFill;
+}
+
+/** A note that gets its first type, or that is brought in line with the type that it has. The plan files it, completes it, and writes it. */
+export interface TypedNote {
+  /** Its text with the type and the headings. The other values are in `set`. */
+  content: string;
+  /** The digest of the file as it is. */
+  read: string;
+  /** Whether `content` is another text than the one of the file. */
+  changed: boolean;
+  /** Whether a derived value is out of date, although nothing that it reads changes. */
+  stale: boolean;
+  /** Whether it has no type yet, so that each of its links in a field with `inverse` is new. */
+  first: boolean;
+  /** The collection as it is. The links of the other notes keep the notes that they reach there (ER-10). */
+  before: CollectionModel;
+  state: CollectionState;
+  /** The collection with `content`. */
+  model: CollectionModel;
 }
 
 const stem = (path: string) => path.replace(/\.md$/u, "");
@@ -720,7 +747,7 @@ const decidingFields = ({ note_type_mappings: mappings }: Data): string[] => [
 ];
 
 /** The tags that every note of a type must have (MN-125). */
-const mandatoryTags = ({ config, schemas }: CollectionModel, type: string): string[] => [
+export const mandatoryTags = ({ config, schemas }: CollectionModel, type: string): string[] => [
   ...((config.mandatory_tags as string[] | undefined) ?? []),
   ...((schemas.get(type)?.mandatory_tags as string[] | undefined) ?? []),
 ];
@@ -762,8 +789,15 @@ function typedValues(model: CollectionModel, note: ManagedNote | undefined, { se
  * (ER-7 to ER-14). Nothing is written; `files` is empty when anything is unresolved.
  */
 export function planEdit(collectionRoot: string, schemaDirectory: string, asked: EditRequest, reuse: Reuse = {}): EditPlan {
-  return planChange(collectionToChange(collectionRoot, schemaDirectory, reuse, asked.created), asked).plan;
+  return planChange(collectionToChange(collectionRoot, schemaDirectory, reuse, asked.created ?? asked.typed), asked).plan;
 }
+
+/** The collection as if a note was not there, so that the links to it count as new when it gets its first type. */
+const withoutNote = (model: CollectionModel, path: string): CollectionModel => ({
+  ...model,
+  documents: model.documents.filter((document) => document.path !== path),
+  notes: model.notes.filter((managed) => managed.path !== path),
+});
 
 /** What a plan reads once, also when it is made in several tries. */
 interface CollectionToChange {
@@ -781,20 +815,20 @@ interface CollectionToChange {
 }
 type BodyLinks = ReturnType<typeof bodyLinksOf>["links"];
 
-function collectionToChange(collectionRoot: string, schemaDirectory: string, reuse: Reuse, created?: CreatedNote): CollectionToChange {
+function collectionToChange(collectionRoot: string, schemaDirectory: string, reuse: Reuse, given?: CreatedNote | TypedNote): CollectionToChange {
   // Half of an interrupted write is no state to plan on.
   const interrupted = interruption(collectionRoot);
   // Before the model, so that a change during the reading is one after the plan.
-  const seen = created?.state ?? collectionState(collectionRoot, { notes: false });
+  const seen = given?.state ?? collectionState(collectionRoot, { notes: false });
   const kept = reusing(schemaDirectory, reuse);
-  const model = created?.model ?? readCollectionModel({ collectionRoot, schemaDirectory }, kept);
+  const model = given?.model ?? readCollectionModel({ collectionRoot, schemaDirectory }, kept);
   return {
     collectionRoot,
     schemaDirectory,
     kept,
     interrupted,
     model,
-    state: created?.state ?? withNotesOf(seen, model),
+    state: given?.state ?? withNotesOf(seen, model),
     disk: namesOnDisk(collectionRoot),
     caseless: ignoresCase(collectionRoot),
     texts: new Map(),
@@ -815,12 +849,12 @@ export function planRepairs(
 /** One try of a plan. With `repairs`, many notes change, and `path` is empty. */
 function planChange(collection: CollectionToChange, asked: EditRequest & { repairs?: ReadonlyMap<string, NoteRepair> }): Tried<EditPlan> {
   const { collectionRoot, schemaDirectory, kept, interrupted, model, disk, caseless } = collection;
-  const { created } = asked;
+  const { created, typed } = asked;
   // The model has normalized paths, and a caller can take a name from the disk.
   const path = logicalPath(asked.path);
   const note = model.notes.find((candidate) => candidate.path === path);
   const given = typedValues(model, note, asked);
-  const request = { ...asked, path, renameTo: asked.renameTo && logicalPath(asked.renameTo), set: given.values };
+  const request = { ...asked, before: typed?.before ?? asked.before, path, renameTo: asked.renameTo && logicalPath(asked.renameTo), set: given.values };
   const earlier = created?.before ?? model;
   const plan: EditPlan = {
     moves: [],
@@ -840,7 +874,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     leftBehind: [],
     unresolved: [],
   };
-  plan.before = earlier.report.results;
+  plan.before = (typed?.before ?? earlier).report.results;
   if (given.noEffect.length) plan.noEffect = given.noEffect;
   const issues: Issue[] = [];
   const none = () => [];
@@ -971,12 +1005,13 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   };
   const changesNote = Object.keys(set).length > 0;
   // An assignment that changes nothing can still repair the other side (ER-20).
-  if (note) inverse = planInverse(model, note, request.set, valuesOf(note), created?.before);
+  const without = typed?.first ? withoutNote(typed.before, path) : created?.before;
+  if (note) inverse = planInverse(model, note, request.set, valuesOf(note), without);
   for (const issue of inverse?.issues ?? []) unresolved(issue.rule, issue.message);
   // A re-typing completes its note itself, and moves for a new release change no value.
-  const completes = !request.before && !request.alsoRename;
+  const completes = !asked.before && !request.alsoRename;
   const renamed = completes && request.renameTo !== undefined && request.renameTo !== request.path;
-  const writtenNotes = new Set([...(note && (changesNote || renamed) ? [request.path] : []), ...(inverse?.changes.keys() ?? []), ...repairs.keys()]);
+  const writtenNotes = new Set([...(note && (changesNote || renamed || typed) ? [request.path] : []), ...(inverse?.changes.keys() ?? []), ...repairs.keys()]);
   const completeAll = () => {
     for (const path of writtenNotes) complete(noteAt(path)!, path === request.path ? request.renameTo : undefined);
   };
@@ -1025,7 +1060,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     return old !== next || (!!next && storageFields(next).some((field) => !sameData(managed.values[field] ?? null, values[field] ?? null)));
   };
   // A note that is in a wrong place already stays there when the change has nothing to do with its place (ER-12).
-  const placed = editedInPlace && (conformed.get(note.path) === true || readsChange(note));
+  const placed = note !== undefined && (typed !== undefined || (editedInPlace && (conformed.get(note.path) === true || readsChange(note))));
   if (placed) {
     const target = refiled(note, valuesOf(note));
     if (target !== undefined && target !== note.path) {
@@ -1084,8 +1119,10 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       const oldFolder = posix.dirname(from),
         newFolder = posix.dirname(to);
       if (!managed || oldFolder === newFolder || oldFolder === ".") continue;
-      const own = ownFolder(managed, managed.values, from);
-      if (!own && !inFolderOfItsOwn(managed)) continue;
+      // The folder of a re-typed note is its own by the type that the note had.
+      const source = (from === request.path && request.before?.notes.find((other) => other.path === from)) || managed;
+      const own = ownFolder(source, source.values, from);
+      if (!own && !inFolderOfItsOwn(source)) continue;
       leftFolders.add(oldFolder);
       const carries = own && !request.onlyNote && ownFolder(managed, valuesOf(managed), to);
       for (const path of everyFile) {
@@ -1234,17 +1271,24 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       writtenNotes.delete(path);
       completions.delete(path);
     }
+  // The same for a note that has all that its type asks for.
+  if (typed && !typed.changed && !typed.stale && !moves.has(path) && !changesNote && !inverse?.changes.has(path)) {
+    writtenNotes.delete(path);
+    completions.delete(path);
+  }
 
   // A title that comes from the name changes with the path, and so does what is derived from it.
   if (!request.alsoRename)
     for (const path of new Set([...writtenNotes, ...plan.moves.map(({ from }) => from)])) {
       const managed = noteAt(path);
-      if (!managed || (request.before && path === request.path)) continue;
+      if (!managed || (asked.before && path === request.path)) continue;
       if (!writtenNotes.has(path)) {
-        // A note that only follows another one is written when a derived value reads its new name.
-        if (!Object.values(managed.fields).some(isDerived)) continue;
-        const [old, next] = [path, mapped(path)].map((place) => derivedResults(managed.fields, readable(managed, place), timezone));
-        if (sameData(old, next)) continue;
+        // A note that only follows another one moves too, so it gets the time of the move (MN-303). A derived value changes when it reads the new name.
+        const reads = Object.values(managed.fields).some(isDerived);
+        const [old, next] = reads ? [path, mapped(path)].map((place) => derivedResults(managed.fields, readable(managed, place), timezone)) : [];
+        complete(managed, mapped(path));
+        if (sameData(old, next)) completions.get(path)!.derived = {};
+        continue;
       }
       complete(managed, mapped(path));
     }
@@ -1288,7 +1332,11 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const isNew = created !== undefined && candidate.path === request.path;
     let file = collection.texts.get(candidate.path);
     if (!file) {
-      const bytes = isNew ? Buffer.from(created.content) : readFileSync(join(collectionRoot, disk.of(candidate.path)));
+      const bytes = isNew
+        ? Buffer.from(created.content)
+        : typed && candidate.path === request.path
+          ? Buffer.from(typed.content)
+          : readFileSync(join(collectionRoot, disk.of(candidate.path)));
       collection.texts.set(candidate.path, (file = { bytes, text: bytes.toString("utf8"), same: candidate.digest === digest(bytes) }));
     }
     const { bytes, text } = file;
@@ -1456,33 +1504,39 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (next !== link.source.raw) rewrittenBody = rewrittenBody.slice(0, link.source.start) + next + rewrittenBody.slice(link.source.end);
     }
     let content = text;
+    let onlyTimes = false;
     if (Object.keys(changes).length) {
       const order = Object.keys(note && candidate.path === request.path ? note.fields : (managedNote?.fields ?? {}));
       try {
         content = editFrontmatter(text, changes, order);
       } catch (error) {
         if (!(error instanceof EditError)) throw error;
-        unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`, {
-          path: candidate.path,
-          causes: () => (assigns || !frontCauses ? writers(candidate.path) : frontCauses()),
-        });
+        // A note that only moves along can do so with its old time, when its frontmatter cannot be edited.
+        onlyTimes = !writtenNotes.has(candidate.path) && Object.keys(changes).every((key) => Object.hasOwn(completion?.times.fields ?? {}, key));
+        if (!onlyTimes)
+          unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`, {
+            path: candidate.path,
+            causes: () => (assigns || !frontCauses ? writers(candidate.path) : frontCauses()),
+          });
       }
     }
     const times = new Set(completion?.times.nested.map(({ path }) => path.join(".")));
+    const kept = onlyTimes ? Object.keys(completion!.times.fields) : [];
     for (const { path, value } of nested) {
       const next = editNestedScalar(content, path, value);
       if (next === undefined) times.delete(path.join("."));
       else content = next;
     }
-    const completed = [...Object.keys({ ...completion?.times.fields, ...completion?.derived }), ...times];
-    const old = nested.map(({ path }) => path.join(".")).filter((name) => !times.has(name));
+    const completed = [...Object.keys({ ...completion?.times.fields, ...completion?.derived }).filter((name) => !kept.includes(name)), ...times];
+    const old = [...kept, ...nested.map(({ path }) => path.join(".")).filter((name) => !times.has(name))];
     if (old.length) plan.notCompleted.push({ path: mapped(candidate.path), fields: old.sort() });
     if (completed.length) plan.completed.push({ path: mapped(candidate.path), fields: completed.sort() });
     if (rewrittenBody !== body) content = content.slice(0, content.length - body.length) + rewrittenBody;
     const target = mapped(candidate.path);
-    if (content !== text || target !== candidate.path || isNew) {
+    const retyped = typed && candidate.path === request.path ? typed : undefined;
+    if (content !== text || target !== candidate.path || isNew || retyped?.changed) {
       plan.files.push({ path: target, content });
-      if (!isNew) plan.read.set(candidate.path, digest(bytes));
+      if (!isNew) plan.read.set(candidate.path, retyped?.read ?? digest(bytes));
       if (!Buffer.from(text).equals(bytes))
         unresolved("ER-14", `${candidate.path} is not valid UTF-8, so its text cannot be written again`, {
           path: candidate.path,
@@ -1608,7 +1662,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const alike = field === undefined ? [] : changedIn(field).map(({ managed }) => managed.path);
     return [path, ...[path, ...reached, ...alike].flatMap((other) => movers(other)).map((cause) => cause.path), ...reached, ...alike];
   };
-  if ((judged || inverse?.changes.size) && !plan.unresolved.length) {
+  if ((judged || (inverse?.changes.size && !typed)) && !plan.unresolved.length) {
     const restored = !judged && note!.values.deleted === true;
     if (!plan.files.length) plan.after ??= model.report.results;
     if (created && plan.files.length === 1 && plan.files[0]!.content === created.content) plan.after ??= model.report.results;
@@ -1640,7 +1694,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
  */
 function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, collectionRoot: string, schemaDirectory: string, reuse: Reuse): void {
   // A re-typed note is in the model already, so its change is no file of the plan.
-  const changed = request.before ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
+  const changed = request.before && !request.typed ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
   const { created } = request;
   const follows = model.expansions?.some(({ mode, path, source }) => mode === "auto" || source.kind === "note_field" || (created && path === request.path));
   if (!(plan.files.length || plan.carried.length || changed.length) || !follows) return;

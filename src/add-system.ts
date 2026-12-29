@@ -21,7 +21,7 @@ import {
   type Source,
   type Unresolved,
 } from "./compose";
-import { editFrontmatter, exactFrontmatter, type EditIssue } from "./edits";
+import { editFrontmatter, exactFrontmatter, setNoteField, type EditIssue } from "./edits";
 import { messageOf } from "./errors";
 import { parseExpansions } from "./expansion-markers";
 import { isMapping, type FieldDefinition } from "./field-values";
@@ -43,7 +43,6 @@ import {
   editing,
   frontmatter,
   interpretable,
-  setNoteField,
   stageReader,
   tree,
   withMandatoryTags,
@@ -625,7 +624,7 @@ function checkAssociations(before: CollectionModel, after: CollectionModel, plan
 }
 
 /** A link of an existing note keeps its target: a new identifier or a new note can win over the old one. */
-function checkLinks(before: CollectionModel, after: CollectionModel, unresolved: Unresolved): void {
+export function checkLinks(before: CollectionModel, after: CollectionModel, unresolved: Unresolved): void {
   const target = ({ link, targets }: FieldLink, source: string, model: CollectionModel): string | undefined => {
     try {
       const resolution = resolveNoteLink(link, source, model, admittedBy(model, targets));

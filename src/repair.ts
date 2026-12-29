@@ -137,7 +137,7 @@ function scopeOf(model: CollectionModel, { note, type, rules = [], skip = [] }: 
 }
 
 /** Why a repair cannot do a fix. */
-function refusal(note: ManagedNote, fix: FixAction, bare: boolean): string | undefined {
+export function refusal(note: ManagedNote, fix: FixAction, bare: boolean): string | undefined {
   if (fix.kind === "move_note") return undefined;
   if (bare) return "The note has no frontmatter block, and a repair does not add one";
   const field = fix.kind === "add_tag" ? "tags" : fix.field;
@@ -146,7 +146,7 @@ function refusal(note: ManagedNote, fix: FixAction, bare: boolean): string | und
 }
 
 /** All fixes of one note as one change. */
-function noteRepair({ config, schemas }: CollectionModel, note: ManagedNote, results: readonly Fixable[]): NoteRepair {
+export function noteRepair({ config, schemas }: CollectionModel, note: ManagedNote, results: readonly Fixable[]): NoteRepair {
   const repair: NoteRepair = { set: {}, refile: false, complete: false };
   const tags: string[] = [];
   for (const { fix } of results) {

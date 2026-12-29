@@ -85,15 +85,18 @@ test("managed notes are not reported", () => {
 
 test("--write types only high-confidence notes that then validate, keeping the body", () => {
   const root = collection({
-    "Projects/Launch.md": "---\nnote_type: projct\nstatus: active\ntags: [type/project]\n---\r\n\r\nBody kept.\r\n",
+    "Projects/Launch.md": "---\nnote_type: projct\nstatus: active # now\ntags: [type/project]\n---\r\n\r\nBody kept.\r\n",
     "Meetings/Kickoff.md": "---\nmeeting_date: 2026-10-23\nattendees: [Ana]\n---\n",
     "Projects/Broken.md": "---\nnote_type: projct\nstatus: archived\ntags: [type/project]\n---\n",
     "Inbox/Thing.md": "---\nemail: a@example.com\n---\n",
   });
   const suggestions = suggestTypes(root, schemaDirectory);
-  const applied = applySuggestions(root, schemaDirectory, suggestions);
+  const { applied, skipped } = applySuggestions(root, schemaDirectory, suggestions);
   expect(applied.sort()).toEqual(["Meetings/Kickoff.md", "Projects/Launch.md"]);
-  expect(readFileSync(join(root, "Projects/Launch.md"), "utf8")).toEndWith("---\n\r\nBody kept.\r\n");
+  expect(readFileSync(join(root, "Projects/Launch.md"), "utf8")).toBe(
+    "---\nnote_type: project\nstatus: active # now\ntags: [type/project]\n---\r\n\r\nBody kept.\r\n",
+  );
+  expect(skipped).toEqual([{ path: "Projects/Broken.md", type: "project", reason: expect.stringContaining("status") }]);
   expect(parseMarkdown(readFileSync(join(root, "Projects/Launch.md"))).data.note_type).toBe("project");
   // An invalid status would make the typed note fail, so the original stays.
   expect(readFileSync(join(root, "Projects/Broken.md"), "utf8")).toContain("note_type: projct");
@@ -106,7 +109,21 @@ test("a note without frontmatter gets one when typed", () => {
   expect(suggestions[0]).toMatchObject({ path: "People/Ana.md" });
   expect(suggestions[0]!.candidates[0]!.type).toBe("person");
   // Path alone is not enough for high confidence, so nothing is written.
-  expect(applySuggestions(root, schemaDirectory, suggestions)).toEqual([]);
-  expect(applySuggestions(root, schemaDirectory, [{ ...suggestions[0]!, confidence: "high" }])).toEqual(["People/Ana.md"]);
+  expect(applySuggestions(root, schemaDirectory, suggestions).applied).toEqual([]);
+  expect(applySuggestions(root, schemaDirectory, [{ ...suggestions[0]!, confidence: "high" }]).applied).toEqual(["People/Ana.md"]);
   expect(readFileSync(join(root, "People/Ana.md"), "utf8")).toBe("---\nnote_type: person\n---\n# Ana\n");
+});
+
+test("one write types all notes, without the one that breaks another note", () => {
+  const root = collection({
+    "Meetings/One.md": "---\nmeeting_date: 2026-10-23\nattendees: [Ana]\n---\n",
+    "Meetings/Two.md": "---\nmeeting_date: 2026-10-24\nattendees: [Ana]\n---\n",
+    // A unique value is reported on the later note, which has its type already.
+    "People/Zoe.md": "---\nnote_type: person\nid: same\n---\n",
+    "People/Ann.md": "---\nnote_type: persn\nid: same\nemail: a@example.com\n---\n",
+  });
+  const { applied, skipped } = applySuggestions(root, schemaDirectory, suggestTypes(root, schemaDirectory));
+  expect(applied).toEqual(["Meetings/One.md", "Meetings/Two.md"]);
+  expect(skipped).toEqual([{ path: "People/Ann.md", type: "person", reason: expect.stringContaining("People/Zoe.md would get an error") }]);
+  expect(readFileSync(join(root, "People/Ann.md"), "utf8")).toContain("note_type: persn");
 });

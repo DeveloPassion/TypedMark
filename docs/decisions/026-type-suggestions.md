@@ -27,8 +27,8 @@ with explicit reasons and a confidence:
 
 Confidence is `high` at 0.7 or more with a 0.2 margin over the runner-up,
 `medium` from 0.4, and `low` otherwise. `applySuggestions` stores `note_type`
-only for high-confidence suggestions and reverts any note that would then fail
-validation. The CLI `suggest-types` command is read-only unless `--write`.
+only for high-confidence suggestions, and leaves out any note that would then fail
+validation (see [085](085-notes-that-exist.md#suggested-types)). The CLI `suggest-types` command is read-only unless `--write`.
 
 ## Verification
 
