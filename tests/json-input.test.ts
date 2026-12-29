@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writ
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { schemasIn } from "../src/folder";
 import { runConformanceVector, type VectorRunResult } from "../src/adapter";
 import { queryCollection, QueryError } from "../src/query";
 import { runQueryCases, type QueryCaseResult } from "../src/query-vectors";
@@ -148,9 +149,9 @@ function apiFixture(surface: ApiSurface): ApiFixture {
   if (surface === "schema registry") {
     const path = join(root, "unicode.schema.json");
     writeFileSync(path, JSON.stringify({ $id: "https://example.test/unicode.schema.json", type: "string", enum: [unicode] }));
-    return { root, path, run: () => new SchemaRegistry(root) };
+    return { root, path, run: () => schemasIn(root) };
   }
-  const registry = new SchemaRegistry(schemaDirectory);
+  const registry = schemasIn(schemaDirectory);
   if (surface === "vector context") {
     const path = join(root, "vector.json");
     writeFileSync(path, "{}");
@@ -356,7 +357,7 @@ test("migration readiness preserves its fail-closed adapter for an unreadable sc
   const schema = JSON.parse(readFileSync(path, "utf8"));
   schema.title = marker;
   writeFileSync(path, rawJson(schema, [0xff]));
-  await expectUtf8Failure({ root, path, run: () => new SchemaRegistry(schemas) });
+  await expectUtf8Failure({ root, path, run: () => schemasIn(schemas) });
   expect(await withoutWrites(root, () => checkMigrationReadiness(input))).toEqual({
     status: "manual_resolution_required",
     reasons: ["The target system could not be read as a stable, interpretable snapshot."],

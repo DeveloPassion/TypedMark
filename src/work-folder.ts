@@ -2,12 +2,9 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { WORK, isWork } from "./paths";
 import { InputError, messageOf } from "./errors";
 
-/** Holds the new files, the old files, and the journal while a change is written. It is also the lock: only one process can have it. */
-export const WORK = ".typedmark-update";
-/** Whether an entry of the collection root is this folder, or one that a writer prepares or removes beside it. */
-export const isWork = (name: string): boolean => name === WORK || name.startsWith(`${WORK}-`);
 /** In the work folder: the process that writes or recovers. */
 const WRITER = "writer";
 /** Longer than any process needs to write its name. */

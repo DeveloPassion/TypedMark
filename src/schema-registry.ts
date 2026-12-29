@@ -1,11 +1,8 @@
 import { digitsOfInteger } from "./exact-reading";
 import Ajv2020, { type ErrorObject, type SchemaObject, type ValidateFunction } from "ajv/dist/2020";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
 import { InputError } from "./errors";
 import { isMapping } from "./field-values";
 import { withChoices } from "./schema-choices";
-import { readJson } from "./utf8";
 
 /** The schemas whose `oneOf` can hold themselves again, or name many kinds that an author chooses from. */
 const CHOICES = ["query.schema.json", "expansion.schema.json"];
@@ -17,16 +14,13 @@ export class SchemaRegistry {
   readonly #schemas: SchemaObject[];
   #explaining?: Ajv2020;
 
-  constructor(schemaDirectory: string) {
+  /** The data of each `*.schema.json` by the name of its file. `source` names the place that they come from in an error. */
+  constructor(files: Iterable<readonly [name: string, schema: unknown]>, source = "The JSON Schemas") {
     this.#ajv = new Ajv2020({ allErrors: true, strict: false, validateFormats: false });
-    const schemas = readdirSync(schemaDirectory)
-      .filter((name) => name.endsWith(".schema.json"))
-      .map((name) => {
-        const path = join(schemaDirectory, name);
-        const schema = readJson(path);
-        if (!isMapping(schema)) throw new InputError(`${path} is not a JSON Schema`);
-        return CHOICES.includes(name) ? withChoices(schema as SchemaObject) : (schema as SchemaObject);
-      });
+    const schemas = Array.from(files, ([name, schema]) => {
+      if (!isMapping(schema)) throw new InputError(`${source}: ${name} is not a JSON Schema`);
+      return CHOICES.includes(name) ? withChoices(schema as SchemaObject) : (schema as SchemaObject);
+    });
     this.#schemas = schemas;
     const accepted = <T>(register: () => T): T => {
       try {
@@ -35,7 +29,7 @@ export class SchemaRegistry {
         // AJV refuses a schema with a plain error, or with one about a reference. A wrong pattern is a SyntaxError.
         const refused = error instanceof Error && [Error, SyntaxError, Ajv2020.MissingRefError].includes(error.constructor as ErrorConstructor);
         if (!refused) throw error;
-        throw new InputError(`${schemaDirectory}: ${error.message}`, {}, { cause: error });
+        throw new InputError(`${source}: ${error.message}`, {}, { cause: error });
       }
     };
     for (const schema of schemas) accepted(() => this.#ajv.addSchema(schema));

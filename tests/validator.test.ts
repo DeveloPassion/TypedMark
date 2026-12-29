@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { validateCollection } from "../src/validator";
+import { validateCollection } from "../src/folder";
 
 const roots: string[] = [];
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");

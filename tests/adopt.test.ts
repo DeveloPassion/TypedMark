@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { planAddition } from "../src/add-system";
 import { applyAdoption, planAdoption, type AdoptInput } from "../src/adopt";
-import { applyUpdate, planUpdate, tree } from "../src/update";
-import { validateCollection } from "../src/validator";
+import { planUpdate, tree } from "../src/update";
 import { folder, release, system, type } from "./compose-fixture";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");

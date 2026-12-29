@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { readCollectionModel, validateCollection } from "../src/validator";
+import { readCollectionModel, validateCollection } from "../src/folder";
 
 const roots: string[] = [];
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");

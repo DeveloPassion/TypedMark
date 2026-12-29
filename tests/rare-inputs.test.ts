@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import { parseBodyRegions } from "../src/body-regions";
 import { sameData } from "../src/canonical";
 import { planCreate } from "../src/create";
@@ -16,7 +17,6 @@ import { inspectBodyLinks } from "../src/note-links";
 import { planRetype } from "../src/retype";
 import { planUpgrade } from "../src/upgrade";
 import { readJson } from "../src/utf8";
-import { validateCollection } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const cliPath = resolve(import.meta.dir, "../src/cli.ts");

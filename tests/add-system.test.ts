@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
 import { existsSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { type AddOptions, planAddition } from "../src/add-system";
 import { parseMarkdown } from "../src/frontmatter";
 import { instantiateSystem } from "../src/system";
 import { recoverFiles } from "../src/journal";
 import { applyUpdate } from "../src/update";
-import { validateCollection } from "../src/validator";
 import { getCapabilities } from "../src/adapter";
 import { folder, propertySet, REUSE, system, type } from "./compose-fixture";
 import { read, schemaDirectory, snapshot, write } from "./update-fixture";

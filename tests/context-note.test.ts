@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { validateCollection } from "../src/validator";
+import { validateCollection } from "../src/folder";
 
 const specification = resolve(import.meta.dir, "../../TypedMarkSpecification");
 const schemaDirectory = join(specification, "schema/json-schema");

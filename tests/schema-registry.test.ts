@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { SchemaRegistry } from "../src/schema-registry";
+import { schemasIn } from "../src/folder";
 
-const registry = new SchemaRegistry(resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema"));
+const registry = schemasIn(resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema"));
 const fragment = "defs.schema.json#/$defs/extension_requirements";
 
 test("validates registered schema fragments using local references", () => {

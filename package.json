@@ -1,9 +1,13 @@
 {
   "name": "@typedmark/validator",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./engine": "./src/engine.ts"
+  },
   "scripts": {
+    "engine": "tsc --noEmit -p tsconfig.engine.json && bun scripts/check-engine.ts",
     "conformance": "bun scripts/run-conformance.ts",
     "test": "bun test ./tests --timeout 30000",
     "typecheck": "tsc --noEmit",
@@ -14,6 +18,7 @@
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@js-temporal/polyfill": "0.5.1",
+    "@noble/hashes": "2.5.1",
     "acorn": "8.19.2",
     "ajv": "8.20.0",
     "commonmark": "0.31.2",
@@ -26,6 +31,7 @@
     "@biomejs/biome": "2.6.2",
     "@types/bun": "1.4.2",
     "@types/commonmark": "0.27.10",
+    "esbuild": "0.28.2",
     "typescript": "7.0.2"
   }
 }

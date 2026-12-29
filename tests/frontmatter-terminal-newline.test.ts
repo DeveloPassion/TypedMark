@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { parseMarkdown, parseMarkdownWithNodes } from "../src/frontmatter";
-import { validateCollection } from "../src/validator";
 import { instantiateSystem } from "../src/system";
 
 // FND-25 and FND-32..36: the line break before the closing delimiter belongs

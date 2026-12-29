@@ -1,6 +1,7 @@
+import { validatedModel } from "./folder";
 import { InputError } from "./errors";
 import { noteFieldDefinitions, refuseConfiguration, type CollectionModel } from "./collection-model";
-import { DEFAULT_SEVERITIES, validatedModel } from "./validator";
+import { DEFAULT_SEVERITIES } from "./validator";
 
 type Data = Record<string, any>;
 export const EFFECTIVE_SCHEMA_VERSION = "0.1.0";

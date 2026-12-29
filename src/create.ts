@@ -1,6 +1,7 @@
-import { diskFiles } from "./collection-files";
+import { diskFiles } from "./disk-files";
+import { readCollectionModel, reusing, type Reuse } from "./folder";
 import { addedFindings, findingsOfEdit, type AddedFinding } from "./added-findings";
-import { configurationIssues, type CollectionModel, type PlannedFiles } from "./collection-model";
+import { type CollectionModel, type PlannedFiles, configurationIssues } from "./collection-model";
 import { collectionState, withNotesOf } from "./collection-state";
 import { holdsItself } from "./cycles";
 import { applyEdit, blockedTargets, EditError, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
@@ -20,8 +21,8 @@ import { resolveStoragePath, storageFields, titleFallback, validateStorageDefini
 import { serializeMarkdown } from "./system";
 import { deriveStarter, resolveTemplate } from "./templates";
 import type { ValidationResult } from "./types";
-import { noteFieldDefinitions, readCollectionModel, reusing, type Reuse } from "./validator";
-import { cycleIssues, derivedChanges, derivedConflicts, givenValues, isDerived, unclearIssues, type GivenValues } from "./writer-values";
+import { noteFieldDefinitions } from "./validator";
+import { derivedChanges, derivedConflicts, givenValues, isDerived, type GivenValues, cycleIssues, unclearIssues } from "./writer-values";
 
 type Data = Record<string, any>;
 type Fields = Record<string, FieldDefinition>;

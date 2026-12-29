@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
+import { schemasIn } from "../src/folder";
 import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "../src/effective-schema";
-import { SchemaRegistry } from "../src/schema-registry";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];
@@ -53,7 +53,7 @@ function collection() {
 
 test("exports effective fields with their origins (ES-1 to ES-8)", () => {
   const document = exportCollectionEffectiveSchema({ collectionRoot: collection(), schemaDirectory }, "meeting");
-  expect(new SchemaRegistry(schemaDirectory).validate("effective-schema.schema.json", document)).toEqual([]);
+  expect(schemasIn(schemaDirectory).validate("effective-schema.schema.json", document)).toEqual([]);
   expect(document).toMatchObject({ contract: "typedmark:effective-schema", note_type: "meeting", ancestors: ["event"], inputs: ["status"] });
   expect(document.mandatory_tags).toEqual(["work", "event"]);
   const origins = Object.fromEntries(Object.entries(document.fields as Record<string, { origin: unknown }>).map(([name, field]) => [name, field.origin]));

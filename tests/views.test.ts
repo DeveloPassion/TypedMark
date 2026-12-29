@@ -3,8 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import { parseMarkdown } from "../src/frontmatter";
-import { validateCollection } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];

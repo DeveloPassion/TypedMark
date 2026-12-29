@@ -1,5 +1,5 @@
 import { schemaMessage } from "./schema-messages";
-import { basename } from "node:path";
+import { basename } from "./posix-path";
 import type { CollectionFiles } from "./collection-files";
 import { frontmatterFailureRule, parseMarkdown } from "./frontmatter";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";

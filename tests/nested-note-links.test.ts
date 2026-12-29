@@ -3,12 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validateCollection, schemasIn } from "../src/folder";
 import type { FieldDefinition } from "../src/field-values";
-import { validateCollection } from "../src/validator";
-import { SchemaRegistry } from "../src/schema-registry";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const roots: string[] = [];
 const sourcePath = "Notes/Source.md";
 const link = (constraints: Partial<FieldDefinition> = {}): FieldDefinition => ({

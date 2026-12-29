@@ -3,8 +3,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import { FrontmatterError, parseMarkdown } from "../src/frontmatter";
-import { validateCollection } from "../src/validator";
 import { runConformanceSuite } from "../src/suite";
 
 const excessiveAliases = "---\na: &a [1, 1, 1, 1, 1]\nb: &b [*a, *a, *a, *a, *a]\nc: &c [*b, *b, *b, *b, *b]\nd: [*c, *c, *c, *c, *c]\n---\nBody\n";

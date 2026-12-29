@@ -14,10 +14,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { WORK } from "./paths";
 import { digest } from "./digest";
-import { InputError, messageOf, reasonOf } from "./errors";
+import { InputError, reasonOf } from "./errors";
 import { beforeRecasing, listedName, obstacles, occupied, type Recased } from "./names-on-disk";
-import { interruption, lock, release, retry, takeOver, WORK } from "./work-folder";
+import { interruption, lock, release, retry, takeOver } from "./work-folder";
 
 export { interruption, WORK };
 /** In the work folder from the moment that every moved file waits there: a file that is not there has its new place. */

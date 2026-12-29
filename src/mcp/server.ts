@@ -1,5 +1,5 @@
+import { schemasIn } from "../folder";
 import { OpenCollection } from "../open-collection";
-import { SchemaRegistry } from "../schema-registry";
 import { refuseLinkedRoot } from "../snapshot";
 import { decodeUtf8 } from "../utf8";
 import type { ServedCollection } from "./catalog";
@@ -33,7 +33,7 @@ const standard = (): Streams => ({
 export async function serveMcp(served: Omit<ServedCollection, "open">, { input, write, log }: Streams = standard(), sandbox = new Sandbox()): Promise<void> {
   refuseLinkedRoot(served.collectionRoot);
   // A folder of schemas that cannot be used stops the server here, before a client waits for an answer.
-  const collection: ServedCollection = { ...served, open: new OpenCollection(new SchemaRegistry(served.schemaDirectory)) };
+  const collection: ServedCollection = { ...served, open: new OpenCollection(schemasIn(served.schemaDirectory)) };
   // A dependency that prints something must not break the messages.
   console.log = console.info = console.debug = console.error;
   process.stdout.on("error", () => {});

@@ -1,14 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020";
 import { join, resolve } from "node:path";
+import { schemasIn } from "../src/folder";
 import { parseQuery } from "../src/query-engine";
 import { withChoices } from "../src/schema-choices";
 import { schemaMessage } from "../src/schema-messages";
-import { SchemaRegistry } from "../src/schema-registry";
 import { readJson } from "../src/utf8";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const leaf = { kind: "field", field: "status", operator: "equals", value: "open" };
 const query = (where: unknown) => ({ specification_version: "0.4.0", select: [{ kind: "path", as: "path" }], where });
 const nested = (levels: number, inner: unknown) => {

@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { diskFiles } from "../src/collection-files";
+import { diskFiles } from "../src/disk-files";
 import { deriveStarter, resolveTemplate, validateTemplateFields } from "../src/templates";
 
 const roots: string[] = [];

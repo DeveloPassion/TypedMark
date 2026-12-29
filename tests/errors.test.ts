@@ -3,12 +3,12 @@ import Ajv2020 from "ajv/dist/2020";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { schemasIn } from "../src/folder";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
 import { applyEdit, planEdit } from "../src/edits";
 import { InputError, JsonError, messageOf, reasonOf } from "../src/errors";
 import { recoverFiles, WORK, writeFiles } from "../src/journal";
-import { SchemaRegistry } from "../src/schema-registry";
 import { checkMigrationReadiness } from "../src/system";
 import { planUpdate } from "../src/update";
 
@@ -53,7 +53,7 @@ test("a defect in the check of the schemas stays a defect in each command that r
   const target = join(folder(), "new");
   const spy = spyOn(Ajv2020.prototype, "addSchema").mockImplementation(defect);
   try {
-    expect(() => new SchemaRegistry(schemaDirectory)).toThrow(TypeError);
+    expect(() => schemasIn(schemaDirectory)).toThrow(TypeError);
     expect(() => planAddition({ collectionRoot: root, systemRoot: system, schemaDirectory })).toThrow(TypeError);
     expect(() => planUpdate({ collectionRoot: root, fromRoot: system, toRoot: system, schemaDirectory })).toThrow(TypeError);
     expect(() => checkMigrationReadiness({ systemRoot: system, fromVersion: "0.1.0", schemaDirectory })).toThrow(TypeError);
@@ -71,7 +71,7 @@ test.each([
   '{"$id":"https://x.test/a.schema.json","pattern":"["}',
 ])("a JSON Schema that cannot be used is a reason in the input: %s", (content) => {
   const root = folder({ "a.schema.json": content });
-  expect(() => new SchemaRegistry(root)).toThrow(InputError);
+  expect(() => schemasIn(root)).toThrow(InputError);
 });
 
 test("a defect before a write stays a defect, and a failure of the disk is a reason", () => {

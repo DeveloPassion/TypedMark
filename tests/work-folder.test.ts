@@ -2,8 +2,9 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { isWork, WORK } from "../src/paths";
 import { recoverFiles, writeFiles } from "../src/journal";
-import { interruption, isWork, lock, release, WORK } from "../src/work-folder";
+import { interruption, lock, release } from "../src/work-folder";
 
 const roots: string[] = [];
 afterEach(() => {

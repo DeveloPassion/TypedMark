@@ -1,3 +1,5 @@
+import type { NamesOnDisk } from "./names";
+import { readCollectionModel } from "./folder";
 import { exactData } from "./exact-reading";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
@@ -12,7 +14,6 @@ import {
   COLLECTION,
   CONCATENATED,
   governedFolder,
-  KEYED,
   listEntries,
   nfc,
   serialize,
@@ -21,6 +22,7 @@ import {
   type Entry,
   type LeftOutTemplate,
   type Source,
+  KEYED,
 } from "./compose";
 import { applyEdit, EditError, editFrontmatter, exactFrontmatter, planEdit, renameFrontmatterKey, setNoteField, type EditIssue } from "./edits";
 import { parseExpansions } from "./expansion-markers";
@@ -31,7 +33,7 @@ import { generate } from "./materialization";
 import { collectionState, refuseChanged, type CollectionState } from "./collection-state";
 import { digest, interruption, message, writeFiles } from "./journal";
 import { linkedNotePath, redirectedLinks } from "./note-links";
-import { formatPaths, namesOnDisk, obstacles, sharedPaths, type NamesOnDisk } from "./names-on-disk";
+import { formatPaths, namesOnDisk, obstacles, sharedPaths } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
 import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, without, type State, type StateFile } from "./recompose";
 import { readStableCollection } from "./snapshot";
@@ -39,7 +41,6 @@ import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type Stor
 import { prepareSystem } from "./system-import";
 import { mandatoryTags } from "./templates";
 import type { ValidationResult } from "./types";
-import { readCollectionModel } from "./validator";
 import { LATEST_VERSION } from "./specification-lines";
 import { TRANSLATIONS } from "./translations";
 import { atVersion, declaredVersion, followsLine02, highestVersion, newerVersion, sameButVersion, sameText, withoutVersion } from "./version-merge";

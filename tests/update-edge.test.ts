@@ -6,7 +6,6 @@ import { applyUpdate } from "../src/update";
 import {
   ANN,
   CALL,
-  CHANGES,
   collection,
   PERSON,
   plan,
@@ -20,6 +19,7 @@ import {
   system,
   TASK,
   write,
+  CHANGES,
 } from "./update-fixture";
 
 const op = (text: string) => `      - {op: ${text}}`;

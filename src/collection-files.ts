@@ -1,6 +1,3 @@
-import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-
 export type EntryKind = "file" | "folder" | "link" | "other";
 export interface Entry {
   readonly name: string;
@@ -22,50 +19,8 @@ export interface CollectionFiles {
   read(path: string): Uint8Array;
 }
 
-const byName = (left: Entry, right: Entry) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
-const kindOf = (entry: { isSymbolicLink(): boolean; isDirectory(): boolean; isFile(): boolean }): EntryKind =>
-  entry.isSymbolicLink() ? "link" : entry.isDirectory() ? "folder" : entry.isFile() ? "file" : "other";
-
-/** One entry of a folder. Its kind can need another look at the disk, and most readers ask only for the one with their name. */
-class DiskEntry implements Entry {
-  readonly name: string;
-  readonly #folder: string;
-  readonly #entry: Dirent;
-  constructor(folder: string, entry: Dirent) {
-    this.name = entry.name;
-    this.#folder = folder;
-    this.#entry = entry;
-  }
-  get kind(): EntryKind {
-    const kind = kindOf(this.#entry);
-    // Windows lists a junction as a folder, and only its own entry says that it is a link.
-    const link = kind === "folder" && lstatSync(join(this.#folder, this.name), { throwIfNoEntry: false })?.isSymbolicLink();
-    return link ? "link" : kind;
-  }
-}
-
-/** The files on the disk, as they are at each question. */
-export function diskFiles(root: string): CollectionFiles {
-  const at = (path: string) => (path ? join(root, path) : root);
-  return {
-    exists: (path) => existsSync(at(path)),
-    kind: (path) => {
-      try {
-        const entry = lstatSync(at(path), { throwIfNoEntry: false });
-        return entry && kindOf(entry);
-      } catch (error) {
-        // Below a file there is nothing. Windows says so without an error.
-        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
-        throw error;
-      }
-    },
-    list: (folder) =>
-      readdirSync(at(folder), { withFileTypes: true })
-        .map((entry) => new DiskEntry(at(folder), entry))
-        .sort(byName),
-    read: (path) => readFileSync(at(path)),
-  };
-}
+/** The order of the entries that a folder lists. */
+export const byName = (left: Entry, right: Entry) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
 
 /** The files of a folder with new ones beside them, which are not written yet. */
 export function withFiles(base: CollectionFiles, added: MemoryFiles): CollectionFiles {
@@ -203,4 +158,11 @@ export class MemoryFiles implements CollectionFiles {
     }
     return folder;
   }
+}
+
+/** One state of the files of a folder. Two states with one fingerprint give one model. */
+export interface FolderState {
+  files: () => MemoryFiles;
+  blockedPaths: ReadonlySet<string>;
+  fingerprint: string;
 }

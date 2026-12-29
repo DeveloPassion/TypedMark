@@ -1,3 +1,4 @@
+import { viewInFolder } from "../folder-view";
 import { withColumnsAsText } from "../exact-integers";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -10,13 +11,13 @@ import { exportEffectiveSchema } from "../effective-schema";
 import { InputError, reasonOf } from "../errors";
 import { sharedNotes } from "../names-on-disk";
 import type { OpenCollection } from "../open-collection";
-import { presentView, viewAnswer } from "../present";
+import { viewAnswer } from "../present";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "../read";
 import { applyRepair, planRepair } from "../repair";
 import { applyRetype, planRetype } from "../retype";
-import { SnapshotChangedError } from "../snapshot";
+import { SnapshotChangedError, stableFiles } from "../snapshot";
 import { followsLine02 } from "../specification-lines";
 import { suggestTypes } from "../suggest-types";
 import { reportTranslations } from "../translation-report";
@@ -110,7 +111,7 @@ export class Session {
   /** The collection with its report, read once. It is the model behind `validate`, `describe`, `read`, `query`, and `effective-schema` of the CLI. */
   model(): CollectionModel {
     const { collectionRoot, open } = this.collection;
-    return (this.#model ??= open.load(collectionRoot).model());
+    return (this.#model ??= open.load(stableFiles(collectionRoot)).model());
   }
 
   /**
@@ -414,7 +415,14 @@ ${REASONS}`,
     run: ({ collection }, { view, language }) => {
       const notices: string[] = [];
       const presentation = viewAnswer(
-        presentView(collection.collectionRoot, collection.schemaDirectory, view, languageOf(language), (notice) => notices.push(notice), collection.open.reuse),
+        viewInFolder(
+          collection.collectionRoot,
+          collection.schemaDirectory,
+          view,
+          languageOf(language),
+          (notice) => notices.push(notice),
+          collection.open.reuse,
+        ),
       );
       return notices.length ? { ...presentation, notices } : presentation;
     },

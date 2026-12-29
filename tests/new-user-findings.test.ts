@@ -2,11 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { viewInFolder } from "../src/folder-view";
+import { validateCollection } from "../src/folder";
 import { findingsOfEdit } from "../src/added-findings";
 import { applyEdit, planEdit, type EditRequest } from "../src/edits";
 import { validateFieldValue } from "../src/field-values";
-import { presentView, renderPresentation } from "../src/present";
-import { validateCollection } from "../src/validator";
+import { renderPresentation } from "../src/present";
 import { schemaDirectory } from "./update-fixture";
 
 const roots: string[] = [];
@@ -126,14 +127,14 @@ test("a view names the notes without a type in the folders of its types", () => 
   });
   const view = join(root, ".typedmark/views/tasks.md");
   writeFileSync(view, readFileSync(view, "utf8").replace("[task]", "[task, project]"));
-  const presentation = presentView(root, schemaDirectory, "tasks");
+  const presentation = viewInFolder(root, schemaDirectory, "tasks");
   expect(presentation.untyped).toEqual(["Tasks/Call the plumber.md", "Tasks/Home/Plain.md"]);
   expect(renderPresentation(presentation)).toContain("2 notes have no type, so no view shows them: Tasks/Call the plumber.md, Tasks/Home/Plain.md");
   expect(findings(root).map(([rule]) => rule)).not.toContain("CM-72");
   rmSync(join(root, "Tasks/Call the plumber.md"));
-  expect(renderPresentation(presentView(root, schemaDirectory, "tasks"))).toContain("1 note has no type, so no view shows it: Tasks/Home/Plain.md\n");
+  expect(renderPresentation(viewInFolder(root, schemaDirectory, "tasks"))).toContain("1 note has no type, so no view shows it: Tasks/Home/Plain.md\n");
   rmSync(join(root, "Tasks/Home/Plain.md"));
-  expect(presentView(root, schemaDirectory, "tasks").untyped).toBeUndefined();
+  expect(viewInFolder(root, schemaDirectory, "tasks").untyped).toBeUndefined();
 });
 
 test("the preview of a change has the findings of the written change", () => {

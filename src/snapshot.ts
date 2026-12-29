@@ -2,12 +2,11 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { MemoryFiles } from "./collection-files";
+import { type FolderState, MemoryFiles } from "./collection-files";
 import { InputError } from "./errors";
 import { parseMarkdown } from "./frontmatter";
 import { CONFIGURATION, ignoresCase } from "./names-on-disk";
-import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
-import { isWork } from "./work-folder";
+import { exclusionPatterns, isExcluded, isSubtreeExcluded, isWork } from "./paths";
 
 export class SnapshotChangedError extends InputError {}
 export interface SnapshotInfo {
@@ -36,7 +35,7 @@ interface Capture {
  * One state of the files that a model reads, in memory: they were the same twice, one time after
  * the other. Two states with one fingerprint give one model.
  */
-export function stableFiles(root: string, options: SnapshotOptions = {}): SnapshotInfo & { files: () => MemoryFiles; fingerprint: string } {
+export function stableFiles(root: string, options: SnapshotOptions = {}): FolderState {
   const wanted = { ...options, markdownOnly: true };
   const captured = capture(root, wanted);
   const print = fingerprint(captured);

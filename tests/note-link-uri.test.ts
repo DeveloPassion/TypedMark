@@ -3,12 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validateCollection, schemasIn } from "../src/folder";
 import type { CollectionModel, ManagedNote } from "../src/collection-model";
 import { buildRelationshipGraph, extractBodyLinks, inspectBodyLinks, parseNoteLink } from "../src/note-links";
 import { queryCollection } from "../src/query";
-import { SchemaRegistry } from "../src/schema-registry";
 import type { ValidationMode } from "../src/types";
-import { validateCollection } from "../src/validator";
 
 const sourcePath = "Notes/Source.md";
 const relationships = {
@@ -195,7 +194,7 @@ test.each([
 });
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const roots: string[] = [];
 
 function writeNote(root: string, path: string, data: Record<string, unknown>, body = "") {

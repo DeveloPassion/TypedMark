@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { WORK } from "../src/paths";
 import { DIFF_LIMIT, partsOf, type FileDiff } from "../src/mcp/diff";
-import { WORK } from "../src/work-folder";
 import { cleanUp, collection, folder, served, task } from "./mcp-fixture";
 
 afterEach(cleanUp);

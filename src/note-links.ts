@@ -1,5 +1,5 @@
-import { posix } from "node:path";
 import { Lexer, Marked, type Token, type TokenizerExtension } from "marked";
+import { basename, dirname, join, normalize } from "./posix-path";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { oneLine, type FieldDefinition } from "./field-values";
 import { matchesNoteType, type SchemaIssue } from "./reuse";
@@ -295,11 +295,11 @@ function linkIndex(model: CollectionModel): LinkIndex {
   };
   for (const document of model.documents) {
     index.paths.add(document.path);
-    push(index.documentNames, posix.basename(document.path, ".md"), document.path);
+    push(index.documentNames, basename(document.path, ".md"), document.path);
   }
   for (const note of model.notes) {
     index.managed.add(note.path);
-    push(index.noteNames, posix.basename(note.path, ".md"), note);
+    push(index.noteNames, basename(note.path, ".md"), note);
     if (typeof note.stored.id === "string") push(index.ids, note.stored.id.normalize("NFC"), note);
     if (Array.isArray(note.stored.aliases)) {
       const aliases = new Set(
@@ -308,7 +308,7 @@ function linkIndex(model: CollectionModel): LinkIndex {
       for (const alias of aliases) push(index.aliases, alias, note);
     }
   }
-  for (const asset of model.assets) push(index.assetNames, posix.basename(asset), asset);
+  for (const asset of model.assets) push(index.assetNames, basename(asset), asset);
   linkIndexes.set(model, index);
   return index;
 }
@@ -333,7 +333,7 @@ export function resolveNoteLink(
   const named = isNamed(link);
   if (!named) {
     const rootRelative = target.startsWith("/") || (link.form === "wikilink" && !target.startsWith("./") && !target.startsWith("../"));
-    const path = posix.normalize(rootRelative ? target.replace(/^\//, "") : posix.join(posix.dirname(source), target));
+    const path = normalize(rootRelative ? target.replace(/^\//, "") : join(dirname(source), target));
     if (path === ".." || path.startsWith("../") || path.startsWith("/"))
       throw new NoteLinkError("NL-16", `Link escapes the selected collection root: ${oneLine(link.target)}`);
     if (!path.endsWith(".md") && model.assets.has(path)) return { kind: "asset", path };
@@ -347,7 +347,7 @@ export function resolveNoteLink(
   if (ids.length === 1) return { kind: "note", path: ids[0]!.path };
   const choose = (paths: string[], kind: "note" | "asset"): Resolution | undefined => {
     if (!paths.length) return undefined;
-    const local = paths.filter((path) => posix.dirname(path) === posix.dirname(source));
+    const local = paths.filter((path) => dirname(path) === dirname(source));
     const candidates = local.length ? local : paths;
     const depth = Math.min(...candidates.map((path) => path.split("/").length));
     const closest = candidates.filter((path) => path.split("/").length === depth);

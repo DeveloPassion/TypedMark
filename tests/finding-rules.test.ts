@@ -2,12 +2,12 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { readCollectionModel, validateCollection } from "../src/folder";
 import { managedFieldFailures, validateFieldValue, type FieldDefinition } from "../src/field-values";
 import type { ValidationReport } from "../src/types";
 import { queryCollection } from "../src/query";
 import { validateTemplateFields } from "../src/templates";
 import { conformsBefore } from "../src/update";
-import { readCollectionModel, validateCollection } from "../src/validator";
 
 // The golden vectors prove each rule once (decision 065). These tests cover the choices around them (decision 066).
 const roots: string[] = [];

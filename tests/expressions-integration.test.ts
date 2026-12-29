@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { readCollectionModel } from "../src/validator";
+import { readCollectionModel } from "../src/folder";
 import { evaluateQuery } from "../src/query-engine";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");

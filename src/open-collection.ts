@@ -1,9 +1,9 @@
-import { MemoryFiles } from "./collection-files";
+import { type FolderState, MemoryFiles } from "./collection-files";
 import type { CollectionModel } from "./collection-model";
 import { NoteCache } from "./note-cache";
 import type { SchemaRegistry } from "./schema-registry";
-import { stableFiles } from "./snapshot";
-import { readCollectionModel } from "./validator";
+import type { ReadCollection } from "./present";
+import { readModel } from "./validator";
 
 const same = (left: Uint8Array, right: Uint8Array) => left.length === right.length && left.every((byte, index) => byte === right[index]);
 
@@ -31,9 +31,8 @@ export class OpenCollection {
     this.#files = files;
   }
 
-  /** Take the files of a folder as they are now. */
-  load(collectionRoot: string): this {
-    const { files, blockedPaths, fingerprint } = stableFiles(collectionRoot);
+  /** Take the files of a folder, as `stableFiles` read them. */
+  load({ files, blockedPaths, fingerprint }: FolderState): this {
     if (fingerprint === this.#fingerprint) return this;
     this.#files = files();
     this.#blockedPaths = blockedPaths;
@@ -58,10 +57,13 @@ export class OpenCollection {
   }
 
   model(): CollectionModel {
-    return (this.#model ??= readCollectionModel(
-      { collectionRoot: "", schemaDirectory: "" },
-      { ...this.reuse, files: this.#files, blockedPaths: this.#blockedPaths },
-    ));
+    const { registry, notes } = this.reuse;
+    return (this.#model ??= readModel(this.#files, registry, { notes, blockedPaths: this.#blockedPaths }));
+  }
+
+  /** The model with what it was read from, for a view. */
+  reading(): ReadCollection {
+    return { files: this.#files, registry: this.reuse.registry, model: this.model() };
   }
 
   #refuseLoaded(): void {

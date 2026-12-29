@@ -1,13 +1,13 @@
 import { existsSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { readCollectionModel } from "./folder";
 import { InputError, messageOf } from "./errors";
 import { canonicalArtifact, isData, plainData, readArtifact, sameData, type Data } from "./canonical";
 import { exclusionPatterns } from "./paths";
 import { checkTarget, NonconformingError, publishCollection, type InstantiationResult } from "./system";
 import { MaterializationError } from "./materialization";
 import { prepareStarters, prepareSystem } from "./system-import";
-import { readCollectionModel } from "./validator";
 import { getCapabilities } from "./adapter";
 import { LATEST_VERSION } from "./specification-lines";
 import { followsLine02, highestVersion, newerVersion, sameButVersion } from "./version-merge";

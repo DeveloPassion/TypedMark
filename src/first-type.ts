@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { severalFiles } from "./names";
+import { readCollectionModel, type Reuse } from "./folder";
 import { affectedNotes, notAccepted } from "./affected-notes";
 import { noteFieldDefinitions, type CollectionModel, type ManagedNote, type PlannedFiles } from "./collection-model";
 import type { CollectionState } from "./collection-state";
@@ -8,13 +10,12 @@ import { bodyStart, editFrontmatter, EditError, mandatoryTags, planEdit, renameF
 import { explained } from "./field-needs";
 import { digest } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
-import { namesOnDisk, severalFiles } from "./names-on-disk";
+import { namesOnDisk } from "./names-on-disk";
 import { noteRepair, refusal } from "./repair";
 import type { RetypeOptions, RetypePlan } from "./retype";
 import { eolOf, withHeadings } from "./starter-body";
 import type { FixAction, ValidationResult } from "./types";
-import { readCollectionModel, type Reuse } from "./validator";
-import { cycleIssues, givenValues, isDerived, nestedValue, unclearIssues } from "./writer-values";
+import { givenValues, isDerived, nestedValue, cycleIssues, unclearIssues } from "./writer-values";
 
 type Data = Record<string, unknown>;
 interface Reading {

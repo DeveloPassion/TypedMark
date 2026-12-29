@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { readCollectionModel, validateCollection } from "../src/folder";
 import { validateFieldValue } from "../src/field-values";
 import { buildRelationshipGraph, inspectBodyLinks, interpretNoteLinkAnchor as interpret, NoteLinkError, parseNoteLink } from "../src/note-links";
 import { queryCollection } from "../src/query";
-import { readCollectionModel, validateCollection } from "../src/validator";
 
 function caught(action: () => unknown): unknown {
   try {

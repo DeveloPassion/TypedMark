@@ -2,9 +2,12 @@ import { chmodSync, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { parseDocument, stringify } from "yaml";
+import { severalFiles } from "./names";
+import { readCollectionModel, reusing, validatedModel, type Reuse } from "./folder";
+import { isWork } from "./paths";
 import { InputError, messageOf } from "./errors";
 import { affectedNotes, notAccepted, type AffectedNote } from "./affected-notes";
-import { configurationIssues, noteFieldDefinitions, type CollectionModel } from "./collection-model";
+import { noteFieldDefinitions, type CollectionModel, configurationIssues } from "./collection-model";
 import { holdsItself } from "./cycles";
 import { markerArchived } from "./archive-markers";
 import { collectionState, copyDifferences, refuse, withNotesOf, type CollectionState } from "./collection-state";
@@ -15,14 +18,12 @@ import { exactData } from "./exact-reading";
 import { BLOCK_INFO, mappingMessage, planOwnType } from "./first-type";
 import { digest, interruption } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
-import { logicalPath, namesOnDisk, severalFiles } from "./names-on-disk";
+import { logicalPath, namesOnDisk } from "./names-on-disk";
 import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
 import { deepYaml } from "./nesting";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./storage";
 import { sameData } from "./canonical";
-import { readCollectionModel, reusing, validatedModel, type Reuse } from "./validator";
-import { isWork } from "./work-folder";
 import {
   derivedChanges,
   derivedConflicts,
@@ -30,11 +31,11 @@ import {
   immutableChange,
   isDerived,
   nestedValue,
-  cycleIssues,
   withNested,
   writeTimes,
-  unclearIssues,
   type GivenValues,
+  cycleIssues,
+  unclearIssues,
 } from "./writer-values";
 import type { MaterializationRuntime } from "./materialization";
 

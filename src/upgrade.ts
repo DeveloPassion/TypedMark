@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, parseDocument, type Document } from "yaml";
+import { readCollectionModel } from "./folder";
 import { addedFindings } from "./added-findings";
 import { parseBodyRegions } from "./body-regions";
 import { deepYaml, refuseDeepBody } from "./nesting";
@@ -15,7 +16,6 @@ import { compareUnicodeCodePoints } from "./order";
 import { readStableCollection } from "./snapshot";
 import { isImplementedLine, isImplementedVersion, LATEST_VERSION, specificationLine } from "./specification-lines";
 import type { ValidationMode, ValidationResult } from "./types";
-import { readCollectionModel } from "./validator";
 
 type Data = Record<string, unknown>;
 

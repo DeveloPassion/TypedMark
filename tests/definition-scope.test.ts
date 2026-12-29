@@ -3,13 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlink
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { diskFiles } from "../src/collection-files";
+import { diskFiles } from "../src/disk-files";
+import { readCollectionModel, validateCollection, schemasIn } from "../src/folder";
 import { parseMarkdown } from "../src/frontmatter";
 import { analyzeQuery, parseQuery } from "../src/query-engine";
-import { SchemaRegistry } from "../src/schema-registry";
 import { checkMigrationReadiness, instantiateSystem } from "../src/system";
 import type { ValidationMode, ValidationResult } from "../src/types";
-import { readCollectionModel, validateCollection } from "../src/validator";
 import { validateViews } from "../src/views";
 
 type Data = Record<string, unknown>;
@@ -324,7 +323,7 @@ test("static query and view analysis never read note inventories or manufacture 
         throw new Error(`Static analysis read ${key}`);
       },
     });
-  const registry = new SchemaRegistry(schemaDirectory);
+  const registry = schemasIn(schemaDirectory);
   const contract = analyzeQuery(model, parseQuery(query, registry));
   expect(contract.evaluation).toBe("complete");
   expect([...contract.columns.keys()]).toEqual(["path", "priority"]);

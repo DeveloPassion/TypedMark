@@ -3,10 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validatedModel, schemasIn } from "../src/folder";
 import { queryCollection } from "../src/query";
 import { evaluateQuery, parseQuery } from "../src/query-engine";
-import { SchemaRegistry } from "../src/schema-registry";
-import { validatedModel } from "../src/validator";
 import { parseMarkdown } from "../src/frontmatter";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -360,7 +359,7 @@ test("relationships inside each other ask each related note once", () => {
     return names.filter((name) => matching.has(name)).map((name) => ({ path: `Notes/${name}.md` }));
   };
   const model = validatedModel({ collectionRoot: root, schemaDirectory });
-  const registry = new SchemaRegistry(schemaDirectory);
+  const registry = schemasIn(schemaDirectory);
   const started = performance.now();
   for (const levels of [1, 2, 3, 30])
     for (const direction of ["outbound", "inbound"]) {

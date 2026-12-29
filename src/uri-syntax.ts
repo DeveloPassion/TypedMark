@@ -1,5 +1,3 @@
-import { isIP } from "node:net";
-
 // RFC 3986 Appendix A: ASCII syntax, with percent octets left uninterpreted.
 // https://www.rfc-editor.org/rfc/rfc3986#appendix-A
 const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/u;
@@ -59,6 +57,20 @@ export function isUriReference(value: string): boolean {
   return validCharacters(path, ":@/");
 }
 
+const byte = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
+const address4 = new RegExp(`^${byte}(?:\\.${byte}){3}(?![\\s\\S])`, "u");
+
+/** An IPv6 address of RFC 3986, which has no zone: eight groups, or fewer around one `::`. */
+function isAddress6(text: string): boolean {
+  const halves = text.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.flatMap((half) => (half ? half.split(":") : []));
+  // The last two groups can have the form of an IPv4 address, but only at the end of the text.
+  const short = address4.test(groups.at(-1) ?? "") && !text.endsWith("::");
+  if (short) groups.splice(-1, 1, "0", "0");
+  return groups.every((group) => /^[0-9A-Fa-f]{1,4}(?![\s\S])/u.test(group)) && (halves.length === 2 ? groups.length < 8 : groups.length === 8);
+}
+
 function validAuthority(authority: string): boolean {
   const at = authority.lastIndexOf("@");
   if (at >= 0 && !validCharacters(authority.slice(0, at), ":")) return false;
@@ -69,9 +81,7 @@ function validAuthority(authority: string): boolean {
     const address = hostPort.slice(1, close),
       suffix = hostPort.slice(close + 1);
     if (suffix && (!suffix.startsWith(":") || !port.test(suffix.slice(1)))) return false;
-    // isIP also accepts scoped addresses; RFC 3986 explicitly excludes zones.
-    // https://nodejs.org/docs/latest-v22.x/api/net.html#netisipinput
-    return futureAddress.test(address) || (!address.includes("%") && isIP(address) === 6);
+    return futureAddress.test(address) || isAddress6(address);
   }
   const colon = hostPort.indexOf(":");
   if (colon >= 0 && !port.test(hostPort.slice(colon + 1))) return false;

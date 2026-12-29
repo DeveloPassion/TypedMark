@@ -1,13 +1,13 @@
 import type { ErrorObject } from "ajv";
 import { extractHeadings } from "./markdown-headings";
-import { basename } from "node:path";
+import { basename } from "./posix-path";
 import { sameData } from "./canonical";
 import { FrontmatterError, frontmatterFailureRule, parseMarkdown, parseMarkdownWithNodes } from "./frontmatter";
 import { refuseDeepBody } from "./nesting";
 import { plainDataViolation } from "./plain-yaml";
 import type { Document } from "yaml";
 import { compareUnicodeCodePoints } from "./order";
-import { SchemaRegistry } from "./schema-registry";
+import type { SchemaRegistry } from "./schema-registry";
 import {
   compareFieldValues,
   comparisonDomain,
@@ -26,12 +26,11 @@ import {
   type ManagedNote,
   type PlannedFiles,
 } from "./collection-model";
-import { diskFiles, type CollectionFiles } from "./collection-files";
+import type { CollectionFiles } from "./collection-files";
 import { ARCHIVE_MARKERS, markerArchived } from "./archive-markers";
-import { pathsOfSeveralFiles } from "./names-on-disk";
-import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
+import { pathsOfSeveralFiles } from "./names";
+import { exclusionPatterns, isExcluded, isSubtreeExcluded, isWork } from "./paths";
 import { keyOf, NoteCache } from "./note-cache";
-import { stableFiles } from "./snapshot";
 import { validateViews } from "./views";
 import { readTranslations, TRANSLATIONS } from "./translations";
 import { resolveSchemas, type FieldOrigin, type SchemaIssue } from "./reuse";
@@ -44,7 +43,6 @@ import { validateAutomations } from "./automations";
 import { authoringKeys, hasAuthoring, validateAuthoringFields } from "./authoring";
 import { validateTemplateTracking } from "./template-tracking";
 import { checkStoragePath, refiledPath, storageFields, titleFallback, usesLinkedNotes, type LinkedNotePath, type StorageDefinition } from "./storage";
-import { isWork } from "./work-folder";
 import { linkedNotePath } from "./note-links";
 import { validateHistoryOrder, validateHistoryShape } from "./history";
 import { resolveTemplate, validateTemplateFields } from "./templates";
@@ -52,7 +50,7 @@ export { noteFieldDefinitions } from "./collection-model";
 export type { CollectionModel, CollectionNote, ManagedNote } from "./collection-model";
 export { isExcluded } from "./paths";
 import { evaluatedVersion, followsLine02, isBestEffortVersion, isImplementedLine, isImplementedVersion, isSpecificationVersion } from "./specification-lines";
-import type { ExtensionMap, FixAction, Severity, ValidateCollectionInput, ValidationReport, ValidationResult } from "./types";
+import type { ExtensionMap, FixAction, Severity, ValidationMode, ValidationReport, ValidationResult } from "./types";
 
 type Data = Record<string, any>;
 
@@ -78,54 +76,31 @@ const RESULT_ORDER = [
   "extension",
 ] as const;
 
-export const validateCollection = (input: ValidateCollectionInput): ValidationReport => validatedModel(input).report;
-
-/** The model behind a validation report, read from one state of the files. `reuse` is for a caller that reads more than once. */
-export function validatedModel(input: ValidateCollectionInput, reuse: Reuse = {}): CollectionModel {
-  const mode = validationMode(input.mode);
-  const { files, blockedPaths } = stableFiles(input.collectionRoot, {
-    artifactsOnly: mode === "system_definition",
-    rejectMetadataLinks: mode !== "instantiated_collection",
-  });
-  return readCollectionModel({ ...input, mode }, { ...reuse, files: files(), blockedPaths });
-}
-
-/** What a caller that reads a collection more than once keeps between two readings. No answer depends on it. */
-export interface Reuse {
-  /** The compiled schemas of `schemaDirectory`. */
-  registry?: SchemaRegistry;
-  /** The work on each note, which stays right as long as the note and its type do not change. */
-  notes?: NoteCache;
-}
-/** For an operation that reads several times: what the caller keeps, and the rest for this operation alone. */
-export const reusing = (schemaDirectory: string, { registry, notes }: Reuse = {}): Required<Reuse> => ({
-  registry: registry ?? new SchemaRegistry(schemaDirectory),
-  notes: notes ?? new NoteCache(),
-});
-
-function validationMode(value: unknown): ValidationReport["mode"] {
+export function validationMode(value: unknown): ValidationReport["mode"] {
   if (value === undefined) return "instantiated_collection";
   if (value === "system_definition" || value === "instantiated_collection" || value === "both") return value;
   throw new RangeError("mode must be system_definition, instantiated_collection, or both");
 }
 
-export function readCollectionModel(
-  input: ValidateCollectionInput,
-  options: Reuse & {
-    /** The files of the collection when they are not read from `collectionRoot`. */
-    files?: CollectionFiles;
-    diagnosticPolicy?: "configured" | "strict";
-    blockedPaths?: ReadonlySet<string>;
-    planned?: PlannedFiles;
-    fill?: ExpansionFill;
-  } = {},
-): CollectionModel {
-  if (input.referenceEdition !== undefined && !isImplementedVersion(input.referenceEdition))
-    throw new RangeError(`This tool does not implement edition ${input.referenceEdition}`);
-  let version = evaluatedVersion(undefined, input.referenceEdition);
-  const files = options.files ?? diskFiles(input.collectionRoot);
-  const mode = validationMode(input.mode);
-  const registry = options.registry ?? new SchemaRegistry(input.schemaDirectory);
+export interface ModelOptions {
+  /** The edition that a report names when typedmark.md declares a newer version of its line, or nothing usable. It overrides no declared version. */
+  referenceEdition?: string;
+  mode?: ValidationMode;
+  supportedExtensions?: ExtensionMap;
+  /** The work on each note, which stays right as long as the note and its type do not change. */
+  notes?: NoteCache;
+  diagnosticPolicy?: "configured" | "strict";
+  blockedPaths?: ReadonlySet<string>;
+  planned?: PlannedFiles;
+  fill?: ExpansionFill;
+}
+
+/** The model of a collection, with its report. The files can be on a disk or in memory. */
+export function readModel(files: CollectionFiles, registry: SchemaRegistry, options: ModelOptions = {}): CollectionModel {
+  if (options.referenceEdition !== undefined && !isImplementedVersion(options.referenceEdition))
+    throw new RangeError(`This tool does not implement edition ${options.referenceEdition}`);
+  let version = evaluatedVersion(undefined, options.referenceEdition);
+  const mode = validationMode(options.mode);
   const results: ValidationResult[] = [];
   let config: Data = {};
   let configDocument: Document | null = null;
@@ -172,11 +147,11 @@ export function readCollectionModel(
   }
 
   const declaredVersion = config.specification_version;
-  version = evaluatedVersion(declaredVersion, input.referenceEdition);
+  version = evaluatedVersion(declaredVersion, options.referenceEdition);
   const declaration = readExtensionDeclaration(config, registry);
   const requiredExtensions = declaration.required;
   const malformedDeclaration = declaration.issues.length > 0;
-  const requestedExtensions = input.supportedExtensions ?? STANDARD_EXTENSIONS;
+  const requestedExtensions = options.supportedExtensions ?? STANDARD_EXTENSIONS;
   const supportedExtensions = Object.fromEntries(
     Object.entries(STANDARD_EXTENSIONS).filter(([extension, version]) => requestedExtensions[extension] === version),
   );

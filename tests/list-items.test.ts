@@ -2,11 +2,11 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { schemasIn } from "../src/folder";
 import { applyEdit, planEdit, type EditRequest } from "../src/edits";
-import { SchemaRegistry } from "../src/schema-registry";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 const roots: string[] = [];
 afterAll(() => {

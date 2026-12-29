@@ -3,8 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { SchemaRegistry } from "../src/schema-registry";
-import { validateCollection } from "../src/validator";
+import { validateCollection, schemasIn } from "../src/folder";
 
 const roots: string[] = [];
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -39,7 +38,7 @@ test("results carry fixes the schema and note determine (CR-110, CR-112)", () =>
     "MN-99": { kind: "unset_field", field: "status" },
     "NTS-146": { kind: "move_note", path: "Projects/Launch.md" },
   });
-  expect(new SchemaRegistry(schemaDirectory).validate("validation-report.schema.json", report)).toEqual([]);
+  expect(schemasIn(schemaDirectory).validate("validation-report.schema.json", report)).toEqual([]);
 });
 
 test("no fix is offered when a domain value is missing (CR-112)", () => {
@@ -52,7 +51,7 @@ type Data = Record<string, unknown>;
 /** The path that the fix of each note in a wrong place gives; undefined for a finding without one. */
 function moves(storage: object, notes: Record<string, Data>) {
   const report = run(storage, Object.fromEntries(Object.entries(notes).map(([path, stored]) => [path, { tags: ["project"], owner: "me", ...stored }])));
-  expect(new SchemaRegistry(schemaDirectory).validate("validation-report.schema.json", report)).toEqual([]);
+  expect(schemasIn(schemaDirectory).validate("validation-report.schema.json", report)).toEqual([]);
   return Object.fromEntries(
     report.results.filter(({ code }) => code === "path").map(({ path, fix }) => [path, fix?.kind === "move_note" ? fix.path : undefined]),
   );
@@ -115,7 +114,7 @@ function fieldFixes(frontmatter: Data, stored: Data, more: Data = {}, path = "N/
   write(root, ".typedmark/schemas/note.md", { specification_version: "0.4.0", description: "Notes.", storage: { folder_pattern: "N" }, frontmatter, ...more });
   write(root, path, { note_type: "note", ...stored });
   const report = validateCollection({ collectionRoot: root, schemaDirectory });
-  expect(new SchemaRegistry(schemaDirectory).validate("validation-report.schema.json", report)).toEqual([]);
+  expect(schemasIn(schemaDirectory).validate("validation-report.schema.json", report)).toEqual([]);
   return report.results.map(({ rule_id, field, fix }): unknown[] => [rule_id, field, fix]);
 }
 

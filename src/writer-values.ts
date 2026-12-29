@@ -6,7 +6,7 @@ import { derivedValue } from "./expressions";
 import { equalFieldValues, isMapping, isNumber, validateFieldValue, type FieldDefinition } from "./field-values";
 import { generate, type MaterializationRuntime } from "./materialization";
 import { deepYaml } from "./nesting";
-import { inspectBodyLinks, parseNoteLink, type ParsedNoteLink } from "./note-links";
+import { parseNoteLink, type ParsedNoteLink, inspectBodyLinks } from "./note-links";
 
 type Data = Record<string, unknown>;
 type Fields = Record<string, FieldDefinition>;

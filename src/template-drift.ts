@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
+import { digestOfText } from "./digest";
 
 export function regionDigest(content: string): string {
-  return `sha256:${createHash("sha256").update(content.replace(/\r\n?/g, "\n"), "utf8").digest("hex")}`;
+  return `sha256:${digestOfText(content.replace(/\r\n?/g, "\n"))}`;
 }
 
 /** Structural receipt/marker checks precede this three-way digest comparison. */

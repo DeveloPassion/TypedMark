@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validateCollection, validatedModel } from "../src/folder";
 import { planCreate } from "../src/create";
 import { planEdit } from "../src/edits";
 import { reasonOf } from "../src/errors";
@@ -10,7 +11,6 @@ import { WORK } from "../src/journal";
 import { describeCollection, noteFindings, readNote, summarizeFindings } from "../src/read";
 import { planRetype } from "../src/retype";
 import { instantiateSystem } from "../src/system";
-import { validateCollection, validatedModel } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const systems = resolve(import.meta.dir, "../../TypedMarkSystemsMarketplace/systems");
@@ -60,7 +60,7 @@ function collection(files: Record<string, string | Data>, config: Data = {}) {
   return root;
 }
 const at = (collectionRoot: string) => ({ collectionRoot, schemaDirectory });
-const read = (root: string, note: string) => readNote(at(root), note);
+const read = (root: string, note: string) => readNote(validatedModel(at(root)), note);
 const task = (data: Data = {}, body = "") => markdown({ note_type: "task", title: "A", ...data }, body);
 function reason(run: () => unknown) {
   try {
@@ -95,7 +95,7 @@ test("describe gives the types, the views, and the state of the notes", () => {
     },
     { label: "My reading", ...views },
   );
-  const described = describeCollection(at(root));
+  const described = describeCollection(validatedModel(at(root)));
   expect(described).toMatchObject({
     name: "reading",
     label: "My reading",
@@ -126,10 +126,10 @@ test("describe gives the types, the views, and the state of the notes", () => {
 
 test("describe names a type that cannot be used, and refuses a configuration that cannot be used", () => {
   const root = collection({ ".typedmark/schemas/bad.md": { ...version, description: "Bad.", frontmatter: { a: { type: "nothing" } } } });
-  expect(describeCollection(at(root)).types.find(({ type }) => type === "bad")?.problem).toBeString();
+  expect(describeCollection(validatedModel(at(root))).types.find(({ type }) => type === "bad")?.problem).toBeString();
   write(root, "typedmark.md", "---\nname: [\n---\n");
-  expect(reason(() => describeCollection(at(root)))?.message).toStartWith("typedmark.md cannot be used: ");
-  expect(reason(() => readNote(at(root), "A"))?.message).toStartWith("typedmark.md cannot be used: ");
+  expect(reason(() => describeCollection(validatedModel(at(root))))?.message).toStartWith("typedmark.md cannot be used: ");
+  expect(reason(() => readNote(validatedModel(at(root)), "A"))?.message).toStartWith("typedmark.md cannot be used: ");
 });
 
 test("a note is named by its path with any slash, or by its id, name, or alias", () => {

@@ -1,7 +1,7 @@
-import { basename } from "node:path";
+import { basename } from "./posix-path";
 import type { CollectionFiles } from "./collection-files";
 import { FrontmatterError, frontmatterFailureRule, parseMarkdown } from "./frontmatter";
-import { ORDERING_OPERATORS, validateAutomationRule } from "./automation-rules";
+import { validateAutomationRule, ORDERING_OPERATORS } from "./automation-rules";
 import { QueryError } from "./query-engine";
 import type { CollectionModel } from "./collection-model";
 import type { SchemaRegistry } from "./schema-registry";

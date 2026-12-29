@@ -1,9 +1,11 @@
 import { existsSync, lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { diskFiles } from "./disk-files";
+import { readCollectionModel } from "./folder";
 import { getCapabilities } from "./adapter";
 import { checkLinks } from "./add-system";
-import { diskFiles, MemoryFiles, withFiles } from "./collection-files";
+import { MemoryFiles, withFiles } from "./collection-files";
 import type { CollectionModel } from "./collection-model";
 import { collectionState } from "./collection-state";
 import { composeSystems, CompositionError, nfc, type CompositionResult } from "./compose";
@@ -13,8 +15,7 @@ import { namesOnDisk, occupied } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
 import { exclusionPatterns, isSubtreeExcluded } from "./paths";
 import { summarizeFindings, type FindingCounts, type FindingGroup } from "./read";
-import { applyUpdate, checkPlaces, CONFIG, frontmatter, tree, type UpdatePlan } from "./update";
-import { readCollectionModel } from "./validator";
+import { applyUpdate, checkPlaces, CONFIG, frontmatter, type UpdatePlan, tree } from "./update";
 
 export interface AdoptInput {
   /** A folder that is no collection yet, with or without notes. */

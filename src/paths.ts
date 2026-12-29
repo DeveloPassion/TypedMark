@@ -1,3 +1,8 @@
+/** Holds the new files, the old files, and the journal while a change is written. It is also the lock: only one process can have it. */
+export const WORK = ".typedmark-update";
+/** Whether an entry of the collection root is this folder, or one that a writer prepares or removes beside it. */
+export const isWork = (name: string): boolean => name === WORK || name.startsWith(`${WORK}-`);
+
 export function exclusionPatterns(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [".git/**"];
 }

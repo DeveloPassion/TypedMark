@@ -1,17 +1,16 @@
 import { afterAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validateCollection, schemasIn } from "../src/folder";
 import type { CollectionModel } from "../src/collection-model";
 import { planRepairs } from "../src/edits";
 import { ignoresCase } from "../src/names-on-disk";
 import { applyRepair, planRepair, type RepairScope } from "../src/repair";
-import { SchemaRegistry } from "../src/schema-registry";
-import { validateCollection } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 const roots: string[] = [];
 afterAll(() => {

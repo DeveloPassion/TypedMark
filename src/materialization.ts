@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
 import { Temporal } from "@js-temporal/polyfill";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { InputError } from "./errors";
 import { markerArchived } from "./archive-markers";
 import { noteFieldDefinitions, type ManagedNote } from "./collection-model";
@@ -18,7 +18,14 @@ export interface MaterializationRuntime {
   instant(): string;
   uuid(): string;
 }
-export const SYSTEM_RUNTIME: MaterializationRuntime = { instant: () => Temporal.Now.instant().toString(), uuid: randomUUID };
+/** A random UUID of version 4. `crypto.randomUUID` is not in each web view: a page without a secure address has only this. */
+function randomId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  return bytesToHex(bytes).replace(/^(.{8})(.{4})(.{4})(.{4})/u, "$1-$2-$3-$4-");
+}
+export const SYSTEM_RUNTIME: MaterializationRuntime = { instant: () => Temporal.Now.instant().toString(), uuid: randomId };
 export class MaterializationError extends InputError {
   constructor(
     readonly rule: string,

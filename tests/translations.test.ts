@@ -1,18 +1,18 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { diskFiles } from "../src/collection-files";
+import { viewInFolder } from "../src/folder-view";
+import { diskFiles } from "../src/disk-files";
+import { validateCollection, schemasIn } from "../src/folder";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
 import { exportCollectionEffectiveSchema } from "../src/effective-schema";
 import { ignoresCase } from "../src/names-on-disk";
-import { presentView, renderPresentation } from "../src/present";
+import { renderPresentation } from "../src/present";
 import { reportTranslations } from "../src/translation-report";
 import { lookupTags, readTranslations, translator } from "../src/translations";
-import { SchemaRegistry } from "../src/schema-registry";
 import { applyUpdate, planUpdate } from "../src/update";
 import { applyUpgrade, planUpgrade } from "../src/upgrade";
-import { validateCollection } from "../src/validator";
 import { composed, folder, instantiated, release, system } from "./compose-fixture";
 import { read, schemaDirectory, write } from "./update-fixture";
 
@@ -45,8 +45,7 @@ function collection(files: Record<string, string> = {}, extensions = `${EXTENSIO
 }
 const validate = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory });
 const findings = (root: string) => validate(root).results.map(({ rule_id, path }) => `${rule_id} ${path.replace(`${TRANSLATIONS}/`, "")}`);
-const artifacts = (root: string) =>
-  readTranslations(diskFiles(root), ".typedmark", new SchemaRegistry(schemaDirectory)).artifacts.map(({ translation }) => translation);
+const artifacts = (root: string) => readTranslations(diskFiles(root), ".typedmark", schemasIn(schemaDirectory)).artifacts.map(({ translation }) => translation);
 const french = artifact("garden-fr", "fr", [
   ["Task", "Tâche"],
   ["board", "Tableau"],
@@ -56,7 +55,7 @@ const french = artifact("garden-fr", "fr", [
   ["None", "Aucun"],
   ["No such text", "Rien"],
 ]);
-const board = (root: string, language?: string) => presentView(root, schemaDirectory, "board", language);
+const board = (root: string, language?: string) => viewInFolder(root, schemaDirectory, "board", language);
 const labels = (root: string, language?: string) => {
   const shown = board(root, language);
   return [
@@ -96,9 +95,9 @@ test("a language changes what a view shows from labels and identifiers, never a 
   expect(labels(root, "fr-BE")).toEqual(["Tableau", "Tâche", "Échéance", "home: À faire,Task,Autre", "Aucun: À faire,Task"]);
   expect(labels(root, "de")).toEqual(labels(root));
   expect(board(root, "fr").lanes![0]!.value).toBe("home");
-  const days = presentView(root, schemaDirectory, "days", "fr");
+  const days = viewInFolder(root, schemaDirectory, "days", "fr");
   expect(renderPresentation(days)).toContain("## Backlog: Échéance");
-  expect(renderPresentation(presentView(root, schemaDirectory, "days"))).toContain("## Backlog: due_on");
+  expect(renderPresentation(viewInFolder(root, schemaDirectory, "days"))).toContain("## Backlog: due_on");
   const exported = () => exportCollectionEffectiveSchema({ collectionRoot: root, schemaDirectory }, "task");
   const translated = exported();
   rmSync(join(root, `${TRANSLATIONS}/garden-fr.md`));
@@ -273,7 +272,7 @@ test("a backlog of a column named like a property of every object shows its name
     .replace("dates: [{column: due_on}]", "dates: [{column: constructor}, {column: status, label: To do}]")
     .replace("field: status, as: status}", "field: due_on, as: status}");
   write(root, ".typedmark/views/days.md", view);
-  const shown = renderPresentation(presentView(root, schemaDirectory, "days", "fr"));
+  const shown = renderPresentation(viewInFolder(root, schemaDirectory, "days", "fr"));
   expect(shown).toContain("## Backlog: constructor\n");
   expect(shown).toContain("## Backlog: À faire\n");
 });

@@ -3,10 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validateCollection, schemasIn } from "../src/folder";
 import type { CollectionModel, ManagedNote } from "../src/collection-model";
 import { buildRelationshipGraph, inspectBodyLinks, parseNoteLink } from "../src/note-links";
-import { SchemaRegistry } from "../src/schema-registry";
-import { validateCollection } from "../src/validator";
 
 const sourcePath = "Notes/Source.md";
 
@@ -263,7 +262,7 @@ test.each([
 });
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const roots: string[] = [];
 
 function writeNote(root: string, path: string, data: Record<string, unknown>, body = "") {

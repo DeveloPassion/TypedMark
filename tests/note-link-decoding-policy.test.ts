@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { readCollectionModel, validateCollection } from "../src/folder";
 import { validateFieldValue } from "../src/field-values";
 import * as noteLinks from "../src/note-links";
 import { interpretNoteLinkAnchor as interpret } from "../src/note-links";
 import { queryCollection } from "../src/query";
-import { readCollectionModel, validateCollection } from "../src/validator";
 
 test.each([
   ["%5Eblock", "block", "block"],

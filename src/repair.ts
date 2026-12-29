@@ -1,3 +1,4 @@
+import type { Reuse } from "./folder";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { applyEdit, exactFrontmatter, planRepairs, type EditPlan, type NoteRepair } from "./edits";
 import { InputError } from "./errors";
@@ -7,7 +8,6 @@ import { compareUnicodeCodePoints } from "./order";
 import { noteOf } from "./read";
 import { matchesNoteType } from "./reuse";
 import type { FixAction, ValidationResult } from "./types";
-import type { Reuse } from "./validator";
 import { isDerived } from "./writer-values";
 
 type Data = Record<string, unknown>;

@@ -3,13 +3,13 @@ import Ajv2020 from "ajv/dist/2020";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
-import { SchemaRegistry } from "../src/schema-registry";
+import { schemasIn } from "../src/folder";
 // Test-only dependency on the pinned specification checkout; production still
 // loads JSON Schemas only. This module has no runtime package dependencies.
 import { shapeValue } from "../../TypedMarkSpecification/schema/shape-value";
 
 const directory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(directory);
+const registry = schemasIn(directory);
 const ajv = new Ajv2020({ allErrors: true, strict: false, validateFormats: false });
 const ids = new Map<string, string>();
 for (const name of readdirSync(directory).filter((name) => name.endsWith(".schema.json"))) {

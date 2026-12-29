@@ -1,3 +1,5 @@
+import { viewInFolder } from "./folder-view";
+import { reusing, validatedModel } from "./folder";
 import { exactJson } from "./exact-reading";
 import { withoutCycles } from "./cycles";
 import { resolve } from "node:path";
@@ -8,7 +10,6 @@ import { checkMigrationReadiness, instantiateSystem } from "./system";
 import { composeSystems, CompositionError } from "./compose";
 import { sharedNotes } from "./names-on-disk";
 import { followsLine02, isImplementedVersion } from "./specification-lines";
-import { reusing, validatedModel } from "./validator";
 import { queryCollection } from "./query";
 import { readJson } from "./utf8";
 import { InputError, messageOf, reasonOf } from "./errors";
@@ -25,7 +26,7 @@ import { applyAdoption, planAdoption } from "./adopt";
 import { findingsOfEdit } from "./added-findings";
 import { applySuggestions, suggestTypes } from "./suggest-types";
 import { exportCollectionEffectiveSchema } from "./effective-schema";
-import { presentView, renderPresentation, viewAnswer } from "./present";
+import { renderPresentation, viewAnswer } from "./present";
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "./read";
@@ -84,10 +85,10 @@ async function main(): Promise<void> {
   } else if (command === "describe") {
     // Read-only: what the collection holds, small enough to read first.
     const options = { language: languageTag() };
-    console.log(json(describeCollection({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }, options)));
+    console.log(json(describeCollection(validatedModel({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }), options)));
   } else if (command === "read") {
     // Read-only: one note, with its links in both directions and its findings.
-    console.log(json(readNote({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }, first)));
+    console.log(json(readNote(validatedModel({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }), first)));
   } else if (command === "mcp") {
     // A server for an MCP client. It ends when the client closes standard input.
     await serveMcp({ collectionRoot: collectionAt(target), schemaDirectory: schemas(), writes: has("--write") });
@@ -213,7 +214,7 @@ async function main(): Promise<void> {
   } else if (command === "view") {
     // Read-only: evaluates and arranges one saved view, as text or as the JSON presentation.
     const language = languageTag();
-    const presentation = presentView(collectionAt(target), schemas(), first, language, (notice) => console.error(`Notice: ${notice}`));
+    const presentation = viewInFolder(collectionAt(target), schemas(), first, language, (notice) => console.error(`Notice: ${notice}`));
     process.stdout.write(option("--format") === "json" ? `${json(viewAnswer(presentation))}\n` : renderPresentation(presentation));
   } else if (command === "translations") {
     // Read-only: what a translation file of this language needs.

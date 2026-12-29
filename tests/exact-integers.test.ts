@@ -2,6 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { viewInFolder } from "../src/folder-view";
+import { validateCollection, validatedModel, schemasIn } from "../src/folder";
 import { applyCreate, planCreate } from "../src/create";
 import { applyEdit, editFrontmatter, planEdit } from "../src/edits";
 import { answerJson, columnsAsText } from "../src/exact-integers";
@@ -9,17 +11,15 @@ import { exactJson, integerOf, parseJson, type Integer } from "../src/exact-read
 import { expansionValues } from "../src/expansion-sources";
 import { compareNumbers } from "../src/field-values";
 import { parseMarkdown } from "../src/frontmatter";
-import { presentView, renderPresentation, viewAnswer } from "../src/present";
+import { renderPresentation, viewAnswer } from "../src/present";
 import { queryCollection } from "../src/query";
 import { evaluateQuery, parseQuery } from "../src/query-engine";
 import { runQueryCases } from "../src/query-vectors";
 import { applyRetype, planRetype } from "../src/retype";
-import { SchemaRegistry } from "../src/schema-registry";
 import { rollUp } from "../src/tree-views";
-import { validateCollection, validatedModel } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 const roots: string[] = [];
 afterEach(() => {
@@ -126,11 +126,11 @@ test("query and view compare and show each digit, and name the columns that JSON
   expect(validateCollection({ collectionRoot: root, schemaDirectory }).results).toEqual([]);
   expect(pathsOf(query(root, where("equals", 9007199254740992n)))).toEqual(["N/B.md"]);
   expect(pathsOf(query(root, where("greater_than", 9007199254740992n)))).toEqual(["N/A.md"]);
-  const list = presentView(root, schemaDirectory, "list");
+  const list = viewInFolder(root, schemaDirectory, "list");
   expect(list.rows!.map(({ values }) => values.size)).toEqual([BigInt(big), 9007199254740992n, 3]);
   expect(renderPresentation(list)).toContain(big);
   expect(viewAnswer(list).numbers_as_text).toEqual(["size"]);
-  const lanes = viewAnswer(presentView(root, schemaDirectory, "lanes"));
+  const lanes = viewAnswer(viewInFolder(root, schemaDirectory, "lanes"));
   expect(lanes.lanes!.map(({ value, columns }) => [value, columns[0]!.rows.length])).toEqual([
     [3, 1],
     [9007199254740992n, 1],
@@ -407,7 +407,7 @@ test("a board names a column whose own value is text in JSON, and effective-sche
       ".typedmark/views/board.md": `---\nspecification_version: 0.4.0\nview: board\ndescription: D.\nquery:\n  specification_version: 0.4.0\n  select: [{kind: path, as: path}, {kind: field, field: size, as: size}]\npresentation:\n  layout: board\n  fields: [{column: path}]\n  board: {column: size, columns: [{value: ${big}}]}\n---\n`,
     },
   );
-  const answer = JSON.parse(answerJson(viewAnswer(presentView(root, schemaDirectory, "board"))));
+  const answer = JSON.parse(answerJson(viewAnswer(viewInFolder(root, schemaDirectory, "board"))));
   expect(JSON.stringify(answer.lanes)).toContain(`"value":"${big}"`);
   expect(answer.numbers_as_text).toEqual(["size"]);
   const shown = Bun.spawnSync(["bun", cli, "effective-schema", root, "item", "--schemas", schemaDirectory]);

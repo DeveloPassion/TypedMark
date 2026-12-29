@@ -13,6 +13,7 @@ source of truth.
 bun install
 bun run test
 bun run typecheck
+bun run engine
 
 # Advertise implemented contracts
 bun run validate capabilities
@@ -601,10 +602,15 @@ values are never silently written or substituted into the read-only model.
 Omitted nullable fields keep the normal null fallback, and disabled Expressions
 block affected query models, including unrecognized nested constructs.
 
-Library callers use `validateCollection` from `src/validator.ts`, discover
+Library callers use `validateCollection` from `src/folder.ts`, discover
 contracts with `getCapabilities`, and compare or run vectors through
 `src/adapter.ts`. Operational failures throw; they are never converted into an
 empty validation report.
+
+A program without Node or a folder, such as an editor on a phone, uses `src/engine.ts`. It
+gets the files as bytes and the JSON Schemas as data. `bun run engine` bundles it for a
+browser and runs the golden vectors through the bundle. See the
+[engine decision](docs/decisions/087-engine-without-node.md).
 
 Read-only Systems validation checks scaffold targets
 against the resolved concrete schema inventory (`SCE-17`). Missing or abstract

@@ -3,15 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { SchemaRegistry } from "../src/schema-registry";
-import { validateCollection } from "../src/validator";
+import { validateCollection, schemasIn } from "../src/folder";
 import { checkMigrationReadiness } from "../src/system";
 import type { ExtensionMap, ValidationMode } from "../src/types";
 
 type Data = Record<string, unknown>;
 const roots: string[] = [];
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const extensions = { "typedmark:systems": "0.1.0", "typedmark:reuse": "0.1.0" };
 function write(root: string, path: string, data: Data) {
   mkdirSync(dirname(join(root, path)), { recursive: true });

@@ -3,11 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { viewInFolder } from "../src/folder-view";
+import { validateCollection } from "../src/folder";
 import { applyEdit, planEdit } from "../src/edits";
-import { presentView, type PresentedTreeNode } from "../src/present";
+import { type PresentedTreeNode } from "../src/present";
 import { evaluatedVersion, isBestEffortVersion, isImplementedVersion, specificationLine } from "../src/specification-lines";
 import { arrangeTree, type TreeNode } from "../src/tree-views";
-import { validateCollection } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];
@@ -116,7 +117,7 @@ function board(version: string) {
 }
 /** Lane / column: notes, without the empty columns. */
 const cards = (root: string, view: string) =>
-  presentView(root, schemaDirectory, view).lanes!.flatMap((lane) =>
+  viewInFolder(root, schemaDirectory, view).lanes!.flatMap((lane) =>
     lane.columns.flatMap((column) =>
       column.rows.length ? [`${lane.label}/${column.label}: ${column.rows.map(({ path }) => path.slice(0, -3)).join(" ")}`] : [],
     ),
@@ -128,7 +129,7 @@ test("a board of line 0.2 places a row by its effective value (CM-623 to CM-625)
   expect(cards(root, "by-status")).toEqual(["home/open: Default", "home/Other: Null", "work/open: Stored"]);
   // The rank and the presented fields keep the projected value.
   expect(cards(root, "by-mapped")).toEqual(["/open: Stored Default", "/Other: Null"]);
-  const [lane] = presentView(root, schemaDirectory, "by-status").lanes!;
+  const [lane] = viewInFolder(root, schemaDirectory, "by-status").lanes!;
   expect(lane!.columns[0]!.rows).toEqual([{ path: "Default.md", values: { path: "Default.md", status: null, rank: null } }]);
   expect(cards(root, "by-stage")).toEqual(["/draft: Stored Default", "/Other: Null"]);
   // The default is no value of the mapped definition, so the row has none.

@@ -2,9 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { regionDigest } from "../src/template-drift";
 import { applyUpgrade, planUpgrade } from "../src/upgrade";
-import { validateCollection } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const cli = resolve(import.meta.dir, "../src/cli.ts");

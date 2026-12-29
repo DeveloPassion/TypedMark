@@ -1,7 +1,7 @@
 # An Obsidian plugin, also on a phone
 
-Status: design, 2026-12-29. Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
-[TypedMarkSpecification#185](https://github.com/DeveloPassion/TypedMarkSpecification/issues/185). Nothing of it is built.
+Status: design, 2026-12-29. Step 1 is built: see the [engine decision](087-engine-without-node.md). Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
+[TypedMarkSpecification#185](https://github.com/DeveloPassion/TypedMarkSpecification/issues/185). The rest is not built.
 Extends the [safe-writes decision](068-safe-writes.md), the [planned-state decision](078-the-collection-as-planned.md), and the
 [open-collection decision](081-open-collection.md).
 
@@ -173,7 +173,7 @@ Each number is from one run. The slowed page is no phone, and the time to read t
 
 ## The order of the build
 
-The build starts on 2027-01-12 at the earliest. Each step can be released by itself.
+The build started on 2026-12-29. Each step can be released by itself.
 
 1. **Engine: the entry without Node,** with the CI job, for the model, the read functions, and `presentView`.
 2. **Plugin: the test on a phone.** It loads a collection and shows the times above, the time to read the files and to ask for their times, and the memory. The planners come from a test bundle

@@ -2,9 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { validateCollection } from "../src/folder";
 import { FrontmatterError, parseMarkdown } from "../src/frontmatter";
 import { instantiateSystem } from "../src/system";
-import { validateCollection } from "../src/validator";
 
 // FND-25 fixes Core resolution independently of an authored version directive.
 // The YAML document marker has a trailing space: FND-33 only closes frontmatter

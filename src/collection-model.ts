@@ -52,7 +52,7 @@ export interface ExpansionFill {
 }
 /** A change that is not written yet, by normalized path. */
 export interface PlannedFiles {
-  content: ReadonlyMap<string, Buffer>;
+  content: ReadonlyMap<string, Uint8Array>;
   removed: ReadonlySet<string>;
   /** Files that move as they are, old path to new path. */
   moved: ReadonlyMap<string, string>;

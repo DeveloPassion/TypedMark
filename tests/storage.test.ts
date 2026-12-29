@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { validateCollection } from "../src/validator";
+import { validateCollection } from "../src/folder";
 import { queryCollection } from "../src/query";
 import { resolveStoragePath } from "../src/storage";
 

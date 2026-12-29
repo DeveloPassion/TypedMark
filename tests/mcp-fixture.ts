@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { schemasIn } from "../src/folder";
 import type { Written } from "../src/mcp/catalog";
-import { LIMITS, Sandbox, type CodeError, type Limits } from "../src/mcp/sandbox";
+import { Sandbox, type CodeError, type Limits, LIMITS } from "../src/mcp/sandbox";
 import { toolsOf } from "../src/mcp/tools";
 import { OpenCollection } from "../src/open-collection";
-import { SchemaRegistry } from "../src/schema-registry";
 
 export const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 export const cliPath = resolve(import.meta.dir, "../src/cli.ts");
 
 type Data = Record<string, unknown>;

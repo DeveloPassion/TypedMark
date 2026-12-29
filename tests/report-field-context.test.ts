@@ -3,11 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { SchemaRegistry } from "../src/schema-registry";
-import { validateCollection } from "../src/validator";
+import { validateCollection, schemasIn } from "../src/folder";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const roots: string[] = [];
 const notePath = "Notes/Café.md";
 type UnknownFieldPolicy = "error" | "warn" | "info" | "off";

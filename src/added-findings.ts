@@ -1,8 +1,8 @@
+import { readCollectionModel, type Reuse } from "./folder";
 import type { PlannedFiles } from "./collection-model";
 import type { EditPlan } from "./edits";
 import { logicalPath } from "./names-on-disk";
 import type { Severity, ValidationResult } from "./types";
-import { readCollectionModel, type Reuse } from "./validator";
 
 export interface AddedFinding {
   /** The path of the note after the change. */

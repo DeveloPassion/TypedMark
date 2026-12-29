@@ -2,9 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { applyEdit, planEdit, type EditRequest } from "../src/edits";
 import { applyRetype, planRetype } from "../src/retype";
-import { validateCollection } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const runtime = { instant: () => "2026-12-27T10:00:00Z", uuid: () => "00000000-0000-4000-8000-000000000000" };

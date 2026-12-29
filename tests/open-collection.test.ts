@@ -3,23 +3,24 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { inspect } from "node:util";
+import { viewInFolder } from "../src/folder-view";
+import { stableFiles } from "../src/snapshot";
+import { diskFiles } from "../src/disk-files";
+import { readCollectionModel, validatedModel, schemasIn } from "../src/folder";
 import { findingsOfEdit } from "../src/added-findings";
-import { diskFiles, MemoryFiles } from "../src/collection-files";
+import { MemoryFiles } from "../src/collection-files";
 import type { CollectionModel } from "../src/collection-model";
 import { planCreate } from "../src/create";
 import { applyEdit, planEdit } from "../src/edits";
 import { reasonOf } from "../src/errors";
 import { ignoresCase } from "../src/names-on-disk";
 import { OpenCollection } from "../src/open-collection";
-import { presentView } from "../src/present";
 import { readNote } from "../src/read";
 import { planRetype } from "../src/retype";
-import { SchemaRegistry } from "../src/schema-registry";
 import { suggestTypes } from "../src/suggest-types";
-import { readCollectionModel, validatedModel } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const roots: string[] = [];
 afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })));
 
@@ -131,19 +132,19 @@ test("the bytes of a caller are copied", () => {
 test("a folder is read again only when it changed, and its answer is never old", () => {
   const root = collection();
   const open = new OpenCollection(registry);
-  const before = open.load(root).model();
-  expect(open.load(root).model()).toBe(before);
+  const before = open.load(stableFiles(root)).model();
+  expect(open.load(stableFiles(root)).model()).toBe(before);
   // The same length, so neither the size nor a coarse time shows the change.
   write(root, "Tasks/B.md", START["Tasks/B.md"]!.replace("title: B", "title: X"));
   expect(
     open
-      .load(root)
+      .load(stableFiles(root))
       .model()
       .report.results.map(({ path }) => path),
   ).toContain("Tasks/B.md");
   write(root, "Tasks/B.md", START["Tasks/B.md"]!);
   expect(() => open.set("Tasks/New.md", Buffer.from("x"))).toThrow("comes from a folder");
-  expect(open.load(root).model().documents).toHaveLength(before.documents.length);
+  expect(open.load(stableFiles(root)).model().documents).toHaveLength(before.documents.length);
 });
 
 function randomOf(seed: number) {
@@ -214,9 +215,9 @@ test.each([1, 2, 3, 4])("after random changes, what is kept never shows (seed %i
     const fresh = validatedModel(at, { registry });
     const wanted = all(fresh);
     freeze(parts(open.model()));
-    freeze(parts(loaded.load(root).model()));
+    freeze(parts(loaded.load(stableFiles(root)).model()));
     expect(all(open.model()), `step ${step}: ${path}`).toBe(wanted);
-    expect(all(loaded.load(root).model())).toBe(wanted);
+    expect(all(loaded.load(stableFiles(root)).model())).toBe(wanted);
     expect(all(readCollectionModel(at, loaded.reuse))).toBe(all(readCollectionModel(at, { registry })));
     findings += fresh.report.results.length;
   }
@@ -233,18 +234,18 @@ test("each planner gives the same plan with what a server keeps, and changes not
       return [plan, findingsOfEdit(root, schemaDirectory, "Tasks/B.md", plan, ["status"], false, reuse)];
     },
     (reuse) => planRetype(root, schemaDirectory, "Tasks/B.md", "project", {}, reuse),
-    (reuse) => presentView(root, schemaDirectory, "all", undefined, () => {}, reuse),
+    (reuse) => viewInFolder(root, schemaDirectory, "all", undefined, () => {}, reuse),
     (reuse) => suggestTypes(root, schemaDirectory, reuse),
   ];
   for (let round = 0; round < 2; round++)
     for (const ask of asked) {
-      freeze(parts(open.load(root).model()));
+      freeze(parts(open.load(stableFiles(root)).model()));
       freeze(parts(readCollectionModel({ collectionRoot: root, schemaDirectory }, open.reuse)));
       expect(all(ask(open.reuse))).toBe(all(ask()));
     }
   const created = planCreate(root, schemaDirectory, { noteType: "task", values: { title: "New" } }, open.reuse);
   expect(created.unresolved).toEqual([]);
-  expect(readNote(open.load(root).model(), "Tasks/A.md").effective).toMatchObject({ status: "todo" });
+  expect(readNote(open.load(stableFiles(root)).model(), "Tasks/A.md").effective).toMatchObject({ status: "todo" });
 });
 
 test("a plan with kept work still stops at each change of the collection since (ER-14)", () => {
@@ -257,7 +258,7 @@ test("a plan with kept work still stops at each change of the collection since (
   ] as const) {
     const root = collection();
     const open = new OpenCollection(registry);
-    open.load(root).model();
+    open.load(stableFiles(root)).model();
     const plan = planEdit(root, schemaDirectory, { path: "Tasks/B.md", set: { status: "done" } }, open.reuse);
     expect(plan.unresolved).toEqual([]);
     write(root, path, content);

@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import type { ValidateCollectionInput } from "../src/types";
-import { validateCollection } from "../src/validator";
 
 type Data = Record<string, unknown>;
 const roots: string[] = [];

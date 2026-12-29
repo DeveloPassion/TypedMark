@@ -1,19 +1,18 @@
-import { posix } from "node:path";
+import { basename } from "./posix-path";
 import { refuseConfiguration, type CollectionModel, type CollectionNote, type ManagedNote } from "./collection-model";
 import { equalValues, INSIDE_ITSELF } from "./cycles";
 import { InputError } from "./errors";
 import { inJson, withTexts } from "./exact-integers";
 import { present } from "./field-needs";
 import { isMapping } from "./field-values";
-import { logicalPath, severalFiles } from "./names-on-disk";
+import { normalizedPath, severalFiles } from "./names";
 import { admittedBy, inspectBodyLinks, isNamed, NoteLinkError, notesNamed, resolveNoteLink, storedLinks, type ParsedNoteLink } from "./note-links";
 import { compareUnicodeCodePoints } from "./order";
 import { isImplementedVersion, isSpecificationVersion } from "./specification-lines";
 import type { StorageDefinition } from "./storage";
-import { usableTranslations, type TranslationReport } from "./translation-report";
-import { translator } from "./translations";
+import { translator, type TranslationProblem, usableTranslations } from "./translations";
 import type { Severity, ValidationReport, ValidationResult } from "./types";
-import { duplicateOf, selectNoteType, validatedModel } from "./validator";
+import { duplicateOf, selectNoteType } from "./validator";
 
 /*
  * Answers about a collection as plain data, for a command, a server, or an editor. Nothing here
@@ -21,10 +20,6 @@ import { duplicateOf, selectNoteType, validatedModel } from "./validator";
  */
 
 type Data = Record<string, unknown>;
-
-/** Where a collection is, or its model, for a caller that asks more than one question about one state. */
-export type CollectionSource = CollectionModel | { collectionRoot: string; schemaDirectory: string };
-const modelOf = (source: CollectionSource): CollectionModel => ("report" in source ? source : validatedModel(source));
 
 /** What the check of the complete collection says. It stands beside each answer about a part of it. */
 export type CheckedCollection = Pick<ValidationReport, "specification_version" | "mode" | "evaluation" | "valid">;
@@ -114,15 +109,14 @@ export interface CollectionDescription {
   views: DescribedView[];
   findings: Pick<ValidationReport, "evaluation" | "valid"> & FindingCounts;
   /** Why a translation file is not used for the requested language. */
-  translation_problems?: TranslationReport["problems"];
+  translation_problems?: TranslationProblem[];
 }
 
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
 const byKey = ([left]: [string, unknown], [right]: [string, unknown]) => compareUnicodeCodePoints(left, right);
 
 /** What a collection holds: its types, its saved views, and the state of its notes. A language changes only labels and descriptions (TRN-13). */
-export function describeCollection(source: CollectionSource, options: { language?: string } = {}): CollectionDescription {
-  const model = modelOf(source);
+export function describeCollection(model: CollectionModel, options: { language?: string } = {}): CollectionDescription {
   const { config, report, documents, associationIssue: problem } = model;
   refuseConfiguration(model);
   const { artifacts, problems } = usableTranslations(model);
@@ -132,7 +126,8 @@ export function describeCollection(source: CollectionSource, options: { language
 
   const unreadable = documents.filter(({ frontmatterValid }) => frontmatterValid === false).length;
   const counted = problem ? { problem } : { notes: documents.length, without_type: documents.length - model.notes.length - unreadable, unreadable };
-  const ofType = Map.groupBy(model.notes, ({ noteType }) => noteType);
+  const ofType = new Map<string, ManagedNote[]>();
+  for (const note of model.notes) if (!ofType.get(note.noteType)?.push(note)) ofType.set(note.noteType, [note]);
   const types = [...model.schemas].sort(byKey).map(([type, schema]): DescribedType => {
     const issue = model.schemaIssues?.get(type);
     const notes = ofType.get(type) ?? [];
@@ -169,7 +164,7 @@ const LISTED = 20;
 
 /** The note that a caller means: by its path, or else by its id, its name, or an alias (NL-18). Nothing decides between two notes. */
 export function noteOf(model: CollectionModel, given: string): CollectionNote {
-  const path = logicalPath(given.replaceAll("\\", "/")).replace(/^\//u, "");
+  const path = normalizedPath(given.replaceAll("\\", "/")).replace(/^\//u, "");
   for (const candidate of [path, `${path}.md`]) {
     const [found, ...others] = model.documents.filter((document) => document.path === candidate);
     if (others.length) throw new InputError(severalFiles(candidate, others.length + 1));
@@ -238,8 +233,7 @@ function findingsOn({ report }: CollectionModel, path: string, managed: ManagedN
 }
 
 /** The findings on one note, from the check of the complete collection. */
-export function noteFindings(source: CollectionSource, note: string): NoteFindings {
-  const model = modelOf(source);
+export function noteFindings(model: CollectionModel, note: string): NoteFindings {
   const document = noteOf(model, note);
   const managed = managedOf(model, document);
   return present({
@@ -291,15 +285,14 @@ export interface NoteReading {
 }
 
 /** One note with its text, its values, its links in both directions, and its findings. */
-export function readNote(source: CollectionSource, note: string): NoteReading {
-  const model = modelOf(source);
+export function readNote(model: CollectionModel, note: string): NoteReading {
   const document = noteOf(model, note);
   const managed = managedOf(model, document);
   const values = managed?.values ?? document.stored;
   const stored = plain(document.exact ?? document.stored) as Data;
   const effective = managed ? (plain(effectiveOnly(document, managed)) as Data) : {};
   const numbers = new Set([...numbersAsText(document.stored, stored), ...numbersAsText(values, effective)]);
-  const title = text(values.title) ?? (managed ? null : posix.basename(document.path, ".md"));
+  const title = text(values.title) ?? (managed ? null : basename(document.path, ".md"));
   return present({
     path: document.path,
     type: managed?.noteType ?? null,
@@ -334,7 +327,7 @@ function plain(value: unknown, open: readonly unknown[] = []): unknown {
   if (typeof value === "number" && !Number.isFinite(value)) return String(value);
   if (value === null || typeof value !== "object") return value;
   if (value instanceof Date) return value.toJSON();
-  if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
+  if (value instanceof Uint8Array) return btoa(Array.from(value, (byte) => String.fromCharCode(byte)).join(""));
   if (open.includes(value)) return INSIDE_ITSELF;
   const inner = (part: unknown) => plain(part, [...open, value]);
   if (Array.isArray(value) || value instanceof Set) return [...value].map(inner);

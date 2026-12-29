@@ -2,12 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { viewInFolder } from "../src/folder-view";
+import { validateCollection } from "../src/folder";
 import { applyEdit, planEdit, type EditRequest } from "../src/edits";
-import { presentView } from "../src/present";
 import { applyRetype, planRetype } from "../src/retype";
 import { applySuggestions } from "../src/suggest-types";
 import { applyUpdate } from "../src/update";
-import { validateCollection } from "../src/validator";
 import * as release from "./update-fixture";
 
 const { schemaDirectory, snapshot } = release;
@@ -429,7 +429,7 @@ describe("reports have normalized paths (CR-33)", () => {
       `${CAFE_NFD}/views/all.md`,
       "---\nspecification_version: 0.1.0\nview: all\ndescription: All tasks.\nquery:\n  specification_version: 0.1.0\n  note_types: [task]\n  select: [{kind: path, as: path}]\npresentation:\n  layout: table\n  fields: [{column: path}]\n---\n",
     );
-    expect(presentView(root, schemaDirectory, "all")).toMatchObject({ view: "all", rows: [{ path: "Work/T.md" }] });
+    expect(viewInFolder(root, schemaDirectory, "all")).toMatchObject({ view: "all", rows: [{ path: "Work/T.md" }] });
   });
 
   test("validate gives a notice for a note that exists in both forms, outside the report", () => {

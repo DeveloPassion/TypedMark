@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { presentView, renderPresentation } from "../src/present";
+import { viewInFolder } from "../src/folder-view";
+import { renderPresentation } from "../src/present";
 
 const specification = resolve(import.meta.dir, "../../TypedMarkSpecification");
 const schemaDirectory = join(specification, "schema/json-schema");
@@ -65,7 +66,7 @@ test("a board fills declared columns by rank, then an unmapped column, per lane 
       },
     },
   });
-  const board = presentView(root, schemaDirectory, "board");
+  const board = viewInFolder(root, schemaDirectory, "board");
   const outline = board.lanes!.map((lane) => [lane.label, lane.columns.map((column) => [column.label, column.rows.map((row) => row.path)])]);
   expect(outline).toEqual([
     [
@@ -99,32 +100,32 @@ test("grouped lists keep each group's own rows, and cards print every field (CM-
     grouped: { query: { ...query, group_by: ["status"] }, presentation: { layout: "list", fields: [{ column: "path" }, { column: "area", label: "Area" }] } },
     cards: { query, presentation: { layout: "cards", fields: [{ column: "path" }, { column: "status", label: "Status" }] } },
   });
-  const grouped = presentView(root, schemaDirectory, "grouped");
+  const grouped = viewInFolder(root, schemaDirectory, "grouped");
   expect(grouped.groups!.map((group) => [group.key, group.rows.map((row) => row.path)])).toEqual([
     [["todo"], ["Tasks/A.md", "Tasks/C.md"]],
     [["done"], ["Tasks/B.md"]],
     [["blocked"], ["Tasks/D.md"]],
   ]);
   expect(renderPresentation(grouped)).toContain("## todo\n- Tasks/A.md  ·  Area: home\n- Tasks/C.md  ·  Area: home\n");
-  expect(renderPresentation(presentView(root, schemaDirectory, "cards"))).toContain("path: Tasks/A.md\nStatus: todo\n\npath: Tasks/B.md");
+  expect(renderPresentation(viewInFolder(root, schemaDirectory, "cards"))).toContain("path: Tasks/A.md\nStatus: todo\n\npath: Tasks/B.md");
 });
 
 test("trees present context rows on their own note and mark rolled-up values (CM-592, CM-616)", () => {
-  const tree = presentView(golden("tree-view-valid"), schemaDirectory, "work-breakdown");
+  const tree = viewInFolder(golden("tree-view-valid"), schemaDirectory, "work-breakdown");
   expect(tree.tree![0]).toMatchObject({ path: "Projects/Launch.md", context: true, values: { path: "Projects/Launch.md" } });
-  const rolled = presentView(golden("tree-rollups-valid"), schemaDirectory, "breakdown");
+  const rolled = viewInFolder(golden("tree-rollups-valid"), schemaDirectory, "breakdown");
   expect(rolled.tree![0]!.derived.length).toBeGreaterThan(0);
   expect(renderPresentation(rolled).split("\n")[2]).toContain("*");
 });
 
 test("calendars and timelines read in the collection timezone, and item rows stay distinct (CM-598, CM-602, ITM-2)", () => {
-  const calendar = presentView(golden("calendar-views-valid"), schemaDirectory, "task-calendar");
+  const calendar = viewInFolder(golden("calendar-views-valid"), schemaDirectory, "task-calendar");
   expect(calendar.days!.map((day) => [day.day, day.entries.map((entry) => `${entry.dimension}:${entry.path}`)])).toEqual([
     ["2026-10-28", ["Due:Tasks/Review.md", "Scheduled:Tasks/Write.md"]],
     ["2026-10-30", ["Due:Tasks/Write.md"]],
   ]);
-  expect(renderPresentation(presentView(golden("calendar-views-valid"), schemaDirectory, "plan"))).toContain("- 2026-10-26 → 2026-10-30  Tasks/Write.md");
-  const items = presentView(golden("task-items-valid"), schemaDirectory, "open-items");
+  expect(renderPresentation(viewInFolder(golden("calendar-views-valid"), schemaDirectory, "plan"))).toContain("- 2026-10-26 → 2026-10-30  Tasks/Write.md");
+  const items = viewInFolder(golden("task-items-valid"), schemaDirectory, "open-items");
   expect(items.rows!.map((row) => `${row.path}:${row.line}`)).toEqual([
     "Daily/2026-10-29.md:5",
     "Daily/2026-10-30.md:9",
@@ -135,14 +136,14 @@ test("calendars and timelines read in the collection timezone, and item rows sta
 });
 
 test("an invalid or unknown view is reported, not partly shown", () => {
-  expect(() => presentView(golden("task-items-invalid"), schemaDirectory, "energy-board")).toThrow("ITM-18");
-  expect(() => presentView(golden("task-items-valid"), schemaDirectory, "missing")).toThrow("CM-409");
+  expect(() => viewInFolder(golden("task-items-invalid"), schemaDirectory, "energy-board")).toThrow("ITM-18");
+  expect(() => viewInFolder(golden("task-items-valid"), schemaDirectory, "missing")).toThrow("CM-409");
 });
 
 test("a view shows the remaining rows and says which notes were left out (CM-621)", () => {
   const root = collection({ table: { query, presentation: { layout: "table", fields: [{ column: "path" }] } } });
   writeFileSync(join(root, "Tasks/E.md"), "---\nnote_type: task\nrank: high\n---\n");
-  const table = presentView(root, schemaDirectory, "table");
+  const table = viewInFolder(root, schemaDirectory, "table");
   expect(table.rows!.map((row) => row.path)).toEqual(["Tasks/A.md", "Tasks/B.md", "Tasks/C.md", "Tasks/D.md"]);
   expect(table.skipped).toEqual(["Tasks/E.md"]);
   expect(renderPresentation(table)).toContain("1 note left out: Tasks/E.md (rank: ");

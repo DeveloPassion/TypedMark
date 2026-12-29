@@ -3,11 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import { applyEdit, planEdit, type EditRequest } from "../src/edits";
 import type { CollectionModel, ExpansionState } from "../src/collection-model";
 import { refreshExpansions, withRegion } from "../src/expansion-refresh";
 import { applyRetype, planRetype } from "../src/retype";
-import { validateCollection } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];

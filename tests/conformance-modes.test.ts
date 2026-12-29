@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import { parseMarkdown } from "../src/frontmatter";
 import { instantiateSystem } from "../src/system";
 import type { ValidationMode } from "../src/types";
-import { validateCollection } from "../src/validator";
 
 const roots: string[] = [];
 const sourceSnapshots = new Map<string, Record<string, Buffer>>();

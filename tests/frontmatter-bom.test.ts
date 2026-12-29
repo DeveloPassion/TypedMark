@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { parseMarkdown } from "../src/frontmatter";
-import { validateCollection } from "../src/validator";
 
 for (const ending of ["\n", "\r\n", "\r"]) {
   test.each([0, 1, 2, 3])(`text and byte inputs consume one leading BOM at most: ending=${JSON.stringify(ending)} count=%i`, (count) => {

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { planAddition } from "../src/add-system";
 import { collectionState, differences } from "../src/collection-state";
 import { applyCreate, planCreate } from "../src/create";
@@ -10,7 +11,6 @@ import { applyRetype, planRetype } from "../src/retype";
 import { applySuggestions, suggestTypes } from "../src/suggest-types";
 import { applyUpdate } from "../src/update";
 import { applyUpgrade, planUpgrade } from "../src/upgrade";
-import { validateCollection } from "../src/validator";
 import { collection, plan as planUpdate, read, schema, schemaDirectory, second, snapshot, system, write } from "./update-fixture";
 
 const { rmSync } = fs;

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import { validateCollection } from "../src/folder";
 import { type AddOptions, planAddition } from "../src/add-system";
 import { applyEdit, planEdit, type EditRequest } from "../src/edits";
 import { namesOnDisk } from "../src/names-on-disk";
@@ -9,7 +10,6 @@ import { applyRetype, planRetype } from "../src/retype";
 import { applySuggestions, suggestTypes } from "../src/suggest-types";
 import { recoverFiles } from "../src/journal";
 import { applyUpdate } from "../src/update";
-import { validateCollection } from "../src/validator";
 import * as release from "./update-fixture";
 
 const { schemaDirectory, snapshot, write } = release;

@@ -1,8 +1,8 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { schemasIn } from "./folder";
 import { getCapabilities, runConformanceVector } from "./adapter";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
-import { SchemaRegistry } from "./schema-registry";
 import { readVectorContext, selectVectorCapabilities } from "./vector-context";
 import type { QueryCaseResult } from "./query-vectors";
 import type { AdapterCapabilities, ExtensionMap, ValidationReport } from "./types";
@@ -43,7 +43,7 @@ export interface ConformanceEvidence {
 
 export async function runConformanceSuite(input: RunSuiteInput): Promise<ConformanceEvidence> {
   const capabilities = getCapabilities();
-  const registry = new SchemaRegistry(input.schemaDirectory);
+  const registry = schemasIn(input.schemaDirectory);
   const names = (await readdir(input.goldenDirectory, { withFileTypes: true }))
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)

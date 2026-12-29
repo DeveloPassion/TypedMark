@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { validateCollection } from "../src/folder";
 import { parseMarkdown } from "../src/frontmatter";
 import { applyUpdate } from "../src/update";
-import { validateCollection } from "../src/validator";
 import {
   ANN,
   CALL,

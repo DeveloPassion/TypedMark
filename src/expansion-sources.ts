@@ -1,5 +1,5 @@
+import { basename } from "./posix-path";
 import { digitsOfInteger } from "./exact-reading";
-import { posix } from "node:path";
 import type { CollectionModel, CollectionNote, ManagedNote } from "./collection-model";
 import { mayMatch, parseNoteLink, resolveNoteLink, buildRelationshipGraph, type RelationshipGraph } from "./note-links";
 import { analyzeQuery, evaluateQueryWithColumns, parseQuery, QueryError, requireSchemaModel, usesContextNote } from "./query-engine";
@@ -48,7 +48,7 @@ export function expansionValues(value: unknown, definition?: FieldDefinition): s
 }
 
 export function relationshipLink(path: string): string {
-  const label = posix.basename(path, ".md").replace(/[\\\[\]]/g, "\\$&");
+  const label = basename(path, ".md").replace(/[\\\[\]]/g, "\\$&");
   const destination = [...new TextEncoder().encode(path.normalize("NFC"))]
     .map((byte) => (/[A-Za-z0-9._~/-]/.test(String.fromCharCode(byte)) ? String.fromCharCode(byte) : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`))
     .join("");
@@ -131,7 +131,7 @@ export function expansionSources(model: CollectionModel, registry: SchemaRegistr
       if (!target) throw new ExpansionError("RHT-123", "note_field must resolve to one managed note");
       return fieldValues(target, source.field, "RHT-172");
     }
-    if (source.kind === "file") return [source.value === "path" ? document.path : posix.basename(document.path, source.value === "stem" ? ".md" : undefined)];
+    if (source.kind === "file") return [source.value === "path" ? document.path : basename(document.path, source.value === "stem" ? ".md" : undefined)];
     if (source.kind === "now" && instant !== undefined) return [formatted(instant, { type: "datetime" }, source.format, model.config.timezone ?? "UTC")];
     if (source.kind === "relationship") {
       const note = notes.get(document.path);

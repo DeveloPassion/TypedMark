@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { validateCollection } from "../src/validator";
+import { validateCollection } from "../src/folder";
 import { checkStoragePath, resolveStoragePath } from "../src/storage";
 
 const roots: string[] = [];

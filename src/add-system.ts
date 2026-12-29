@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { NamesOnDisk } from "./names";
 import { plainData, readArtifact, sameData, type Data } from "./canonical";
 import type { CollectionModel } from "./collection-model";
 import {
@@ -12,7 +13,6 @@ import {
   KEYED,
   listEntries,
   nfc,
-  NOT_INHERITED,
   schemasOf,
   serialize,
   templateOf,
@@ -20,6 +20,7 @@ import {
   type LeftOutTemplate,
   type Source,
   type Unresolved,
+  NOT_INHERITED,
 } from "./compose";
 import { editFrontmatter, exactFrontmatter, setNoteField, type EditIssue } from "./edits";
 import { messageOf } from "./errors";
@@ -27,8 +28,8 @@ import { parseExpansions } from "./expansion-markers";
 import { isMapping, type FieldDefinition } from "./field-values";
 import { interruption } from "./journal";
 import { MaterializationError } from "./materialization";
-import { admittedBy, extractBodyLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
-import { formatPaths, namesOnDisk, obstacles, occupied, sharedPaths, type NamesOnDisk } from "./names-on-disk";
+import { admittedBy, extractBodyLinks, resolveNoteLink, type FieldLink, storedLinks } from "./note-links";
+import { formatPaths, namesOnDisk, obstacles, occupied, sharedPaths } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { collectionState } from "./collection-state";
 import { readStableCollection } from "./snapshot";

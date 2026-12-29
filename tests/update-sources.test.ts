@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { getCapabilities } from "../src/adapter";
 import { type AddOptions, planAddition } from "../src/add-system";
 import { parseMarkdown } from "../src/frontmatter";
 import { applyUpdate, planUpdate, type UpdateOptions } from "../src/update";
-import { validateCollection } from "../src/validator";
 import { composed, folder, instantiated, propertySet, release, REUSE, type } from "./compose-fixture";
 import { read, schemaDirectory, snapshot, write } from "./update-fixture";
 

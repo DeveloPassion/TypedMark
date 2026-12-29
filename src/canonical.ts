@@ -1,5 +1,5 @@
-import { isDeepStrictEqual } from "node:util";
 import { isAlias, isMap, isScalar, isSeq, type Document } from "yaml";
+import { equalParts } from "./cycles";
 import { InputError } from "./errors";
 import { parseMarkdownWithNodes } from "./frontmatter";
 import { compareUnicodeCodePoints } from "./order";
@@ -108,12 +108,11 @@ export function canonicalArtifact(data: Data | undefined, body: string, kind: "s
     : "";
   const result = frontmatter + (text || !data ? `${text}\n` : "");
   // Trimmed text can become a delimiter, so prove that the file still says the same.
-  const written = readArtifact(Buffer.from(result));
-  if (!data !== !written.data || !isDeepStrictEqual(comparable(written.data), comparable(data)))
-    throw new InputError("text that changes its meaning when written");
+  const written = readArtifact(new TextEncoder().encode(result));
+  if (!data !== !written.data || !equalParts(comparable(written.data), comparable(data))) throw new InputError("text that changes its meaning when written");
   return result;
 }
-export const sameData = (left: unknown, right: unknown): boolean => isDeepStrictEqual(comparable(left), comparable(right));
+export const sameData = (left: unknown, right: unknown): boolean => equalParts(comparable(left), comparable(right));
 /** One representation per number, whatever its spelling was; undefined and null write the same. A value that holds itself does so here too. */
 function comparable(value: unknown, known = new Map<unknown, unknown>()): unknown {
   if (known.has(value)) return known.get(value);
@@ -135,7 +134,7 @@ function comparable(value: unknown, known = new Map<unknown, unknown>()): unknow
 }
 
 /** Read a governed artifact for canonical writing. */
-export function readArtifact(content: Buffer): { data: Data | undefined; body: string } {
+export function readArtifact(content: Uint8Array): { data: Data | undefined; body: string } {
   const document = parseMarkdownWithNodes(content, { preserveBodyLineEndings: true });
   return { data: document.hasFrontmatter ? plainData(document.frontmatter) : undefined, body: document.body };
 }

@@ -3,10 +3,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { readCollectionModel, validateCollection } from "../src/folder";
 import { validateFieldDefinition } from "../src/field-definitions";
 import { validateFieldValue, validateManagedFieldConstraints, validateTemplateValue, type FieldDefinition } from "../src/field-values";
 import { queryCollection } from "../src/query";
-import { readCollectionModel, validateCollection } from "../src/validator";
 
 const uri: FieldDefinition = { type: "link", format: "uri" };
 

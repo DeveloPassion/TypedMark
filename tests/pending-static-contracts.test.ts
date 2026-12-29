@@ -3,13 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { SchemaRegistry } from "../src/schema-registry";
-import { validateCollection } from "../src/validator";
+import { validateCollection, schemasIn } from "../src/folder";
 
 type Data = Record<string, unknown>;
 const roots: string[] = [];
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const templatePath = ".typedmark/templates/source.md";
 const extensions = {
   "typedmark:systems": "0.1.0",

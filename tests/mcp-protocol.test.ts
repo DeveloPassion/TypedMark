@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { WORK } from "../src/paths";
 import { LineSplitter, TOO_LONG } from "../src/mcp/lines";
 import { PROTOCOL_VERSIONS, protocolHandler, type Answer, type Tool } from "../src/mcp/protocol";
 import { MESSAGE_LIMIT, serveMcp } from "../src/mcp/server";
-import { WORK } from "../src/work-folder";
 import { cleanUp, collection, schemaDirectory } from "./mcp-fixture";
 
 afterEach(cleanUp);

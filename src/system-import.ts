@@ -1,6 +1,7 @@
-import { diskFiles } from "./collection-files";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
-import { join, posix } from "node:path";
+import { join } from "node:path";
+import { diskFiles } from "./disk-files";
+import { readCollectionModel } from "./folder";
 import { InputError } from "./errors";
 import { exactJson } from "./exact-reading";
 import { linkedNotePath } from "./note-links";
@@ -12,7 +13,6 @@ import { readStableCollection } from "./snapshot";
 import { formatPaths } from "./names-on-disk";
 import { checkStoragePath, titleFallback } from "./storage";
 import { deriveStarter, resolveTemplate } from "./templates";
-import { readCollectionModel } from "./validator";
 import { plainDataViolation } from "./plain-yaml";
 
 /** Prepare source-owned bytes and new notes before creating a destination. */

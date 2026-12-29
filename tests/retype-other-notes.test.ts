@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import { applyRetype, planRetype, type RetypeOptions } from "../src/retype";
-import { validateCollection } from "../src/validator";
 
 type Data = Record<string, any>;
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");

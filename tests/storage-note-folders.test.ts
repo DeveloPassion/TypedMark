@@ -3,11 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import { storageAccepts } from "../src/automation-rules";
 import { applyEdit, planEdit } from "../src/edits";
 import { planRetype } from "../src/retype";
 import { checkStoragePath, resolveStoragePath } from "../src/storage";
-import { validateCollection } from "../src/validator";
 
 const roots: string[] = [];
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");

@@ -1,6 +1,4 @@
-import { createHash } from "node:crypto";
-import { serialize } from "node:v8";
-import { digest } from "./digest";
+import { digest, digestOfText } from "./digest";
 import { digitTexts, mayLoseDigits } from "./exact-integers";
 import { FrontmatterError, parseMarkdown, parseMarkdownWithNodes, type MarkdownDocument } from "./frontmatter";
 import { refuseDeepBody } from "./nesting";
@@ -66,10 +64,32 @@ export class NoteCache {
   }
 }
 
+/** A text that only equal values have, with the order of their parts and the places where one value stands twice. */
+function written(value: unknown, known: Map<object, number>): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "number") return Object.is(value, -0) ? "-0" : String(value);
+  if (typeof value === "bigint") return `${value}n`;
+  if (value === undefined || value === null || typeof value === "boolean") return String(value);
+  if (typeof value !== "object") throw new TypeError(`A ${typeof value} has no key`);
+  const before = known.get(value);
+  if (before !== undefined) return `#${before}`;
+  known.set(value, known.size);
+  const all = (parts: Iterable<unknown>) => Array.from(parts, (part) => written(part, known)).join();
+  if (Array.isArray(value)) return `[${all(value)}]`;
+  if (value instanceof Map) return `map(${all([...value].flat())})`;
+  if (value instanceof Set) return `set(${all(value)})`;
+  if (value instanceof Date) return `date(${value.getTime()})`;
+  if (value instanceof Uint8Array) return `bytes(${value.join()})`;
+  if (![null, Object.prototype].includes(Object.getPrototypeOf(value))) throw new TypeError("Such an object has no key");
+  return `{${Object.entries(value)
+    .map(([key, part]) => `${JSON.stringify(key)}:${written(part, known)}`)
+    .join()}}`;
+}
+
 /** A key for values from YAML, which can hold themselves, maps, and large integers. Undefined for one that has no such form. */
 export function keyOf(value: unknown): string | undefined {
   try {
-    return createHash("sha256").update(serialize(value)).digest("hex");
+    return digestOfText(written(value, new Map()));
   } catch {
     return undefined;
   }

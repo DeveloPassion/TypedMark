@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { SchemaRegistry } from "../src/schema-registry";
+import { schemasIn } from "../src/folder";
 import { runConformanceSuite } from "../src/suite";
 
 const specificationRoot = resolve(import.meta.dir, "../../TypedMarkSpecification");
@@ -38,7 +38,7 @@ test("checked-in evidence contains schema-valid reports and a passing summary", 
   const evidence = JSON.parse(readFileSync(resolve(import.meta.dir, "../evidence/0.1.0/conformance.json"), "utf8"));
   expect(evidence.summary).toEqual({ discovered: 168, executed: 166, passed: 166, failed: 0, skipped: 2, changed: 0 });
   expect(evidence.query_summary).toEqual({ executed: 55, passed: 55, failed: 0 });
-  const registry = new SchemaRegistry(schemaDirectory);
+  const registry = schemasIn(schemaDirectory);
   for (const vector of evidence.vectors) {
     if (vector.actual_report) expect(registry.validate("validation-report.schema.json", vector.actual_report), vector.name).toEqual([]);
   }
@@ -57,7 +57,7 @@ test("checked-in example exercise records bounded instantiation and offline vali
     composition_sources: [{ name: "@developassion/typedmark-example", version: "0.1.0" }],
   });
   expect(exercise.created_paths).toContain("Notes/Welcome.md");
-  const registry = new SchemaRegistry(schemaDirectory);
+  const registry = schemasIn(schemaDirectory);
   for (const report of [exercise.source_report, exercise.instance_report, exercise.offline_report]) {
     expect(registry.validate("validation-report.schema.json", report)).toEqual([]);
     expect(report).toMatchObject({ evaluation: "complete", valid: true, results: [] });

@@ -1,10 +1,12 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
+import { type NamesOnDisk, severalFiles } from "./names";
+import { readCollectionModel, reusing, type Reuse } from "./folder";
 import { InputError, messageOf } from "./errors";
 import { addedFindings, findingsAddedByRepair, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
-import { configurationIssues, noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote } from "./collection-model";
+import { noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote, configurationIssues } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { equalValues, holdsItself } from "./cycles";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
@@ -24,29 +26,16 @@ import {
   storedLinks,
   type ParsedNoteLink,
 } from "./note-links";
-import {
-  beforeRecasing,
-  ignoresCase,
-  listedName,
-  logicalPath,
-  type NamesOnDisk,
-  namesOnDisk,
-  obstacles,
-  occupied,
-  type Recased,
-  severalFiles,
-  sharedPaths,
-} from "./names-on-disk";
+import { beforeRecasing, ignoresCase, listedName, logicalPath, namesOnDisk, obstacles, occupied, type Recased, sharedPaths } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { withoutProblems, type Cause, type HeldBack, type Issue, type Tried } from "./repair-search";
-import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
 import { followsLine04 } from "./specification-lines";
 import { inexactDecimal } from "./exact-integers";
 import { exactData, exactJson, withExactIntegers } from "./exact-reading";
 import type { MaterializationRuntime } from "./materialization";
 import type { ValidationResult } from "./types";
-import { candidateTypes, readCollectionModel, reusing, selectNoteType, type Reuse } from "./validator";
+import { candidateTypes, selectNoteType } from "./validator";
 import {
   derivedChanges,
   derivedConflicts,
@@ -57,13 +46,13 @@ import {
   namesOldPlace,
   nestedValue,
   realChanges,
-  cycleIssues,
   withNested,
   writeTimes,
-  unclearIssues,
   whyUnknown,
   type GivenValues,
   type WriteTimes,
+  cycleIssues,
+  unclearIssues,
 } from "./writer-values";
 
 type Data = Record<string, unknown>;

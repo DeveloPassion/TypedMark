@@ -3,13 +3,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { validateCollection } from "../src/validator";
+import { validateCollection, schemasIn } from "../src/folder";
 import { queryCollection } from "../src/query";
-import { SchemaRegistry } from "../src/schema-registry";
 import { checkMigrationReadiness, instantiateSystem } from "../src/system";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const roots: string[] = [];
 const kept = { "example:future": "9.0.0-rc.1+build", "typedmark:reuse": "0.1.0" };
 function collection(config: Record<string, unknown> = {}) {

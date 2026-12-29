@@ -5,8 +5,8 @@ import { InputError, reasonOf } from "./errors";
 import { parseMarkdown } from "./frontmatter";
 import { digest } from "./journal";
 import { namesOnDisk } from "./names-on-disk";
-import { exclusionPatterns, isExcluded, isSubtreeExcluded } from "./paths";
-import { isWork, retry } from "./work-folder";
+import { exclusionPatterns, isExcluded, isSubtreeExcluded, isWork } from "./paths";
+import { retry } from "./work-folder";
 
 /**
  * What a plan depends on, by normalized path: the digest of the configuration, of each Markdown

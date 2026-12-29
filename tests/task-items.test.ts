@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { readCollectionModel, validateCollection } from "../src/folder";
 import { evaluateQueryWithColumns, type Descriptor } from "../src/query-engine";
 import { taskItems } from "../src/task-items";
-import { readCollectionModel, validateCollection } from "../src/validator";
 
 const specification = resolve(import.meta.dir, "../../TypedMarkSpecification");
 const schemaDirectory = join(specification, "schema/json-schema");

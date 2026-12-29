@@ -2,12 +2,12 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { validateCollection } from "../src/folder";
 import { storageAccepts } from "../src/automation-rules";
 import { planEdit } from "../src/edits";
 import { computedFailures } from "../src/expressions";
 import type { FieldDefinition } from "../src/field-values";
 import { checkStoragePath, resolveStoragePath, safeName, validateStorageDefinition } from "../src/storage";
-import { validateCollection } from "../src/validator";
 
 const fields: Record<string, FieldDefinition> = {
   title: { type: "text" },

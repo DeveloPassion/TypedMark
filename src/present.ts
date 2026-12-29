@@ -1,7 +1,5 @@
-import { diskFiles } from "./collection-files";
+import type { CollectionFiles } from "./collection-files";
 import { Temporal } from "@js-temporal/polyfill";
-import { readFileSync } from "node:fs";
-import { join, posix } from "node:path";
 import { InputError } from "./errors";
 import { arrangeCalendar, arrangeTimeline } from "./calendar-views";
 import type { CollectionModel, ManagedNote } from "./collection-model";
@@ -10,16 +8,16 @@ import { withColumnsAsText } from "./exact-integers";
 import { exactJson } from "./exact-reading";
 import { compareFieldValues, compareNumbers, equalFieldValues, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
-import { namesOnDisk } from "./names-on-disk";
+import { namesOf } from "./names";
 import { compareUnicodeCodePoints } from "./order";
+import { dirname } from "./posix-path";
 import { evaluateQueryWithColumns, folderRegex, type Descriptor, type LeftOutReason, type QueryEvaluation } from "./query-engine";
 import { matchesNoteType } from "./reuse";
 import { followsLine02 } from "./specification-lines";
 import { inNoteFolder, namePart } from "./storage";
-import { usableTranslations } from "./translation-report";
-import { translator } from "./translations";
+import type { SchemaRegistry } from "./schema-registry";
+import { translator, usableTranslations } from "./translations";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
-import { readCollectionModel, reusing, type Reuse } from "./validator";
 import { validateViews } from "./views";
 
 type Data = Record<string, any>;
@@ -78,25 +76,28 @@ export interface Presentation {
   untyped?: string[];
 }
 
+/** The files of a collection with the model that was read from them. */
+export interface ReadCollection {
+  files: CollectionFiles;
+  registry: SchemaRegistry;
+  model: CollectionModel;
+}
+
 /**
  * Evaluate and arrange one saved view for display, read-only. The view must
  * validate first; a finding on it is reported instead of a partial view. A language
  * changes only the texts about the structure (TRN-13); `notice` gets why a translation is not used.
  */
 export function presentView(
-  collectionRoot: string,
-  schemaDirectory: string,
+  { files, registry, model }: ReadCollection,
   viewId: string,
   language?: string,
   notice: (message: string) => void = () => {},
-  reuse: Reuse = {},
 ): Presentation {
-  const kept = reusing(schemaDirectory, reuse);
-  const model = readCollectionModel({ collectionRoot, schemaDirectory }, kept);
   const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
   // The folder can have the other Unicode form on the disk; a finding has the normalized path.
-  const metadata = namesOnDisk(collectionRoot).forms(declared, "folder")[0]!;
-  const views = validateViews(diskFiles(collectionRoot), metadata, model, kept.registry);
+  const metadata = namesOf(files).forms(declared, "folder")[0]!;
+  const views = validateViews(files, metadata, model, registry);
   const path = `${metadata}/views/${viewId}.md`;
   const finding = views.results.find((result) => result.severity === "error" && result.path.normalize("NFC") === path.normalize("NFC"));
   if (finding) throw new ViewPresentationError(finding.rule_id, finding.message);
@@ -104,7 +105,7 @@ export function presentView(
   if (!source) throw new ViewPresentationError("CM-409", `No saved view ${viewId}`);
   if (source.error) throw new ViewPresentationError(source.error.rule_id, source.error.message);
   if (!source.evaluation || !source.query) throw new ViewPresentationError("CM-421", `View ${viewId} could not be evaluated`);
-  const data = parseMarkdown(readFileSync(join(collectionRoot, path))).data as Data;
+  const data = parseMarkdown(files.read(path)).data as Data;
   const known = <T extends Presentation>(presentation: T): T => {
     keys.set(presentation, {
       groups: source.query!.group_by,
@@ -141,9 +142,9 @@ function untypedNotes(model: CollectionModel, types?: string[]): string[] {
     const storage = values.archived === true && declared?.archive ? declared.archive : declared;
     return !!storage?.note_folder && inNoteFolder(path, namePart(storage, path, values, fields, model.config.timezone ?? "UTC").name);
   };
-  const noteFolders = new Set(model.notes.filter(ownsFolder).map(({ path }) => posix.dirname(path)));
+  const noteFolders = new Set(model.notes.filter(ownsFolder).map(({ path }) => dirname(path)));
   const beside = (path: string): boolean => {
-    for (let folder = posix.dirname(path); folder !== "."; folder = posix.dirname(folder)) if (noteFolders.has(folder)) return true;
+    for (let folder = dirname(path); folder !== "."; folder = dirname(folder)) if (noteFolders.has(folder)) return true;
     return false;
   };
   // A type that does not exist has its own finding (CM-114).

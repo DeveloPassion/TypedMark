@@ -1,8 +1,8 @@
+import { basename as nameOf } from "./posix-path";
 import { noteFieldDefinitions, type CollectionModel } from "./collection-model";
 import { equalFieldValues, expandObjectDefaults, fullPattern, validateFieldValue, type ValueFailure } from "./field-values";
 import { requireSchemaModel } from "./query-engine";
 import { isExcluded } from "./paths";
-import { posix } from "node:path";
 
 type Data = Record<string, any>;
 /** `when` ordering operators, with portable query semantics on effective values (CM-566). */
@@ -183,7 +183,7 @@ export function validateAutomationRule(automation: Data, model: CollectionModel)
       } else if (action.kind === "move_note") {
         const path = (action.path as string).normalize("NFC");
         const metadata = (model.config.metadata_directory ?? ".typedmark").normalize("NFC");
-        const basename = posix.basename(path, ".md");
+        const basename = nameOf(path, ".md");
         const unsafe =
           !basename ||
           basename.startsWith(".") ||

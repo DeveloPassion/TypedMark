@@ -1,4 +1,4 @@
-import { validatedModel } from "./validator";
+import { validatedModel, schemasIn } from "./folder";
 import { SchemaRegistry } from "./schema-registry";
 import { SnapshotChangedError } from "./snapshot";
 import { evaluateQuery, parseQuery, QueryError, QUERY_VERSION, type Descriptor, type QueryResult } from "./query-engine";
@@ -27,7 +27,7 @@ export function readQuery(input: Pick<QueryInput, "query" | "queryVersion">, reg
 }
 
 export function queryCollection(input: QueryInput): QueryResult {
-  const query = readQuery(input, () => new SchemaRegistry(input.schemaDirectory));
+  const query = readQuery(input, () => schemasIn(input.schemaDirectory));
   try {
     return evaluateQuery(validatedModel(input), query);
   } catch (error) {

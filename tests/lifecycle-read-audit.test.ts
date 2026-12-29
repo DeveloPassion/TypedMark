@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { readCollectionModel, validateCollection } from "../src/validator";
+import { readCollectionModel, validateCollection } from "../src/folder";
 import { parseNoteLink, resolveNoteLink } from "../src/note-links";
 import { queryCollection } from "../src/query";
 

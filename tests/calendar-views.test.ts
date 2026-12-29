@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import { diskFiles } from "../src/collection-files";
-import { readCollectionModel } from "../src/validator";
-import { SchemaRegistry } from "../src/schema-registry";
+import { diskFiles } from "../src/disk-files";
+import { readCollectionModel, schemasIn } from "../src/folder";
 import { validateViews } from "../src/views";
 import { arrangeCalendar, arrangeTimeline, calendarMove, datedRows, moveDate, timelineMove } from "../src/calendar-views";
 
@@ -13,7 +12,7 @@ const timezone = "Europe/Brussels";
 function goldenViews() {
   const collectionRoot = join(specification, "schema/fixtures/golden/calendar-views-valid/collection");
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
-  const views = validateViews(diskFiles(collectionRoot), ".typedmark", model, new SchemaRegistry(schemaDirectory));
+  const views = validateViews(diskFiles(collectionRoot), ".typedmark", model, schemasIn(schemaDirectory));
   expect(views.results).toEqual([]);
   return (id: string) => datedRows(views.sources.get(`view:${id}`)!.evaluation!);
 }

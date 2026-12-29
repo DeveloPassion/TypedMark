@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { parse } from "yaml";
+import { validateCollection } from "../src/folder";
 import { applyRetype, planRetype } from "../src/retype";
 import { parseMarkdown } from "../src/frontmatter";
 import { locateBodyBlocks } from "../src/markdown-headings";
-import { validateCollection } from "../src/validator";
 
 const roots: string[] = [];
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");

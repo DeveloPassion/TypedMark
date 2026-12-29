@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
+import { severalFiles } from "./names";
+import { readCollectionModel, reusing, type Reuse } from "./folder";
 import { CORE_FIELDS, noteFieldDefinitions, refuseConfiguration, type CollectionNote } from "./collection-model";
 import { storageAccepts } from "./automation-rules";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
@@ -7,9 +9,8 @@ import { addedFindings } from "./added-findings";
 import { EditError, setNoteField } from "./edits";
 import { collectionState, refuseChanged } from "./collection-state";
 import { digest, interruption, writeFiles } from "./journal";
-import { namesOnDisk, severalFiles } from "./names-on-disk";
+import { namesOnDisk } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
-import { readCollectionModel, reusing, type Reuse } from "./validator";
 
 type Data = Record<string, unknown>;
 export type Confidence = "high" | "medium" | "low";

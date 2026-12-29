@@ -1,8 +1,7 @@
 import { expect, test } from "bun:test";
 import { join, resolve } from "node:path";
-import { diskFiles } from "../src/collection-files";
-import { readCollectionModel } from "../src/validator";
-import { SchemaRegistry } from "../src/schema-registry";
+import { diskFiles } from "../src/disk-files";
+import { readCollectionModel, schemasIn } from "../src/folder";
 import { validateViews } from "../src/views";
 import { evaluateQueryWithColumns } from "../src/query-engine";
 import { arrangeTree, rollUp, treeListMove, treeMove, viewRollups, viewTree, type RolledNode, type TreeNode } from "../src/tree-views";
@@ -49,7 +48,7 @@ test("context ancestors take their earliest descendant's position (CM-591, CM-59
 test("the golden tree views resolve parents through note links", () => {
   const collectionRoot = join(specification, "schema/fixtures/golden/tree-view-valid/collection");
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
-  const views = validateViews(diskFiles(collectionRoot), ".typedmark", model, new SchemaRegistry(schemaDirectory));
+  const views = validateViews(diskFiles(collectionRoot), ".typedmark", model, schemasIn(schemaDirectory));
   expect(views.results).toEqual([]);
   const tree = (id: string, context?: "ancestors") => {
     const source = views.sources.get(`view:${id}`)!;
@@ -118,7 +117,7 @@ function rolled(forest: RolledNode[], depth = 0): string[] {
 test("the golden breakdown counts a shared task once, weights progress and finishes done rows (CM-612 to CM-615)", () => {
   const collectionRoot = join(specification, "schema/fixtures/golden/tree-rollups-valid/collection");
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
-  const views = validateViews(diskFiles(collectionRoot), ".typedmark", model, new SchemaRegistry(schemaDirectory));
+  const views = validateViews(diskFiles(collectionRoot), ".typedmark", model, schemasIn(schemaDirectory));
   expect(views.results).toEqual([]);
   const source = views.sources.get("view:breakdown")!;
   const forest = viewTree(model, source.query!, source.evaluation!, { parent: "parent" });
@@ -175,7 +174,7 @@ test("own values win, context rows are not counted, and zero weights fall back t
 test("a mapped parent reads each type's own field, for result and context rows (CM-583, CM-591)", () => {
   const collectionRoot = join(specification, "schema/fixtures/golden/tree-view-valid/collection");
   const model = readCollectionModel({ collectionRoot, schemaDirectory });
-  const views = validateViews(diskFiles(collectionRoot), ".typedmark", model, new SchemaRegistry(schemaDirectory));
+  const views = validateViews(diskFiles(collectionRoot), ".typedmark", model, schemasIn(schemaDirectory));
   const source = views.sources.get("view:goal-breakdown")!;
   const tasksOnly = { ...source.query!, note_types: ["task"] };
   const evaluation = evaluateQueryWithColumns(model, tasksOnly);

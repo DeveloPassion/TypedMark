@@ -1,9 +1,9 @@
+import { validateStorageDefinition } from "./storage";
 import { validateFieldDefinition } from "./field-definitions";
 import type { FieldDefinition, ValueFailure } from "./field-values";
 import { matchesNoteType } from "./reuse";
 import { aliasValueFailure, noteFieldDefinitions } from "./collection-model";
 import { followsLine04 } from "./specification-lines";
-import { validateStorageDefinition } from "./storage";
 import { RELATIONSHIP_KINDS } from "./types";
 
 type Data = Record<string, any>;

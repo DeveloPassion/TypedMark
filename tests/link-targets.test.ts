@@ -3,12 +3,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { readCollectionModel, validateCollection } from "../src/folder";
 import { planAddition } from "../src/add-system";
 import { applyEdit, editFrontmatter, planEdit } from "../src/edits";
 import { applyRetype, planRetype } from "../src/retype";
 import { instantiateSystem } from "../src/system";
 import { viewTree } from "../src/tree-views";
-import { readCollectionModel, validateCollection } from "../src/validator";
 
 type Data = Record<string, any>;
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");

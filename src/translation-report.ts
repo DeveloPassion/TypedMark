@@ -1,12 +1,11 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
-import { refuseConfiguration, type CollectionModel } from "./collection-model";
-import { InputError } from "./errors";
+import { readCollectionModel, type Reuse } from "./folder";
+import { refuseConfiguration } from "./collection-model";
 import { parseMarkdown } from "./frontmatter";
 import { namesOnDisk } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
-import { lookupTags, TRANSLATIONS, translator, trimmed, type Translation } from "./translations";
-import { readCollectionModel, type Reuse } from "./validator";
+import { lookupTags, translator, trimmed, type TranslationProblem, usableTranslations } from "./translations";
 
 type Data = Record<string, any>;
 
@@ -17,19 +16,7 @@ export interface TranslationReport {
   /** Entries of the artifacts for this language that match no text (TRN-12). */
   unmatched: Array<{ path: string; text: string }>;
   /** Why an artifact, or all of them, are not used. */
-  problems: Array<{ path: string; rule_id: string; message: string }>;
-}
-
-/** The artifacts of a collection that a display can use, and the findings about the others. */
-export function usableTranslations(model: CollectionModel): { artifacts: Translation[]; problems: TranslationReport["problems"] } {
-  // Without the declaration, no artifact is used (TRN-17).
-  const read = model.translations ?? { artifacts: [], failures: [] };
-  // The failures are those of the reading, so a category that is `off` hides none of them here.
-  const problems = [
-    ...read.failures.map(({ path, rule, message }) => ({ path: path.normalize("NFC"), rule_id: rule, message })),
-    ...model.report.results.filter(({ extension }) => extension === TRANSLATIONS).map(({ path, rule_id, message }) => ({ path, rule_id, message })),
-  ];
-  return { artifacts: read.artifacts, problems };
+  problems: TranslationProblem[];
 }
 
 /** What a translation file of one language still needs, and what it no longer needs. */
@@ -61,7 +48,7 @@ const OPAQUE = new Set(["default_value", "const_value", "allowed_values", "examp
  * Every translatable text of a collection with the files that have it, in the order in
  * which they are found (TRN-10). An identifier counts where a `label` can stand and is omitted.
  */
-function translatableTexts(root: string, metadata: string, problems: TranslationReport["problems"]): Map<string, Set<string>> {
+function translatableTexts(root: string, metadata: string, problems: TranslationProblem[]): Map<string, Set<string>> {
   const texts = new Map<string, Set<string>>();
   let path = "";
   const add = (value: unknown) => {

@@ -1,7 +1,7 @@
 import { answerJson } from "../exact-integers";
 import { InputError, reasonOf } from "../errors";
 import { readArguments, signatureOf } from "./arguments";
-import { findOperations, hintsFor, OPERATIONS, Plans, READ_ONLY, Session, type Operation, type ServedCollection } from "./catalog";
+import { findOperations, OPERATIONS, Plans, READ_ONLY, Session, type Operation, type ServedCollection, hintsFor } from "./catalog";
 import { ToolDefect, type Tool, type ToolResult } from "./protocol";
 import { LIMITS, type CodeError, type Limits, type Sandbox } from "./sandbox";
 

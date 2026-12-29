@@ -2,14 +2,13 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { validateCollection, schemasIn } from "../src/folder";
 import { parseMarkdown } from "../src/frontmatter";
 import { queryCollection } from "../src/query";
-import { SchemaRegistry } from "../src/schema-registry";
 import type { ValidationReport } from "../src/types";
-import { validateCollection } from "../src/validator";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
-const registry = new SchemaRegistry(schemaDirectory);
+const registry = schemasIn(schemaDirectory);
 const roots: string[] = [];
 const noteTypePath = ".typedmark/schemas/note.md";
 const propertySetPath = ".typedmark/property-sets/shared.md";

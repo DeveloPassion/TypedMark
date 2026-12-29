@@ -1,5 +1,6 @@
-import { basename } from "node:path";
+import { basename } from "./posix-path";
 import type { CollectionFiles } from "./collection-files";
+import type { CollectionModel } from "./collection-model";
 import { frontmatterFailureRule, parseMarkdown } from "./frontmatter";
 import { compareUnicodeCodePoints } from "./order";
 import type { SchemaRegistry } from "./schema-registry";
@@ -24,6 +25,13 @@ export interface TranslationFailure {
   code: "invalid_translation" | "unsupported_specification_version";
   path: string;
   rule: string;
+  message: string;
+}
+
+/** Why a display does not use an artifact. */
+export interface TranslationProblem {
+  path: string;
+  rule_id: string;
   message: string;
 }
 
@@ -92,6 +100,18 @@ export function readTranslations(
     failures.push(...found);
   }
   return { artifacts, failures, incomplete };
+}
+
+/** The artifacts of a collection that a display can use, and the findings about the others. */
+export function usableTranslations(model: CollectionModel): { artifacts: Translation[]; problems: TranslationProblem[] } {
+  // Without the declaration, no artifact is used (TRN-17).
+  const read = model.translations ?? { artifacts: [], failures: [] };
+  // The failures are those of the reading, so a category that is `off` hides none of them here.
+  const problems = [
+    ...read.failures.map(({ path, rule, message }) => ({ path: path.normalize("NFC"), rule_id: rule, message })),
+    ...model.report.results.filter(({ extension }) => extension === TRANSLATIONS).map(({ path, rule_id, message }) => ({ path, rule_id, message })),
+  ];
+  return { artifacts: read.artifacts, problems };
 }
 
 /** The requested tag and each shorter one, by the lookup of RFC 4647 section 3.4, in lower case (TRN-14). */
