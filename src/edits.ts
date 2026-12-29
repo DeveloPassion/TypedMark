@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, resolve, sep } from "node:path";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
 import { InputError, messageOf } from "./errors";
-import { addedFindings, plannedFiles } from "./added-findings";
+import { addedFindings, findingsAddedByRepair, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
 import { configurationIssues, noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote } from "./collection-model";
 import { markerArchived } from "./archive-markers";
@@ -13,7 +13,17 @@ import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expa
 import type { FieldDefinition } from "./field-values";
 import { collectionState, refuseChanged, withNotesOf, type CollectionState } from "./collection-state";
 import { digest, interruption, message, WORK, writeFiles } from "./journal";
-import { admittedBy, bodyLinksOf, inspectBodyLinks, isNamed, linkedNotePath, parseNoteLink, resolveNoteLink, type ParsedNoteLink } from "./note-links";
+import {
+  admittedBy,
+  bodyLinksOf,
+  inspectBodyLinks,
+  isNamed,
+  linkedNotePath,
+  parseNoteLink,
+  resolveNoteLink,
+  storedLinks,
+  type ParsedNoteLink,
+} from "./note-links";
 import {
   beforeRecasing,
   ignoresCase,
@@ -410,8 +420,6 @@ export interface EditRequest {
   /** The collection before the note got the type that it has now. The links of the other notes keep the notes that they reach there (ER-10). */
   before?: CollectionModel;
   created?: CreatedNote;
-  /** Changes of many notes in one plan. `path` is empty then, and nothing else is asked. */
-  repairs?: Repairs;
   /** The clock of the write. */
   runtime?: MaterializationRuntime;
 }
@@ -425,11 +433,12 @@ export interface NoteRepair {
   /** Complete its derived values, although no other value changes. */
   complete: boolean;
 }
-export interface Repairs {
-  /** The changes, from the collection as the plan read it. */
-  of(model: CollectionModel): ReadonlyMap<string, NoteRepair>;
-  /** A note that is not filed again, because its place is not free. */
-  stays(path: string, reason: string): void;
+/** A repair that is not a part of the plan, because it causes a problem. */
+export interface HeldBack {
+  /** Whether the note gets nothing. Otherwise it only stays in its place, and gets its values. */
+  all: boolean;
+  /** The problem. */
+  reason: string;
 }
 
 /** A note that does not exist yet, for a plan that also brings the other notes in step with it (ER-30 to ER-34). */
@@ -446,6 +455,21 @@ export interface CreatedNote {
 
 const stem = (path: string) => path.replace(/\.md$/u, "");
 
+/**
+ * Where the destination of a Markdown link ends: at `>`, or at the first space, or at the parenthesis that
+ * nothing in the destination opens. An escaped sign is a part of it (CommonMark 6.3).
+ */
+function destinationEnd(raw: string, from: number, angle: boolean): number | undefined {
+  for (let index = from, open = 0; index < raw.length; index++) {
+    const sign = raw[index]!;
+    if (sign === "\\") index++;
+    else if (angle ? sign === ">" : /\s/u.test(sign) || (sign === ")" && open === 0)) return index;
+    else if (sign === "(") open++;
+    else if (sign === ")") open--;
+  }
+  return undefined;
+}
+
 // Replace only the target of a link's raw text (ER-8).
 function withTarget(link: ParsedNoteLink, raw: string, target: string): string | undefined {
   const lead = link.embed ? 1 : 0;
@@ -456,15 +480,17 @@ function withTarget(link: ParsedNoteLink, raw: string, target: string): string |
   }
   const start = lead + 1 + (link.displayText ?? "").length + 2;
   if (raw.slice(start - 2, start) !== "](") return undefined;
-  const angle = raw[start] === "<";
-  const from = start + (angle ? 1 : 0);
+  const opening = start + /^\s*/u.exec(raw.slice(start))![0].length;
+  const angle = raw[opening] === "<";
+  const from = opening + (angle ? 1 : 0);
+  const close = destinationEnd(raw, from, angle);
+  if (close === undefined) return undefined;
   // The path ends at the fragment, or at the destination's end.
-  const close = angle ? raw.indexOf(">", from) : raw.slice(from).search(/[\s)]/u) + from;
   const hash = raw.indexOf("#", from);
   const end = hash >= from && hash < close ? hash : close;
-  if (close < from) return undefined;
   const encoded = angle
-    ? target.replace(/[<>]/gu, encodeURIComponent)
+    ? // The signs that a destination in angle brackets cannot have as they are.
+      target.replace(/[\s<>%#?\\]/gu, encodeURIComponent)
     : target
         .split("/")
         .map((segment) =>
@@ -619,6 +645,64 @@ function targetIssues(
   });
 }
 
+/** What is against the new places of a plan, with the files that it is about. */
+interface PlaceIssue extends EditIssue {
+  paths: string[];
+}
+
+/** The notes on a circle of places that read each other. The other ones only wait for them. */
+function circular(unsettled: readonly string[], leadersOf: (path: string) => string[]): string[] {
+  const open = new Set(unsettled);
+  const leaders = new Map(unsettled.map((path) => [path, leadersOf(path).filter((other) => open.has(other))]));
+  const meetsItself = (path: string): boolean => {
+    const seen = new Set<string>();
+    const next = [...leaders.get(path)!];
+    for (let other = next.pop(); other !== undefined; other = next.pop()) {
+      if (other === path) return true;
+      if (seen.has(other)) continue;
+      seen.add(other);
+      next.push(...leaders.get(other)!);
+    }
+    return false;
+  };
+  return unsettled.filter((path) => !leaders.get(path)!.length || meetsItself(path));
+}
+
+/**
+ * The repairs that cannot be done because a place is not free, each with its reason. A note that stays
+ * keeps its path, so the notes that need that path stay too, and so on to the end of the chain.
+ */
+function heldBack(
+  against: readonly PlaceIssue[],
+  plan: { files: readonly string[]; mapped: (path: string) => string; movers: (path: string) => Cause[]; caseless: boolean },
+): Map<string, HeldBack> {
+  const { files, mapped, movers } = plan;
+  const held = new Map<string, HeldBack>();
+  const waiting: string[] = [];
+  const hold = (paths: readonly string[], reason: string) => {
+    for (const { path, all } of paths.flatMap((file) => movers(file)))
+      if (!held.has(path)) {
+        held.set(path, { all, reason });
+        waiting.push(path);
+      }
+  };
+  for (const { paths, message } of against) hold(paths, message);
+  const placeOf = (path: string) => (plan.caseless ? path.normalize("NFC").toLowerCase() : path.normalize("NFC"));
+  const moving = files.filter((path) => mapped(path) !== path);
+  const position = new Map(files.map((path, index) => [path, index]));
+  const wanted = new Map(moving.map((path) => [placeOf(mapped(path)), path]));
+  const brought = new Map<string, string[]>();
+  for (const file of held.size ? moving : []) for (const { path } of movers(file)) brought.set(path, [...(brought.get(path) ?? []), file]);
+  for (let path = waiting.pop(); path !== undefined; path = waiting.pop())
+    for (const file of brought.get(path) ?? []) {
+      const other = wanted.get(placeOf(file));
+      if (other === undefined || other === file) continue;
+      const [last, first] = position.get(other)! > position.get(file)! ? [other, file] : [file, other];
+      hold([other], `${last} and ${first} would both be at ${mapped(other)}`);
+    }
+  return held;
+}
+
 /** The fields that can decide the type of a note (CM-76). */
 const decidingFields = ({ note_type_mappings: mappings }: Data): string[] => [
   "note_type",
@@ -669,20 +753,214 @@ function typedValues(model: CollectionModel, note: ManagedNote | undefined, { se
  * (ER-7 to ER-14). Nothing is written; `files` is empty when anything is unresolved.
  */
 export function planEdit(collectionRoot: string, schemaDirectory: string, asked: EditRequest, reuse: Reuse = {}): EditPlan {
+  return planChange(collectionToChange(collectionRoot, schemaDirectory, reuse, asked.created), asked).plan;
+}
+
+/** What a plan reads once, also when it is made in several tries. */
+interface CollectionToChange {
+  collectionRoot: string;
+  schemaDirectory: string;
+  kept: Required<Reuse>;
+  interrupted: string | undefined;
+  model: CollectionModel;
+  state: CollectionState;
+  disk: NamesOnDisk;
+  caseless: boolean;
+  /** For each managed note, whether it is in its place. */
+  conformed?: ReadonlyMap<string, boolean>;
+  texts: Map<string, { bytes: Buffer; text: string; same: boolean; links?: BodyLinks }>;
+}
+type BodyLinks = ReturnType<typeof bodyLinksOf>["links"];
+
+function collectionToChange(collectionRoot: string, schemaDirectory: string, reuse: Reuse, created?: CreatedNote): CollectionToChange {
   // Half of an interrupted write is no state to plan on.
   const interrupted = interruption(collectionRoot);
-  const { created } = asked;
   // Before the model, so that a change during the reading is one after the plan.
   const seen = created?.state ?? collectionState(collectionRoot, { notes: false });
   const kept = reusing(schemaDirectory, reuse);
   const model = created?.model ?? readCollectionModel({ collectionRoot, schemaDirectory }, kept);
+  return {
+    collectionRoot,
+    schemaDirectory,
+    kept,
+    interrupted,
+    model,
+    state: created?.state ?? withNotesOf(seen, model),
+    disk: namesOnDisk(collectionRoot),
+    caseless: ignoresCase(collectionRoot),
+    texts: new Map(),
+  };
+}
+
+/** A repaired note that brings a problem into a plan: its new place, or all that it gets. */
+interface Cause {
+  path: string;
+  all: boolean;
+}
+/** A reason against a plan. */
+interface Issue extends EditIssue {
+  /** The same problem has the same key in another try, although its message can name another path. */
+  key: string;
+  /** The repaired notes that bring it, when the plan knows them. */
+  causes: () => Cause[];
+  /** Repaired notes that can have to do with it. */
+  near: () => string[];
+  /** No repair brings it, so the plan stops. */
+  final?: true;
+}
+interface Tried {
+  plan: EditPlan;
+  issues: Issue[];
+  /** The repairs that cannot be done because a place is not free. The plan is not complete then. */
+  held?: Map<string, HeldBack>;
+}
+
+/** How many tries a repair makes to find what stops it, after the places are settled. */
+const TRIES = 40;
+
+/**
+ * Plan changes of many notes as one change. A repair that brings a problem is left out, and the plan is made
+ * again from the same reading, so one note does not stop the other ones. When the plan does not know which
+ * repair it is, halves of the repairs show it. Only a problem that no repair brings is in `unresolved`.
+ */
+export function planRepairs(
+  collectionRoot: string,
+  schemaDirectory: string,
+  repairsOf: (model: CollectionModel) => ReadonlyMap<string, NoteRepair>,
+  reuse: Reuse = {},
+): { plan: EditPlan; held: ReadonlyMap<string, HeldBack> } {
+  const collection = collectionToChange(collectionRoot, schemaDirectory, reuse);
+  const asked = repairsOf(collection.model);
+  type Held = Map<string, HeldBack>;
+  const hold = (held: Held, path: string, next: HeldBack) => {
+    const old = held.get(path);
+    if (!old || (next.all && !old.all)) held.set(path, next);
+  };
+  const without = (held: Held) =>
+    new Map(
+      [...asked].flatMap(([path, repair]): Array<[string, NoteRepair]> => {
+        const { all } = held.get(path) ?? { all: undefined };
+        if (all === undefined) return [[path, repair]];
+        return all || !(repair.complete || Object.keys(repair.set).length) ? [] : [[path, { ...repair, refile: false }]];
+      }),
+    );
+  let tries = 0;
+  /** A plan whose places are all free, with the repairs that it leaves out for that. */
+  const planned = (start: Held): { tried: Tried; held: Held } => {
+    const held = new Map(start);
+    for (;;) {
+      const tried = planChange(collection, { path: "", repairs: without(held) });
+      if (!tried.held?.size) {
+        tries++;
+        return { tried, held };
+      }
+      for (const [path, next] of tried.held) hold(held, path, next);
+    }
+  };
+  const isClean = ({ issues }: Tried) => !issues.length;
+  /** The largest part of the repairs that is known to have no problem. */
+  let best: { tried: Tried; held: Held } | undefined;
+  /** Leave the repairs from `length` on out, to see whether the other ones have a problem. */
+  const part = (held: Held, order: readonly Cause[], length: number) => {
+    const start = new Map(held);
+    // From the end, so that a note with a part in the plan is only kept in its place.
+    for (const { path, all } of order.slice(length).reverse()) hold(start, path, { all, reason: UNKNOWN });
+    const result = planned(start);
+    if (isClean(result.tried) && (!best || result.held.size < best.held.size)) best = result;
+    return result;
+  };
+  /** Find one repair that brings a problem to the ones before it, and hold it back. */
+  const search = (held: Held, near: ReadonlySet<string>) => {
+    const parts = [...without(held)].flatMap(([path, { set, refile, complete }]): Cause[] => [
+      ...(complete || Object.keys(set).length ? [{ path, all: true }] : []),
+      ...(refile ? [{ path, all: false }] : []),
+    ]);
+    const isNear = ({ path }: Cause) => near.has(path);
+    const order = [...parts.filter((one) => !isNear(one)), ...parts.filter(isNear)];
+    let [clean, failing] = [0, order.length];
+    let failure: Tried | undefined;
+    const look = (length: number) => {
+      const { tried } = part(held, order, length);
+      if (isClean(tried)) clean = length;
+      else [failing, failure] = [length, tried];
+    };
+    const far = order.length - parts.filter(isNear).length;
+    if (far && far < order.length) look(far);
+    while (failing - clean > 1) look((clean + failing) >> 1);
+    const found = order[failing - 1];
+    return { found, reason: failure?.issues[0]?.message };
+  };
+
+  let held: Held = new Map();
+  /** The repairs that were left out for each problem. */
+  const guesses = new Map<string, string[]>();
+  const unknown = new Set<string>();
+  for (;;) {
+    const result = planned(held);
+    const { issues } = result.tried;
+    held = result.held;
+    if (!issues.length || issues.some(({ final }) => final)) return { plan: result.tried.plan, held };
+    if (tries > TRIES) break;
+    let progress = false;
+    for (const issue of issues) {
+      const guess = guesses.get(issue.key);
+      if (!unknown.has(issue.key) && guess?.every((path) => held.has(path))) {
+        // The problem is still there, so these repairs do not bring it.
+        for (const path of guess) if (![...guesses].some(([key, paths]) => key !== issue.key && paths.includes(path))) held.delete(path);
+        unknown.add(issue.key);
+      }
+      const causes = unknown.has(issue.key) ? [] : issue.causes();
+      for (const { path, all } of causes) {
+        progress = true;
+        hold(held, path, { all, reason: issue.message });
+      }
+      if (causes.length) guesses.set(issue.key, [...new Set([...(guess ?? []), ...causes.map(({ path }) => path)])]);
+    }
+    if (progress) continue;
+    const [issue] = issues;
+    const { found, reason } = search(held, new Set(issue!.near()));
+    if (!found) return { plan: result.tried.plan, held };
+    hold(held, found.path, { all: found.all, reason: reason ?? issue!.message });
+  }
+  // Too many problems for their causes: what is known to be right is done, and another repair can go on from there.
+  // First without each repair that can have to do with one of them.
+  for (let more = true; more; ) {
+    const result = planned(held);
+    held = result.held;
+    if (isClean(result.tried) && (!best || held.size < best.held.size)) best = result;
+    const near = new Set(result.tried.issues.flatMap((issue) => issue.near()));
+    more = false;
+    for (const path of near)
+      if (asked.has(path) && !held.get(path)?.all) {
+        more = true;
+        hold(held, path, { all: true, reason: UNKNOWN });
+      }
+  }
+  if (!best) {
+    let [clean, failing] = [0, asked.size];
+    const order = [...asked.keys()].map((path) => ({ path, all: true }));
+    while (failing - clean > 1) {
+      const middle = (clean + failing) >> 1;
+      if (isClean(part(held, order, middle).tried)) clean = middle;
+      else failing = middle;
+    }
+    best ??= part(held, order, 0);
+  }
+  return { plan: best.tried.plan, held: best.held };
+}
+const UNKNOWN =
+  "This repair is left out, because the repairs together have too many problems to find the cause of each one. Repair the collection again, or this note alone";
+
+/** One try of a plan. With `repairs`, many notes change, and `path` is empty. */
+function planChange(collection: CollectionToChange, asked: EditRequest & { repairs?: ReadonlyMap<string, NoteRepair> }): Tried {
+  const { collectionRoot, schemaDirectory, kept, interrupted, model, disk, caseless } = collection;
+  const { created } = asked;
   // The model has normalized paths, and a caller can take a name from the disk.
   const path = logicalPath(asked.path);
   const note = model.notes.find((candidate) => candidate.path === path);
   const given = typedValues(model, note, asked);
   const request = { ...asked, path, renameTo: asked.renameTo && logicalPath(asked.renameTo), set: given.values };
   const earlier = created?.before ?? model;
-  const disk = namesOnDisk(collectionRoot);
   const plan: EditPlan = {
     moves: [],
     rewrites: [],
@@ -696,18 +974,24 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     files: [],
     removed: [],
     read: new Map(),
-    state: created?.state ?? withNotesOf(seen, model),
+    state: collection.state,
     carried: [],
     leftBehind: [],
     unresolved: [],
   };
   plan.before = earlier.report.results;
   if (given.noEffect.length) plan.noEffect = given.noEffect;
-  const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
+  const issues: Issue[] = [];
+  const none = () => [];
+  const unresolved = (rule: string, message: string, about: { path?: string; part?: string; causes?: () => Cause[]; near?: () => string[] } = {}) => {
+    plan.unresolved.push({ rule, message });
+    issues.push({ rule, message, key: JSON.stringify([rule, about.path, about.part]), causes: about.causes ?? none, near: about.near ?? none });
+  };
+  /** The plan as it is, when no repair brings the reason against it. */
+  const stopped = (): Tried => ({ plan, issues: issues.map((issue) => ({ ...issue, final: true })) });
   if (interrupted) unresolved("ER-14", interrupted);
-  plan.unresolved.push(...configurationIssues(model, "ER-14"));
-  plan.unresolved.push(...cycleIssues(request.set), ...given.issues);
-  if (plan.unresolved.length) return plan;
+  for (const { rule, message } of [...configurationIssues(model, "ER-14"), ...cycleIssues(request.set), ...given.issues]) unresolved(rule, message);
+  if (issues.length) return stopped();
   const timezone = model.config.timezone ?? "UTC";
   // What a link reaches before the change. A new type can take a note from a field with `targets`, or bring it there.
   const linking = (path: string) => (request.before && path !== request.path ? request.before : earlier);
@@ -729,17 +1013,17 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const document = model.documents.find((candidate) => candidate.path === request.path);
   if (!document && !request.repairs) {
     unresolved("ER-7", `${request.path} is not a note in the collection`);
-    return plan;
+    return stopped();
   }
   const shared = sharedPaths(disk, model.documents);
   for (const issue of shared) unresolved("ER-14", issue);
-  if (shared.length) return plan;
+  if (shared.length) return stopped();
   // A note without a type has no declared fields, but it can move like each other note (ER-7).
   if ((Object.keys(request.set).length || request.items) && !note) unresolved("ER-12", `${request.path} is not a managed note`);
   const set = note ? realChanges(note.stored, request.set) : {};
   const managedNotes = new Map([...model.notes].reverse().map((managed) => [managed.path, managed]));
   const noteAt = (path: string) => managedNotes.get(path);
-  const repairs = request.repairs?.of(model) ?? new Map<string, NoteRepair>();
+  const repairs = request.repairs ?? new Map<string, NoteRepair>();
   /** The values that the plan assigns, for each note that has some. */
   const assigned = new Map<string, Data>([
     ...(note ? [[request.path, set] as const] : []),
@@ -817,7 +1101,12 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     for (const field of [...Object.keys(times?.fields ?? {}), ...(times?.nested ?? []).map(({ path }) => path[0]!)])
       if (!Object.hasOwn(given, field)) next[field] = managed.stored[field];
     const changed = immutableChange(managed.fields, managed.stored, next, timezone);
-    if (changed) unresolved(changed.rule, `${managed.path}: ${changed.field} has a value that must not change. If it is wrong, correct it in the file`);
+    if (changed)
+      unresolved(changed.rule, `${managed.path}: ${changed.field} has a value that must not change. If it is wrong, correct it in the file`, {
+        path: managed.path,
+        part: changed.field,
+        causes: () => writers(managed.path),
+      });
   };
   const changesNote = Object.keys(set).length > 0;
   // An assignment that changes nothing can still repair the other side (ER-20).
@@ -863,7 +1152,9 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     return "failure" in resolution ? undefined : resolution.path;
   };
   // Only notes that conformed before the change follow a moved note (ER-13). The requested moves are no part of "before".
-  const conformed = new Map(model.notes.map((managed) => [managed.path, refiled(managed, managed.values, (path) => path) === managed.path]));
+  const conformed =
+    collection.conformed ?? new Map(model.notes.map((managed) => [managed.path, refiled(managed, managed.values, (path) => path) === managed.path]));
+  if (request.repairs) collection.conformed = conformed;
   const editedInPlace = note !== undefined && request.renameTo === undefined && changesNote;
   /** Whether the change gives another value to a field that the storage reads, or another storage. */
   const readsChange = (managed: ManagedNote): boolean => {
@@ -913,6 +1204,17 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const everyFile = [...documentPaths, ...model.assets];
   const leftBehind = new Set<string>();
   const leftFolders = new Set<string>();
+  /** The note whose folder each file goes along with. */
+  const carriers = new Map<string, string>();
+  /** Whether a note leaves a folder that is there for one note, but that has another name than the note: `Areas/House/Home.md`. */
+  const inFolderOfItsOwn = (managed: ManagedNote): boolean => {
+    const schema = model.schemas.get(managed.noteType);
+    const storage = managed.values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
+    const place = storage?.note_folder ? refiled(managed, managed.values, (path) => path) : undefined;
+    if (place === undefined) return false;
+    const folder = storage!.note_folder === "required" ? posix.dirname(posix.dirname(place)) : posix.dirname(place);
+    return posix.dirname(posix.dirname(managed.path)) === folder;
+  };
   // A note moving between folders of its own carries the rest of its folder (ER-16); otherwise the rest stays (ER-18).
   const carry = (): boolean => {
     let changed = false;
@@ -920,9 +1222,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       const managed = noteAt(from);
       const oldFolder = posix.dirname(from),
         newFolder = posix.dirname(to);
-      if (!managed || oldFolder === newFolder || oldFolder === "." || !ownFolder(managed, managed.values, from)) continue;
+      if (!managed || oldFolder === newFolder || oldFolder === ".") continue;
+      const own = ownFolder(managed, managed.values, from);
+      if (!own && !inFolderOfItsOwn(managed)) continue;
       leftFolders.add(oldFolder);
-      const carries = !request.onlyNote && ownFolder(managed, valuesOf(managed), to);
+      const carries = own && !request.onlyNote && ownFolder(managed, valuesOf(managed), to);
       for (const path of everyFile) {
         if (path === from || !path.startsWith(`${oldFolder}/`) || moves.has(path) || assetMoves.has(path)) continue;
         if (!carries) {
@@ -930,30 +1234,39 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
           continue;
         }
         (documentPaths.has(path) ? moves : assetMoves).set(path, `${newFolder}/${path.slice(oldFolder.length + 1)}`);
+        carriers.set(path, from);
         changed = true;
       }
     }
     return changed;
   };
-  /** Whether a file goes along in the folder of a note that moves. */
-  const carriedBy = (from: string, path: string) => {
-    const folder = posix.dirname(from);
-    return path.startsWith(`${folder}/`) && mapped(path) !== path && mapped(path) === posix.dirname(mapped(from)) + path.slice(folder.length);
+  /** The notes that move, and whose new place the place of this one reads. */
+  const leadersOf = (path: string): string[] => {
+    const managed = noteAt(path);
+    const leaders = new Set<string>();
+    if (managed)
+      refiled(managed, valuesOf(managed), (other) => {
+        if (mapped(other) !== other) leaders.add(other);
+        return mapped(other);
+      });
+    return [...leaders];
   };
-  /** The movable notes that a reason is about: the note itself, or the one that carries the file in its folder. */
-  const heldBack = (issues: ReadonlyArray<EditIssue & { paths: string[] }>): Map<string, string> => {
-    const held = new Map<string, string>();
-    for (const { paths, message } of movable.size ? issues : [])
-      for (const path of paths) {
-        const own = movable.has(path) ? [path] : [...movable].filter((from) => carriedBy(from, path));
-        for (const from of own) if (moves.has(from) && !held.has(from)) held.set(from, message);
-      }
-    return held;
+  /** The repaired notes that bring a file to its new place: the note itself, or the one at the start of the chain that it follows. */
+  const movers = (path: string, seen = new Set<string>()): Cause[] => {
+    if (seen.has(path) || mapped(path) === path) return [];
+    seen.add(path);
+    if (refiling.has(path)) return [{ path, all: !movable.has(path) }];
+    const carrier = carriers.get(path);
+    return (carrier === undefined ? leadersOf(path) : [carrier]).flatMap((other) => movers(other, seen));
   };
-  const caseless = ignoresCase(collectionRoot);
+  /** The repaired notes that bring a change of the frontmatter of a note, apart from its links. */
+  const writers = (path: string): Cause[] => {
+    const repair = repairs.get(path);
+    return repair && (repair.complete || Object.keys(assigned.get(path)!).length) ? [{ path, all: true }] : movers(path);
+  };
   /** Find the place of each note, and what is against it, with the files that the reason is about. */
-  const settle = (): Array<EditIssue & { paths: string[] }> => {
-    const issues: Array<EditIssue & { paths: string[] }> = [];
+  const settle = (): PlaceIssue[] => {
+    const issues: PlaceIssue[] = [];
     const against = (paths: string[], rule: string, message: string) => issues.push({ paths, rule, message });
     // Dependents stored through a moved note follow it, until nothing else moves (ER-13).
     do {
@@ -971,10 +1284,12 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         }
       }
     } while (carry());
-    for (const path of refiling) {
+    const unsettled = [...refiling].filter((path) => {
       const target = requested.has(path) ? undefined : refiled(noteAt(path)!, valuesOf(noteAt(path)!));
-      if (target !== undefined && target !== mapped(path)) against([path], "ER-12", `${path}: its place depends on its own name, and does not settle`);
-    }
+      return target !== undefined && target !== mapped(path);
+    });
+    for (const path of repairs.size ? circular(unsettled, leadersOf) : unsettled)
+      against([path], "ER-12", `${path}: its place depends on its own name, and does not settle`);
     plan.moves = [...moves].map(([from, to]) => ({ from, to }));
     plan.carried = [...assetMoves].map(([from, to]) => ({ from, to }));
     const hidden = [...leftFolders].flatMap((folder) =>
@@ -1011,8 +1326,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         const other = folders.get(place);
         if (!other) folders.set(place, move);
         else if (!move.to.normalize("NFC").startsWith(`${other.to.normalize("NFC").slice(0, folder.normalize("NFC").length)}/`)) {
-          const paths = movable.has(move.from) ? [move.from] : [move.from, other.from];
-          against(paths, "ER-14", `${move.to} cannot be used: ${other.to} is in the same folder on this disk, which has one name`);
+          against(
+            [movers(move.from).length ? move.from : other.from],
+            "ER-14",
+            `${move.to} cannot be used: ${other.to} is in the same folder on this disk, which has one name`,
+          );
           break;
         }
       }
@@ -1034,24 +1352,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     for (const from of assetMoves.keys()) if (disk.forms(from).length > 1) against([from], "ER-14", severalFiles(from, disk.forms(from).length));
     return issues;
   };
-  let against = settle();
-  // A repaired note whose new place is not free stays, and its place is then not free for another one.
-  for (let stays = heldBack(against); stays.size; stays = heldBack(against)) {
-    for (const [path, reason] of stays) {
-      movable.delete(path);
-      refiling.delete(path);
-      request.repairs!.stays(path, reason);
-    }
-    moves.clear();
-    assetMoves.clear();
-    leftBehind.clear();
-    leftFolders.clear();
-    delete plan.recased;
-    completeAll();
-    against = settle();
-  }
-  for (const { rule, message } of against) unresolved(rule, message);
-  // A note that only had to move, and stays, is not written. So the time of its last write stays too.
+  const against = settle();
+  for (const { rule, message, paths } of against)
+    unresolved(rule, message, { path: paths[0], causes: () => paths.flatMap((path) => movers(path)), near: () => paths });
+  if (request.repairs && against.length) return { plan, issues, held: heldBack(against, { files: everyFile, mapped, movers, caseless }) };
+  // A note that is right without a move, because another note moved, is not written. So the time of its last write stays too.
   for (const [path, { complete: asks }] of repairs)
     if (!asks && !moves.has(path) && !Object.keys(assigned.get(path)!).length) {
       writtenNotes.delete(path);
@@ -1087,6 +1392,8 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     })),
     assets: new Set([...model.assets].map(mapped)),
   };
+  const origins = new Map([...moves, ...assetMoves].map(([from, to]) => [to, from]));
+  const originOf = (path: string | undefined) => (path === undefined ? undefined : (origins.get(path) ?? path));
   // Rewrite a link that must keep reaching `expected` from its note's new path (ER-7 to ER-10).
   const keep = (link: ParsedNoteLink, raw: string, source: string, expected: string, admitted?: Admitted): string | undefined => {
     if (resolved(link, mapped(source), after, admitted) === expected) return raw;
@@ -1100,10 +1407,20 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   };
   for (const candidate of model.documents) {
     const isNew = created !== undefined && candidate.path === request.path;
-    const bytes = isNew ? Buffer.from(created.content) : readFileSync(join(collectionRoot, disk.of(candidate.path)));
-    const text = bytes.toString("utf8");
-    if (candidate.digest !== digest(bytes)) unresolved("ER-14", `${candidate.path} changed while the plan was made; make the plan again`);
+    let file = collection.texts.get(candidate.path);
+    if (!file) {
+      const bytes = isNew ? Buffer.from(created.content) : readFileSync(join(collectionRoot, disk.of(candidate.path)));
+      collection.texts.set(candidate.path, (file = { bytes, text: bytes.toString("utf8"), same: candidate.digest === digest(bytes) }));
+    }
+    const { bytes, text } = file;
+    if (!file.same) {
+      unresolved("ER-14", `${candidate.path} changed while the plan was made; make the plan again`);
+      issues.at(-1)!.final = true;
+    }
     let rewrites = 0;
+    /** Why each link of this note changes. */
+    const linkCauses: Array<() => Cause[]> = [];
+    const causesFrom = (start: number) => () => linkCauses.slice(start, start + 20).flatMap((causes) => causes());
     const managedNote = managedNotes.get(candidate.path);
     const relink = (raw: string, targets?: string[], origin = linking(candidate.path)): string => {
       const link = parseNoteLink(raw);
@@ -1113,18 +1430,31 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       const before = (origin === model ? resolved : strictly)(link, candidate.path, origin, admitted);
       if (before === undefined || loses(link, before, targets)) return raw;
       const kept = keep(link, raw, candidate.path, mapped(before), admitted);
+      if (kept === raw) return raw;
+      // The note that it reaches moves, or this one does. Otherwise another note takes its name.
+      const causes = () => {
+        const now = () => resolved(link, mapped(candidate.path), after, admitted);
+        const own = [movers(before), movers(candidate.path)].find((found) => found.length);
+        return own ?? movers(originOf(now()) ?? "");
+      };
       if (kept === undefined) {
-        unresolved("ER-10", `${candidate.path}: ${raw} cannot keep resolving to ${mapped(before)}`);
+        unresolved("ER-10", `${candidate.path}: ${raw} cannot keep resolving to ${mapped(before)}`, { path: candidate.path, part: raw, causes });
         return raw;
       }
-      if (kept !== raw) rewrites++;
+      linkCauses.push(causes);
+      rewrites++;
       return kept;
     };
     /** Rewrite the links of a value, also inside lists and objects, each with the `targets` of its own field. */
     const relinked = (key: string, value: unknown, definition?: FieldDefinition): unknown => {
+      const causes = causesFrom(linkCauses.length);
       const next = relinkedPart(value, definition, []);
       if (Object.is(next, value) || !holdsItself(value)) return next;
-      unresolved("ER-10", `${candidate.path}: a link in ${key} must change, and this tool cannot write that value again, because it holds itself`);
+      unresolved("ER-10", `${candidate.path}: a link in ${key} must change, and this tool cannot write that value again, because it holds itself`, {
+        path: candidate.path,
+        part: key,
+        causes,
+      });
       return value;
     };
     const relinkedPart = (value: unknown, definition: FieldDefinition | undefined, open: readonly unknown[]): unknown => {
@@ -1142,9 +1472,14 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     };
     let source: Document | undefined;
     /** A changed value of this note, when each number of it keeps its digits (ER-1). */
-    const exactly = (key: string, value: unknown): unknown => {
+    const exactly = (key: string, value: unknown, causes: () => Cause[]): unknown => {
       const decimal = inexactDecimal((source ??= frontmatterDocument(text)), key);
-      if (decimal !== undefined) unresolved("ER-1", `${candidate.path}: ${key} must be written again, and the number ${decimal} would lose digits`);
+      if (decimal !== undefined)
+        unresolved("ER-1", `${candidate.path}: ${key} must be written again, and the number ${decimal} would lose digits`, {
+          path: candidate.path,
+          part: key,
+          causes,
+        });
       return value;
     };
     // Frontmatter link values, as whole strings or list items.
@@ -1180,7 +1515,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         return link ?? item;
       };
       changes[key] = Array.isArray(value) ? value.map(follow) : follow(value);
-      if (Object.hasOwn(own, key) ? holdsOld(key) : change) changes[key] = exactly(key, changes[key]);
+      if (Object.hasOwn(own, key) ? holdsOld(key) : change) changes[key] = exactly(key, changes[key], () => writers(candidate.path));
       if (change) plan.inverse.push({ path: mapped(candidate.path), field: key, added: written, removed: change.removed });
     }
     // Links in frontmatter that cannot be read cannot follow a change either (ER-7).
@@ -1188,16 +1523,25 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       for (const { text: line } of locate(text)?.lines ?? [])
         for (const { source } of inspectBodyLinks(line.trim()).links) {
           const count = rewrites;
-          if (relink(source.raw) !== source.raw) unresolved("ER-7", `${candidate.path}: ${source.raw} must change, but the frontmatter cannot be read`);
+          const causes = causesFrom(linkCauses.length);
+          if (relink(source.raw) !== source.raw)
+            unresolved("ER-7", `${candidate.path}: ${source.raw} must change, but the frontmatter cannot be read`, {
+              path: candidate.path,
+              part: source.raw,
+              causes,
+            });
           rewrites = count;
         }
     const stored: Data = candidate.stored;
+    /** The fields that the write changes, apart from the links that must keep their note. */
+    const assigns = Object.keys(changes).length > 0;
     for (const [key, value] of Object.entries(stored)) {
       if (Object.hasOwn(changes, key)) continue;
+      const causes = causesFrom(linkCauses.length);
       const linked = relinked(key, value, managedNote && Object.hasOwn(managedNote.fields, key) ? managedNote.fields[key] : undefined);
       // A `.nan` is equal to itself here, so it is not written again (ER-1).
       if (Object.is(linked, value)) continue;
-      const next = exactly(key, linked);
+      const next = exactly(key, linked, causes);
       // A given value is stored as it is (ER-28), except when its note moves in this plan.
       if (isNew && !moves.size)
         unresolved("ER-10", `${candidate.path}: a link in ${key} would not reach the same note any more. Give ${exactJson(next)} instead`);
@@ -1218,10 +1562,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       changes[key!] = withNested(changes[key!], rest, value);
       return false;
     });
+    const [beforeBody, frontLinks] = [linkCauses.length, linkCauses.length > 0];
     // Body links, replaced through their exact source spans from the end.
     const body = text.slice(bodyStart(text));
     let rewrittenBody = body;
-    for (const link of [...bodyLinksOf({ stored: candidate.stored, body }).links].reverse()) {
+    for (const link of [...(file.links ??= bodyLinksOf({ stored: candidate.stored, body }).links)].reverse()) {
       // A link in a body has no field, so the new type does not matter. The re-typed note can have another name now.
       const next = relink(link.source.raw, undefined, request.before ?? earlier);
       if (next !== link.source.raw) rewrittenBody = rewrittenBody.slice(0, link.source.start) + next + rewrittenBody.slice(link.source.end);
@@ -1233,7 +1578,10 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         content = editFrontmatter(text, changes, order);
       } catch (error) {
         if (!(error instanceof EditError)) throw error;
-        unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`);
+        unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`, {
+          path: candidate.path,
+          causes: () => (assigns || !frontLinks ? writers(candidate.path) : linkCauses.slice(0, beforeBody).flatMap((causes) => causes())),
+        });
       }
     }
     const times = new Set(completion?.times.nested.map(({ path }) => path.join(".")));
@@ -1251,7 +1599,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     if (content !== text || target !== candidate.path || isNew) {
       plan.files.push({ path: target, content });
       if (!isNew) plan.read.set(candidate.path, digest(bytes));
-      if (!Buffer.from(text).equals(bytes)) unresolved("ER-14", `${candidate.path} is not valid UTF-8, so its text cannot be written again`);
+      if (!Buffer.from(text).equals(bytes))
+        unresolved("ER-14", `${candidate.path} is not valid UTF-8, so its text cannot be written again`, {
+          path: candidate.path,
+          causes: () => (assigns || !linkCauses.length ? writers(candidate.path) : causesFrom(0)()),
+        });
     }
     if (target !== candidate.path) plan.removed.push(candidate.path);
     if (rewrites) plan.rewrites.push({ path: target, links: rewrites });
@@ -1272,36 +1624,75 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         plan.notRewritten.push(mapped(path));
     }
   plan.notRewritten.sort();
-  if (!plan.unresolved.length) refresh(plan, model, request, collectionRoot, schemaDirectory, kept);
+  if (!issues.length) {
+    refresh(plan, model, request, collectionRoot, schemaDirectory, kept);
+    for (const { rule, message } of plan.unresolved) issues.push({ rule, message, key: rule, causes: none, near: none });
+  }
   // The change of the other side can also break a rule that only a whole validation knows, such as a condition (ER-26).
   // A creation is judged on each new error, wherever it is (ER-34).
   // So is a repair, because nobody looks at each of its notes.
   const judged = created !== undefined || request.repairs !== undefined;
-  if (request.repairs && !plan.unresolved.length) {
+  if (request.repairs && !issues.length) {
     const bare = new Set(model.documents.flatMap(({ path, hasFrontmatter }) => (hasFrontmatter ? [] : [path])));
     for (const managed of model.notes) {
       const place = mapped(managed.path);
       if (place === managed.path && !writtenNotes.has(managed.path)) continue;
       const [type] = candidateTypes(selectNoteType(model.config, place, storedOf(managed), !bare.has(managed.path)));
-      if (type !== managed.noteType) unresolved("CM-76", `${managed.path} would ${type === undefined ? "have no type" : `become a note of the type ${type}`}`);
+      if (type !== managed.noteType)
+        unresolved("CM-76", `${managed.path} would ${type === undefined ? "have no type" : `become a note of the type ${type}`}`, {
+          path: managed.path,
+          causes: () => writers(managed.path),
+        });
     }
   }
+  /** The notes that the links of a note reach after the change, with whether each link reached another note, or none, before it. */
+  const reachedFrom = (path: string, field?: string): Array<{ note: string; turned: boolean }> => {
+    const managed = noteAt(path);
+    const stored = storedLinks(managed?.stored ?? {}, managed?.fields).filter(
+      (link) => field === undefined || link.field.split(".")[0] === field.split(".")[0],
+    );
+    const inBody = field === undefined ? (collection.texts.get(path)?.links ?? []).map((link) => ({ link, targets: undefined })) : [];
+    return [...stored, ...inBody].flatMap(({ link, targets }) => {
+      const admitted = admittedBy(model, targets);
+      const reached = originOf(resolved(link, mapped(path), after, admitted));
+      return reached === undefined ? [] : [{ note: reached, turned: reached !== resolved(link, path, model, admitted) }];
+    });
+  };
+  /** The repaired notes that bring a new finding: those that a link reaches only now, or the note of the finding. */
+  const findingCauses = (path: string, field: string | undefined): Cause[] => {
+    const turned = field === undefined ? [] : reachedFrom(path, field).flatMap((link) => (link.turned ? writers(link.note) : []));
+    if (turned.length) return turned;
+    const own = writers(path);
+    return own.length ? own : reachedFrom(path).flatMap((link) => (link.turned ? writers(link.note) : []));
+  };
+  /** The repaired notes that a finding of a note can have to do with: those behind its links, and those that get a value for the same field. */
+  const relatedTo = (path: string, field: string | undefined): string[] => {
+    const reached = reachedFrom(path).map(({ note: other }) => other);
+    const alike = [...repairs].flatMap(([other, { set }]) => (field !== undefined && Object.hasOwn(set, field) ? [other] : []));
+    return [path, ...[path, ...reached].flatMap((other) => movers(other)).map((cause) => cause.path), ...reached, ...alike];
+  };
   if ((judged || inverse?.changes.size) && !plan.unresolved.length) {
     const restored = !judged && note!.values.deleted === true;
     if (!plan.files.length) plan.after ??= model.report.results;
     if (created && plan.files.length === 1 && plan.files[0]!.content === created.content) plan.after ??= model.report.results;
     plan.after ??= readCollectionModel({ collectionRoot, schemaDirectory }, { ...kept, planned: plannedFiles(plan) }).report.results;
+    const findingsOf = request.repairs ? findingsAddedByRepair : addedFindings;
     // An expansion that is still out of date never stops a write (ER-47).
-    for (const { path, rule_id, code, severity, expansion, message: text } of addedFindings(plan.before, plan.after, plan.moves))
+    for (const { path, rule_id, code, field, severity, expansion, message: text } of findingsOf(plan.before, plan.after, plan.moves))
       if ((judged || path !== request.path) && severity === "error" && code !== "expansion_drift" && !(restored && code === "inverse_mismatch"))
-        unresolved(rule_id, `${path}: ${expansion === undefined ? "" : `expansion ${expansion}: `}${text}`);
+        unresolved(rule_id, `${path}: ${expansion === undefined ? "" : `expansion ${expansion}: `}${text}`, {
+          path,
+          part: field,
+          causes: () => findingCauses(path, field),
+          near: () => relatedTo(path, field),
+        });
   }
   if (plan.unresolved.length) {
     plan.files = [];
     plan.carried = [];
     delete plan.recased;
   }
-  return plan;
+  return { plan, issues };
 }
 
 /**

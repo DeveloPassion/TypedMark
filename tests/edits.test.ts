@@ -125,3 +125,25 @@ test("a value that is not a number stays, on each note that the edit does not ch
   expect(files.find(({ path }) => path === "Tasks/Odd.md")?.content).toBe(text.replace("'[[Launch]]'", '"[[Projects/Go-live]]"'));
   expect(planEdit(root, schemaDirectory, { path: "Tasks/Write.md", set: { title: "W" } }).files.map(({ path }) => path)).not.toContain("Tasks/Odd.md");
 });
+
+test("parentheses belong to the path of a Markdown link when they are balanced or escaped (ER-7, ER-8)", () => {
+  const root = collection();
+  write(root, "Tasks/Go (X (Y)).md", "---\nnote_type: task\n---\n## Part\n");
+  const links: Array<[string, string]> = [
+    ["[a](Go%20(X%20(Y)).md)", "[a](New%20%28Z%29.md)"],
+    ["[a](Go%20\\(X%20\\(Y\\)\\).md)", "[a](New%20%28Z%29.md)"],
+    ["[a](Go%20%28X%20%28Y%29%29.md)", "[a](New%20%28Z%29.md)"],
+    ['[a](Go%20(X%20(Y)).md "A (title)")', '[a](New%20%28Z%29.md "A (title)")'],
+    ["[a](Go%20(X%20(Y)).md (title))", "[a](New%20%28Z%29.md (title))"],
+    ["[a](Go%20(X%20(Y)).md#Part)", "[a](New%20%28Z%29.md#Part)"],
+    ["[a]( Go%20(X%20(Y)).md )", "[a]( New%20%28Z%29.md )"],
+    ["[a](<Go%20(X%20(Y)).md>)", "[a](<New%20(Z).md>)"],
+    ["[a](<Go%20(X%20(Y)).md#Part> 'title')", "[a](<New%20(Z).md#Part> 'title')"],
+    // Not balanced, so this is no link.
+    ["[a](Go%20(X%20(Y.md)", "[a](Go%20(X%20(Y.md)"],
+  ];
+  write(root, "Tasks/Links.md", links.map(([link]) => link).join("\n\n"));
+  const plan = planEdit(root, schemaDirectory, { path: "Tasks/Go (X (Y)).md", renameTo: "Tasks/New (Z).md" });
+  expect(plan.unresolved).toEqual([]);
+  expect(plan.files.find(({ path }) => path === "Tasks/Links.md")?.content.split("\n\n")).toEqual(links.map(([, link]) => link));
+});

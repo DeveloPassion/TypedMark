@@ -214,7 +214,7 @@ const EDITED = `${CHANGES}
 interface EditPlan extends Changes, Plan {
   removed: string[];                                  // paths that get empty by a move
   recased?: Array<{ from: string; to: string }>;
-  noEffect?: Array<{ field: string; item: unknown; action: "add" | "remove" }>; // items that the list has, or has not, already
+  noEffect?: Array<{ field: string; item: unknown; action: "add" | "remove" }>; // items that the list has, or has not, already, or that are given twice
   findings?: AddedFinding[];                          // what the change makes worse; it does not stop the write
 }`;
 
@@ -564,15 +564,15 @@ return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolve
   {
     name: "repair",
     description:
-      "Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. It writes nothing before apply(plan). A finding without a fix needs a person, or edit.",
+      "Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. A fix that would bring a new error or that has no free place is in skipped with the reason, and the other ones are done. It writes nothing before apply(plan). A finding without a fix needs a person, or edit.",
     words: "fix repair correct clean heal findings errors problems mandatory tag misplaced folder all bulk mass",
     writes: true,
     parameters: [],
     options: [
       { name: "note", type: "text", about: "only this note: its path, id, name, or alias" },
       { name: "type", type: "text", about: "only the notes of this type, and of the types that extend it" },
-      { name: "rules", type: "texts", about: "only the findings with one of these rule_id" },
-      { name: "skip", type: "texts", about: "the paths of notes that stay as they are" },
+      { name: "rules", type: "texts", about: "only the findings with one of these rule_id; a rule without a fix gives an empty repair" },
+      { name: "skip", type: "texts", about: "the paths of notes that are not repaired themselves; such a note can still move with a note that it depends on" },
     ],
     returns: "RepairPlan",
     types: `${EDITED}

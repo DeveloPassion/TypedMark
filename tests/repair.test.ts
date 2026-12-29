@@ -288,7 +288,10 @@ test("the scope chooses notes and rules", () => {
   expect(() => plan(root, { rules: ["mn128"] })).toThrow('"mn128" is no rule');
 });
 
-test("a repair that would bring a new error, or another type, stops with its path (ER-34)", () => {
+/** What a repair leaves out, with the reason, and that all the rest is done. */
+const skippedOf = ({ skipped }: ReturnType<typeof plan>) => skipped.map(({ path, fix, reason }) => [path, fix.kind, reason]);
+
+test("a repair that would bring a new error, or another type, is left out, and the other ones are done (ER-34)", () => {
   // The mandatory tag of a sheet makes a log of it.
   const types = { log: { ...TYPES.log, storage: { folder_pattern: "Logs" } }, sheet: { storage: { folder_pattern: "Sheets" }, mandatory_tags: ["sheet"] } };
   const mapped = {
@@ -299,17 +302,151 @@ test("a repair that would bring a new error, or another type, stops with its pat
     ],
   };
   const root = collection({ "Sheets/A.md": fm({ title: "A" }), "Projects/P.md": fm({ note_type: "project", tags: [] }) }, mapped, types);
-  const before = tree(root);
-  const stopped = plan(root);
-  expect(stopped.edit.unresolved).toEqual([{ rule: "CM-76", message: "Sheets/A.md would become a note of the type log" }]);
-  expect([stopped.edit.files, stopped.left]).toEqual([[], undefined]);
-  expect(tree(root)).toEqual(before);
-  // The reason names what to leave out.
-  expect(repaired(root, { skip: ["Sheets/A.md"] }).repairs).toHaveLength(2);
+  const typed = repaired(root);
+  expect(skippedOf(typed)).toEqual([["Sheets/A.md", "add_tag", "Sheets/A.md would become a note of the type log"]]);
+  expect(typed.repairs.map(({ path }) => path)).toEqual(["Projects/P.md", "Projects/P.md"]);
   // A constant that must be unique is an error on the second note only after the repair.
   const only = { log: { storage: { folder_pattern: "Logs" }, frontmatter: { slot: { type: "text", const_value: "one", unique: true, nullable: true } } } };
   const twice = collection({ "Logs/A.md": fm({ note_type: "log", slot: "one" }), "Logs/B.md": fm({ note_type: "log", slot: "two" }) }, {}, only);
-  expect(plan(twice).edit.unresolved).toEqual([{ rule: expect.any(String), message: "Logs/B.md: slot duplicates Logs/A.md" }]);
+  expect(skippedOf(repaired(twice))).toEqual([["Logs/B.md", "set_field", "Logs/B.md: slot duplicates Logs/A.md"]]);
+});
+
+test("the repair that causes an error on another note is found, also without a link between them", () => {
+  // The error is on B, which has no fix, and A causes it.
+  const types = {
+    log: {
+      storage: { folder_pattern: "Logs" },
+      mandatory_tags: ["log"],
+      frontmatter: { slot: { type: "text", const_value: "one", unique: true, nullable: true } },
+    },
+  };
+  const log = (slot: string | null, tags = ["log"]) => fm({ note_type: "log", tags, slot });
+  const root = collection(
+    { "Logs/A.md": log("two"), "Logs/B.md": log("one"), ...Object.fromEntries(["C", "D", "E", "F"].map((name) => [`Logs/${name}.md`, log(null, [])])) },
+    {},
+    types,
+  );
+  const done = repaired(root);
+  expect(skippedOf(done)).toEqual([["Logs/A.md", "set_field", "Logs/B.md: slot duplicates Logs/A.md"]]);
+  expect(done.repairs.map(({ path }) => path)).toEqual(["Logs/C.md", "Logs/D.md", "Logs/E.md", "Logs/F.md"]);
+});
+
+test("a move that makes a dead link reach a wrong note is left out, and another reason for a wrong place is no new error", () => {
+  const types = { idea: { storage: { folder_pattern: "Ideas" }, frontmatter: { ref: link(["idea"]) } } };
+  const root = collection(
+    {
+      "Inbox/P.md": project("P"),
+      "Inbox/Q.md": project("Q"),
+      "Ideas/I.md": fm({ note_type: "idea", ref: "[[Projects/P]]" }),
+    },
+    {},
+    types,
+  );
+  const done = repaired(root);
+  expect(done.edit.moves).toEqual([{ from: "Inbox/Q.md", to: "Projects/Q.md" }]);
+  expect(skippedOf(done)).toEqual([["Inbox/P.md", "move_note", "Ideas/I.md: FDR-160: [[Projects/P]] reaches a note of type project; allowed: idea"]]);
+  // The project of the task has no note before the repair, and after it the task is in a wrong place.
+  const alive = collection({ "Inbox/P.md": project("P"), "Inbox/T.md": fm({ note_type: "task", parent: "[[Projects/P]]" }) });
+  const first = plan(alive);
+  expect([first.edit.unresolved, first.skipped, first.edit.moves]).toEqual([[], [], [{ from: "Inbox/P.md", to: "Projects/P.md" }]]);
+  expect(first.left).toMatchObject([{ path: "Inbox/T.md", fix: { kind: "move_note", path: "Tasks/P/T.md" } }]);
+});
+
+test("a repaired note stays when a note that follows it has no free place", () => {
+  const task = fm({ note_type: "task", parent: "[[Projects/Old]]" });
+  const root = collection({
+    "Projects/Old.md": project("New"),
+    "Tasks/Old/T.md": task,
+    "Tasks/New/T.md": "A file in the way.\n",
+    "Inbox/P.md": project("P"),
+  });
+  const done = repaired(root);
+  expect(done.edit.moves).toEqual([{ from: "Inbox/P.md", to: "Projects/P.md" }]);
+  expect(skippedOf(done)).toEqual([["Projects/Old.md", "move_note", "Tasks/Old/T.md and Tasks/New/T.md would both be at Tasks/New/T.md"]]);
+  expect(text(root, "Tasks/Old/T.md")).toBe(task);
+});
+
+test("a note gets nothing when one of its new values needs a place that is not free", () => {
+  const types = { idea: { ...TYPES.idea, storage: { folder_pattern: "Ideas/{year}" } } };
+  const idea = (day: string, year: number) => fm({ note_type: "idea", day, year, size: null });
+  const root = collection(
+    {
+      "Ideas/2025/A.md": fm({ note_type: "idea", day: "2025-01-02", year: 2025 }),
+      "Ideas/2020/A.md": idea("2025-01-02", 2020),
+      "Ideas/2020/B.md": idea("2025-01-02", 2020),
+    },
+    {},
+    types,
+  );
+  const before = text(root, "Ideas/2020/A.md");
+  const done = repaired(root);
+  const taken = "Ideas/2025/A.md and Ideas/2020/A.md would both be at Ideas/2025/A.md";
+  expect(skippedOf(done).sort()).toEqual([
+    ["Ideas/2020/A.md", "set_field", taken],
+    ["Ideas/2020/A.md", "unset_field", taken],
+  ]);
+  expect([text(root, "Ideas/2020/A.md"), done.edit.moves]).toEqual([before, [{ from: "Ideas/2020/B.md", to: "Ideas/2025/B.md" }]]);
+});
+
+test("a note that cannot be written is left out, and the other ones are done (ER-1, ER-5)", () => {
+  const types = { log: { ...TYPES.log, mandatory_tags: ["log"] } };
+  const config = {
+    note_type_mappings: [
+      { kind: "folder", folder: "In/", note_type: "log" },
+      { kind: "frontmatter_field", field: "note_type" },
+    ],
+  };
+  const notes = {
+    "In/Bare.md": "Only text.\n",
+    "Logs/Anchor.md": "---\nnote_type: log\ntags: &t []\nother: *t\n---\n",
+    "Logs/Flow.md": "---\n{note_type: log, tags: []}\n---\n",
+    "Logs/Indented.md": "---\n  note_type: log\n  tags: []\n---\n",
+    "Logs/Right.md": fm({ note_type: "log", tags: [] }),
+  };
+  const root = collection(notes, config, types);
+  const done = repaired(root);
+  expect(done.repairs.map(({ path }) => path)).toEqual(["Logs/Right.md"]);
+  expect(skippedOf(done)).toEqual([
+    ["In/Bare.md", "add_tag", "The note has no frontmatter block, and a repair does not add one"],
+    ["In/Bare.md", "move_note", "In/Bare.md: The note has no frontmatter block"],
+    ["Logs/Anchor.md", "add_tag", "Logs/Anchor.md: Changing tags, updated_at would also change another key of the frontmatter"],
+    ["Logs/Flow.md", "add_tag", "Logs/Flow.md: The frontmatter is not a block mapping"],
+    ["Logs/Indented.md", "add_tag", "Logs/Indented.md: The frontmatter is indented"],
+  ]);
+  for (const [path, before] of Object.entries(notes)) if (path !== "Logs/Right.md") expect(text(root, path)).toBe(before);
+});
+
+test("a move that is not needed any more is in skipped, with the reason", () => {
+  // The task is where its project puts it, once that project has its new name.
+  const root = collection({ "Inbox/Q.md": project("P"), "Tasks/P/T.md": fm({ note_type: "task", parent: "[[Inbox/Q]]" }) });
+  expect(skippedOf(repaired(root))).toEqual([["Tasks/P/T.md", "move_note", "The note is in the right place after the repair without a move"]]);
+});
+
+test("a chain of notes that all stay takes about as long as one plan", () => {
+  // Each note needs the path of the next one, and the last place is taken.
+  const chain = (last: string) =>
+    collection({ ...Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`Projects/N${index}.md`, project(`N${index + 1}`)])), [last]: "A file.\n" });
+  const timed = (root: string) => {
+    const start = performance.now();
+    return { done: plan(root), time: performance.now() - start };
+  };
+  const free = timed(chain("Projects/Other.md"));
+  const blocked = timed(chain("Projects/N150.md"));
+  expect([free.done.repairs.length, free.done.skipped.length]).toEqual([150, 0]);
+  expect([blocked.done.repairs.length, blocked.done.skipped.length]).toEqual([0, 150]);
+  expect(blocked.time).toBeLessThan(free.time * 4);
+});
+
+test("a repair names the files that stay in the folder of a note with another name (ER-18)", () => {
+  const root = collection({
+    "Areas/House/Home.md": fm({ note_type: "area" }),
+    "Areas/House/plan.txt": "x",
+    "Inbox/Garden.md": fm({ note_type: "area" }),
+    "Inbox/b.txt": "x",
+  });
+  const done = plan(root);
+  expect(done.edit.moves.map(({ to }) => to)).toEqual(["Areas/Home/Home.md", "Areas/Garden/Garden.md"]);
+  expect(done.edit.leftBehind).toEqual(["Areas/House/plan.txt"]);
 });
 
 test("a fix that a repair cannot do is left out with its reason", () => {

@@ -1,5 +1,5 @@
 import type { CollectionModel, ManagedNote } from "./collection-model";
-import { applyEdit, exactFrontmatter, planEdit, type EditPlan, type NoteRepair } from "./edits";
+import { applyEdit, exactFrontmatter, planRepairs, type EditPlan, type NoteRepair } from "./edits";
 import { InputError } from "./errors";
 import { integerOf } from "./exact-reading";
 import { logicalPath } from "./names-on-disk";
@@ -20,7 +20,7 @@ export interface RepairScope {
   type?: string;
   /** Only the findings that cite one of these rules. */
   rules?: readonly string[];
-  /** Notes that stay as they are, by path. */
+  /** Notes that are not repaired themselves, by path. Such a note can still move with a note that it depends on, and its links are kept. */
   skip?: readonly string[];
 }
 export interface Repair {
@@ -47,15 +47,16 @@ const repairOf = ({ path, rule_id, field, fix }: Fixable): Repair => ({ path, ru
  * Plan the fixes of a report as one change of the collection (CR-110 to CR-113). The plan reads
  * the collection once and makes its own report, so no fix is older than the notes. A fix says
  * what is wrong, and the writer of `edit` does the rest: it finds the place of each note after all
- * repairs, completes the derived values, and keeps the links. A new error anywhere stops the plan.
+ * repairs, completes the derived values, and keeps the links. A fix that would bring a problem, such as a
+ * new error on any note, is left out with the reason, and the other ones are done.
  */
 export function planRepair(collectionRoot: string, schemaDirectory: string, scope: RepairScope = {}, reuse: Reuse = {}): RepairPlan {
-  let repairs: Repair[] = [];
+  let chosen: Fixable[] = [];
   const skipped: RepairPlan["skipped"] = [];
   let inScope = (_path: string) => true;
   const derived = new Set<string>();
   const keyOf = (path: string, field: string) => JSON.stringify([path, field]);
-  const of = (model: CollectionModel): Map<string, NoteRepair> => {
+  const repairsOf = (model: CollectionModel): Map<string, NoteRepair> => {
     inScope = scopeOf(model, scope);
     const rules = new Set(scope.rules);
     const notes = new Map(model.notes.map((note) => [note.path, note]));
@@ -69,15 +70,10 @@ export function planRepair(collectionRoot: string, schemaDirectory: string, scop
       if (reason) skipped.push({ ...repairOf(result), reason });
       else fixes.set(note.path, [...(fixes.get(note.path) ?? []), result]);
     }
-    repairs = [...fixes.values()].flat().map(repairOf);
+    chosen = [...fixes.values()].flat();
     return new Map([...fixes].map(([path, results]) => [path, noteRepair(model, notes.get(path)!, results)]));
   };
-  const stays = (path: string, reason: string) => {
-    const moves = (repair: Repair) => repair.path === path && repair.fix.kind === "move_note";
-    skipped.push(...repairs.filter(moves).map((repair) => ({ ...repair, reason })));
-    repairs = repairs.filter((repair) => !moves(repair));
-  };
-  const edit = planEdit(collectionRoot, schemaDirectory, { path: "", repairs: { of, stays } }, reuse);
+  const { plan: edit, held } = planRepairs(collectionRoot, schemaDirectory, repairsOf, reuse);
   const targets = new Map(edit.moves.map(({ from, to }) => [from, to]));
   const origins = new Map(edit.moves.map(({ from, to }) => [to, from]));
   const contents = new Map(edit.files.map(({ path, content }) => [path, content]));
@@ -86,17 +82,37 @@ export function planRepair(collectionRoot: string, schemaDirectory: string, scop
     if (!values.has(path)) values.set(path, exactFrontmatter(contents.get(targets.get(path) ?? path) ?? ""));
     return values.get(path);
   };
-  /** The fix as the plan does it, with the value that a derived field gets from the repaired ones. A note in a wrong folder can be right without a move, when the note that it is stored with moves. */
-  const done = (repair: Repair): Repair[] => {
-    const { path, fix } = repair;
-    if (fix.kind === "move_note") return targets.has(path) ? [{ ...repair, fix: { ...fix, path: targets.get(path)! } }] : [];
-    if (fix.kind !== "set_field" || !derived.has(keyOf(path, fix.field))) return [repair];
-    const value = valuesAfter(path)?.[fix.field];
-    return [value === undefined ? repair : { ...repair, fix: { ...fix, value: typeof value === "bigint" ? integerOf(value) : value } }];
+  const sameFinding = ({ path, rule_id, field, fix }: ValidationResult) =>
+    JSON.stringify([origins.get(path) ?? path, rule_id, field, fix?.kind === "add_tag" ? fix.tag : undefined]);
+  const remaining = new Map((edit.unresolved.length ? [] : (edit.after ?? [])).map((result) => [sameFinding(result), result]));
+  const findingAfter = (finding: Fixable) =>
+    remaining.get(JSON.stringify([finding.path, finding.rule_id, finding.field, finding.fix.kind === "add_tag" ? finding.fix.tag : undefined]));
+  /** Why a fix is not done, although its note is a part of the plan. */
+  const undone = (finding: Fixable): string | undefined => {
+    const own = held.get(finding.path);
+    if (own && (own.all || finding.fix.kind === "move_note")) return own.reason;
+    const still = findingAfter(finding);
+    if (still) return `The finding is still there after the repair: ${still.message}`;
+    if (finding.fix.kind === "move_note" && !targets.has(finding.path)) return "The note is in the right place after the repair without a move";
+    return undefined;
   };
+  /** The fix as the plan does it, with the value that a derived field gets from the repaired ones. */
+  const done = (repair: Repair): Repair => {
+    const { path, fix } = repair;
+    if (fix.kind === "move_note") return { ...repair, fix: { ...fix, path: targets.get(path) ?? fix.path } };
+    if (fix.kind !== "set_field" || !derived.has(keyOf(path, fix.field))) return repair;
+    const value = valuesAfter(path)?.[fix.field];
+    return value === undefined ? repair : { ...repair, fix: { ...fix, value: typeof value === "bigint" ? integerOf(value) : value } };
+  };
+  const repairs: Repair[] = [];
+  for (const finding of chosen) {
+    const reason = edit.unresolved.length ? undefined : undone(finding);
+    if (reason === undefined) repairs.push(done(repairOf(finding)));
+    else skipped.push({ ...repairOf(finding), reason });
+  }
   const left = edit.after?.filter((result): result is Fixable => isFixable(result) && inScope(origins.get(result.path) ?? result.path));
   return {
-    repairs: repairs.flatMap(done),
+    repairs,
     skipped: skipped.sort((one, other) => compareUnicodeCodePoints(one.path, other.path)),
     ...(left && !edit.unresolved.length ? { left: left.map((result) => ({ ...repairOf(result), message: result.message })) } : {}),
     edit,

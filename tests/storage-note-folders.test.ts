@@ -141,6 +141,25 @@ describe("note-folder moves (ER-16 to ER-18)", () => {
     expect(plan.leftBehind).toEqual(["Projects/Launch/Board.canvas", "Projects/Launch/Kickoff.md", "Projects/Launch/img/logo.png"]);
   });
 
+  test("a folder for one note with another name keeps its files, and they are listed (ER-18)", () => {
+    const area = { note_type: "area", place: "Areas" };
+    const root = collection(
+      { area: { storage: { ...required, folder_pattern: "{place}" }, frontmatter: { place: { type: "text" } } } },
+      { "Areas/House/Home.md": area, "Inbox/Garden.md": area },
+    );
+    for (const path of ["Areas/House/plan.png", "Areas/House/img/a.png", "Areas/House/Side.md", "Inbox/other.png"]) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), "x");
+    }
+    const left = ["Areas/House/Side.md", "Areas/House/img/a.png", "Areas/House/plan.png"];
+    const renamed = planEdit(root, schemaDirectory, { path: "Areas/House/Home.md", renameTo: "Areas/Home/Home.md" });
+    expect([renamed.unresolved, renamed.leftBehind]).toEqual([[], left]);
+    const edited = planEdit(root, schemaDirectory, { path: "Areas/House/Home.md", set: { place: "Zones" } });
+    expect([edited.moves[0]!.to, edited.leftBehind]).toEqual(["Zones/Home/Home.md", left]);
+    // The inbox is no folder of one note.
+    expect(planEdit(root, schemaDirectory, { path: "Inbox/Garden.md", renameTo: "Areas/Garden/Garden.md" }).leftBehind).toEqual([]);
+  });
+
   test("leaving the note folder for a flat path lists the files left behind (ER-18)", () => {
     const root = folderCollection(archived);
     const plan = planEdit(root, schemaDirectory, { path: "Projects/Launch/Launch (Project).md", set: { archived: true } });

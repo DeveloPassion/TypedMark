@@ -297,13 +297,15 @@ command reads, compares, and writes an integer above 2^53 with all of its digits
 [integers decision](docs/decisions/083-exact-integers.md).
 `edit` and `rename` also change one item of a list, and keep the others: `--add tags=urgent`,
 `--remove "attendees=[[Ana]]"`. Each option takes one item, without quotes for a text or a link, and
-can be repeated. `noEffect` in the plan names an item that the list already has, or does not have.
+can be repeated. `noEffect` in the plan names an item that the list already has, or does not have, or that is given twice.
 `bun src/cli.ts repair <collection> --schemas <dir> [--note <note>] [--type <note-type>]
 [--rule <rule-id>]... [--skip <note-path>]... [--write]` applies the fixes that `validate` shows in
 `fix`, all in one change: mandatory tags, constant and derived values, a null that must go, and notes in a
 wrong place, with the links to them. Without `--write` it prints the plan. `repairs` lists what it does,
-`skipped` what it leaves out and why, and `left` what still has a fix after it. A repair that would
-bring a new error writes nothing, and `unresolved` names the note. See the
+`skipped` what it leaves out and why, and `left` what still has a fix after it. A fix that has no free
+place, or that would bring a new error, is in `skipped`, and the other ones are done. A note in `--skip` is
+not repaired itself, and can still move with a note that it depends on. A rule in `--rule` that has no fix
+gives an empty repair. See the
 [repairs decision](docs/decisions/084-repairs.md).
 In these commands, a value that is not YAML and a field that is given twice end with exit code 2.
 In every command, so do an option that the command does not have, an option without its value, an

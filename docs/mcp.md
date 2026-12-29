@@ -61,7 +61,7 @@ This table comes from `src/mcp/catalog.ts`. A test compares them, and shows the 
 | `typedmark.edit(path: string, options?: { set?: Record<string, Value>; unset?: string[]; add?: Record<string, Value[]>; remove?: Record<string, Value[]>; onlyNote?: boolean }): EditPlan` | yes | Plans new values, or items to add to lists and to remove from them, for the frontmatter of one note, with the move, the links, and the other notes that follow from them. It writes nothing before apply(plan). It does not change the body. |
 | `typedmark.rename(path: string, to: string, options?: { onlyNote?: boolean }): EditPlan` | yes | Plans a new path for one note, and rewrites the links of the other notes to it. It writes nothing before apply(plan). |
 | `typedmark.retype(path: string, to: string, options?: { map?: Record<string, string>; values?: Record<string, Value>; accept?: string[] }): RetypePlan` | yes | Plans another type for one note. Values and sections that the new type does not have stay in the note, in a block. It writes nothing before apply(plan). |
-| `typedmark.repair(options?: { note?: string; type?: string; rules?: string[]; skip?: string[] }): RepairPlan` | yes | Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. It writes nothing before apply(plan). A finding without a fix needs a person, or edit. |
+| `typedmark.repair(options?: { note?: string; type?: string; rules?: string[]; skip?: string[] }): RepairPlan` | yes | Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. A fix that would bring a new error or that has no free place is in skipped with the reason, and the other ones are done. It writes nothing before apply(plan). A finding without a fix needs a person, or edit. |
 | `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, rename, retype, or repair, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it. |
 
 <!-- /operations -->
@@ -86,7 +86,9 @@ for (const path of ["Tasks/A.md", "Tasks/B.md"]) {
 ```
 
 `edit` with `add` and `remove` changes items of a list, so the other items do not have to be read and given again.
-`repair` plans all fixes that `validate` shows in `fix` as one change, so many notes need one plan and one `apply`:
+`repair` plans all fixes that `validate` shows in `fix` as one change, so many notes need one plan and one `apply`.
+A fix that cannot be done does not stop the other ones: it is in `skipped`, with the reason. A note in `skip` is not
+repaired itself, and can still move with a note that it depends on:
 
 ```js
 const { repairs, skipped, unresolved, plan } = typedmark.repair({ type: "task" });

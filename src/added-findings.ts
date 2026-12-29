@@ -55,6 +55,12 @@ export function addedFindings(before: ValidationResult[], after: ValidationResul
   return without(changed, () => true).filter((result) => !duplicated(result));
 }
 
+/** The findings that a repair adds. A note in a wrong place can have another reason for that after it, and that is no new problem (CR-113). */
+export function findingsAddedByRepair(before: ValidationResult[], after: ValidationResult[], moves: readonly Move[]): ValidationResult[] {
+  const misplaced = new Set(before.flatMap(({ path, code, severity }) => (code === "path" && severity === "error" ? [path] : [])));
+  return addedFindings(before, after, moves).filter(({ path, code }) => code !== "path" || !misplaced.has(path));
+}
+
 const visible = (results: ValidationResult[]) => results.filter(({ severity }) => severity !== "info");
 
 /** The files of the collection as the plan leaves them, for a model of a change that is not written yet. */
@@ -68,7 +74,7 @@ export function plannedFiles(plan: EditPlan): PlannedFiles {
 }
 
 /**
- * What an edit or a rename makes worse: the errors and warnings that it adds, and
+ * What an edit, a rename, or a repair (without a path) makes worse: the errors and warnings that it adds, and
  * each one that is left on a field that it sets. Undefined when the plan is not complete,
  * or when the collection cannot be read any more: that never stops a write.
  */
@@ -82,7 +88,7 @@ export function findingsOfEdit(
   reuse: Reuse = {},
 ): AddedFinding[] | undefined {
   if (plan.unresolved.length || !plan.before) return undefined;
-  const note = logicalPath(notePath);
+  const note = notePath && logicalPath(notePath);
   const target = new Map(plan.moves.map(({ from, to }) => [from, to]));
   let after: ValidationResult[];
   try {
@@ -94,7 +100,7 @@ export function findingsOfEdit(
     return undefined;
   }
   const added = new Set(
-    addedFindings(visible(plan.before), after, plan.moves).map((result) =>
+    (note ? addedFindings : findingsAddedByRepair)(visible(plan.before), after, plan.moves).map((result) =>
       JSON.stringify([target.get(result.path) ?? result.path, result.rule_id, result.field, result.message]),
     ),
   );
