@@ -62,13 +62,19 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
 - **Writes are off until the person turns them on, for each device.** The choice is in the local storage of the vault, because the settings of
   a plugin go to other devices. Each write shows its diff first, as `apply` of the server does.
 
-### The metadata directory and Obsidian Sync
+### The metadata directory is hidden or visible, as the person chooses
 
-Obsidian Sync does not copy a folder whose name starts with a dot, except its own. With the default `.typedmark`, a phone gets the
-notes and no types. No plugin can correct that on the phone. The format has the answer: `metadata_directory` can be any name.
-When `typedmark.md` is there and the directory is not, the plugin gives no findings. It says what to do on the desktop: rename the folder to
-`typedmark`, and write this name in `typedmark.md`. Obsidian then shows the types as notes, and its excluded files can hide them.
-Other sync tools can copy hidden folders, so the default stays.
+- **Both work, on each platform.** The plugin reads a hidden directory through the adapter, so it needs no other plugin for that. `.typedmark` stays the default.
+- **The choice is `metadata_directory` in `typedmark.md`,** which can be any name. The plugin has no value of its own for it, because the CLI, the MCP server, and each device
+  must find the same directory.
+- **The settings of the plugin show the name and change it.** A change renames the directory and writes the new value, in one write with a preview. It works in both directions. The engine gets a small planner
+  for it, which refuses a name that is taken. Until that release, the person does both by hand.
+- **What the choice changes.** Obsidian Sync does not copy a folder whose name starts with a dot, except its own. So with Obsidian Sync, a phone gets the
+  notes and no types from a hidden directory. A sync tool that copies hidden folders has no such problem. A visible directory shows the types as notes in Obsidian, and its excluded files can hide them.
+- **When `typedmark.md` is there and the directory is not,** the plugin gives no findings, and says why, with both ways out: another sync tool, or a visible name. It changes nothing by itself.
+- **A plugin can show hidden folders in Obsidian,** such as [Hidden Folders Access](https://github.com/dsebastien/obsidian-hidden-folders-access) on a desktop. Then Obsidian has a file object and events for the files there.
+  The plugin takes a file once, also when the index and the walk both have it. It writes through the vault when there is a file object, and through the adapter when there is none. Such a plugin does not
+  change what Obsidian Sync copies.
 
 ## Writes in a vault
 
@@ -98,7 +104,7 @@ Other sync tools can copy hidden folders, so the default stays.
 - **A text is compared and replaced in one call.** `process` reads the note, gives its text to a function, and writes the
   answer, and no other write of the app comes between. The function throws when the text is not the old one, and then nothing is written.
 - **A move is `Vault.rename`,** which keeps the tab and changes no link. `FileManager.renameFile` would change the links too, and the
-  plan has them already. Obsidian has no file object for a note in a hidden folder, so there the adapter does both.
+  plan has them already. Obsidian usually has no file object for a note in a hidden folder. Then the adapter does both.
 - **A recovery goes back from the last step that started.** The steps before it are done, and the ones after it did not begin.
   - A file of a step that did not begin stays as it is, with each edit.
   - The last step can be done or not. Of a move, one of the two places has the file. A text can be the old one, the new one, or the start of the new one. The bytes are compared, because
@@ -180,7 +186,7 @@ The build starts on 2027-01-12 at the earliest. Each step can be released by its
 5. **Engine: the writer for a vault,** its recovery, and the new journal in the CLI.
 6. **Plugin 0.2: create a note.** A creation can change other notes, because a link can have an inverse, so it needs step 5 completely.
    Before this release, the Obsidian Starter Kit plugin must leave out a folder with a `typedmark.md`, so that two plugins never write one note.
-7. **Plugin 0.3: change notes.** The button for a finding with a `fix`, the type of a note, its values, and the rename.
+7. **Plugin 0.3: change notes.** The button for a finding with a `fix`, the type of a note, its values, and the rename. The settings also change the name of the metadata directory.
 8. **Edition 0.5.0 and plugin 0.4: tick an item in a view.**
 
 ## What was not chosen
