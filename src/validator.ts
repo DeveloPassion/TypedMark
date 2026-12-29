@@ -1148,7 +1148,9 @@ function validateStorage(
     const target = refiledPath(storage, path, values, fields, timezone, linked);
     if ("failure" in target) return {};
     const after = Object.hasOwn(stored, "title") ? values : { ...values, title: titleFallback(schema.storage, target.path, values, fields, timezone) };
-    const check = checkStoragePath(storage, target.path, after, fields, timezone, linked);
+    // A link to the note itself reaches the new path then.
+    const itself = linked && ((field: string, value: unknown) => (linked(field, value) === path ? target.path : linked(field, value)));
+    const check = checkStoragePath(storage, target.path, after, fields, timezone, itself);
     return "path" in check && check.path === target.path ? { fix: { kind: "move_note", path: target.path } } : {};
   };
   if ("failure" in resolved) add(results, config, "path", path, resolved.failure.rule, resolved.failure.message, { note_type: noteType }, schema);

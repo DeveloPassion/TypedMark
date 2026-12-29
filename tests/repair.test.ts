@@ -3,6 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import type { CollectionModel } from "../src/collection-model";
+import { planRepairs } from "../src/edits";
 import { ignoresCase } from "../src/names-on-disk";
 import { applyRepair, planRepair, type RepairScope } from "../src/repair";
 import { SchemaRegistry } from "../src/schema-registry";
@@ -422,19 +424,98 @@ test("a move that is not needed any more is in skipped, with the reason", () => 
   expect(skippedOf(repaired(root))).toEqual([["Tasks/P/T.md", "move_note", "The note is in the right place after the repair without a move"]]);
 });
 
-test("a chain of notes that all stay takes about as long as one plan", () => {
+test("a chain of notes that all stay needs two plans, and one complete reading", () => {
   // Each note needs the path of the next one, and the last place is taken.
-  const chain = (last: string) =>
-    collection({ ...Object.fromEntries(Array.from({ length: 150 }, (_, index) => [`Projects/N${index}.md`, project(`N${index + 1}`)])), [last]: "A file.\n" });
-  const timed = (root: string) => {
-    const start = performance.now();
-    return { done: plan(root), time: performance.now() - start };
+  const root = collection({
+    ...Object.fromEntries(Array.from({ length: 60 }, (_, index) => [`Projects/N${index}.md`, project(`N${index + 1}`)])),
+    "Projects/N60.md": "A file.\n",
+  });
+  const moves = ({ notes }: CollectionModel) => new Map(notes.map(({ path }) => [path, { set: {}, refile: true, complete: false }]));
+  const { held, plans } = planRepairs(root, schemaDirectory, moves, { registry });
+  expect([held.size, plans]).toEqual([60, { all: 2, complete: 1 }]);
+});
+
+test("many links to moved notes in a note that cannot be written stop only those moves", () => {
+  const names = Array.from({ length: 25 }, (_, index) => `N${index}`);
+  const root = collection({ ...Object.fromEntries([...names, "Free"].map((name) => [`Inbox/${name}.md`, project(name)])) });
+  // One byte that is not UTF-8.
+  writeFileSync(join(root, "Hub.md"), Buffer.from(`Caf\u00e9\n${names.map((name) => `[[Inbox/${name}]]\n`).join("")}`, "latin1"));
+  const done = repaired(root);
+  expect(done.edit.moves).toEqual([{ from: "Inbox/Free.md", to: "Projects/Free.md" }]);
+  expect(new Set(skippedOf(done).map(([, , reason]) => reason))).toEqual(new Set(["Hub.md is not valid UTF-8, so its text cannot be written again"]));
+});
+
+test("only the links in the value that cannot be written are a cause", () => {
+  const body = "See [[Inbox/InBody]].\n";
+  const root = collection({
+    ...Object.fromEntries(["InList", "Later", "InBody"].map((name) => [`Inbox/${name}.md`, project(name)])),
+    "Hub.md": `---\nx: [0.12345678901234567890, "[[Inbox/InList]]"]\ny: "[[Inbox/Later]]"\n---\n${body}`,
+  });
+  expect(skippedOf(repaired(root))).toEqual([
+    ["Inbox/InList.md", "move_note", "Hub.md: x must be written again, and the number 0.12345678901234567890 would lose digits"],
+  ]);
+});
+
+test("derived values that must be unique stop only the notes that need the same value (FDR-83)", () => {
+  const types = { log: { storage: { folder_pattern: "Logs" }, frontmatter: { slug: { type: "text", computed: "s ${title}", unique: true, nullable: true } } } };
+  const log = (title: string, slug: string) => fm({ note_type: "log", title, slug });
+  const eight = Array.from({ length: 8 }, (_, index) => index);
+  const pairs = collection(
+    {
+      ...Object.fromEntries(
+        eight.flatMap((index) => [
+          [`Logs/a${index}.md`, log(`D${index}`, `old ${index}`)],
+          [`Logs/z${index}.md`, log(`D${index}`, `s D${index}`)],
+        ]),
+      ),
+      "Logs/Free.md": log("Free", "old"),
+      "Inbox/P.md": project("P"),
+    },
+    {},
+    types,
+  );
+  const first = repaired(pairs);
+  expect(first.repairs.map(({ path }) => path)).toEqual(["Inbox/P.md", "Logs/Free.md"]);
+  expect(skippedOf(first)).toEqual(eight.map((index) => [`Logs/a${index}.md`, "set_field", `Logs/z${index}.md: slug duplicates Logs/a${index}.md`]));
+  // Each note needs the value that the next one has, and the last value is taken.
+  const chain = collection({ "Logs/a.md": log("B", "s A"), "Logs/b.md": log("C", "s B"), "Logs/c.md": log("C", "s C"), "Inbox/P.md": project("P") }, {}, types);
+  const second = repaired(chain);
+  expect(second.repairs.map(({ path }) => path)).toEqual(["Inbox/P.md"]);
+  expect(skippedOf(second)).toEqual([
+    ["Logs/a.md", "set_field", "Logs/a.md: slug would be the same as in Logs/b.md, which keeps its value"],
+    ["Logs/b.md", "set_field", "Logs/c.md: slug duplicates Logs/b.md"],
+  ]);
+});
+
+test("a note whose place reads the place of a note that stays goes to its place beside it", () => {
+  const types = {
+    task: { storage: { folder_pattern: "{parent:folder}/Tasks" }, frontmatter: { parent: link(["project", "task"], { nullable: false }) } },
   };
-  const free = timed(chain("Projects/Other.md"));
-  const blocked = timed(chain("Projects/N150.md"));
-  expect([free.done.repairs.length, free.done.skipped.length]).toEqual([150, 0]);
-  expect([blocked.done.repairs.length, blocked.done.skipped.length]).toEqual([0, 150]);
-  expect(blocked.time).toBeLessThan(free.time * 4);
+  const root = collection(
+    {
+      "Inbox/P.md": project("Q"),
+      "Projects/Q.md": "In the way.\n",
+      "Inbox/T.md": fm({ note_type: "task", parent: "[[P]]" }),
+      "Projects/Tasks/T.md": "In the way too.\n",
+    },
+    {},
+    types,
+  );
+  const done = repaired(root);
+  expect(done.edit.moves).toEqual([{ from: "Inbox/T.md", to: "Inbox/Tasks/T.md" }]);
+  expect(skippedOf(done).map(([path]) => path)).toEqual(["Inbox/P.md"]);
+});
+
+test("a place is judged again when the note that it depends on stays for another reason", () => {
+  const types = {
+    task: { storage: { folder_pattern: "{parent:folder}/Tasks" }, frontmatter: { parent: link(["project", "task"], { nullable: false }) } },
+  };
+  // The place beside the project is taken only while the project moves, and a link stops that move.
+  const notes = { "Inbox/P.md": project("P"), "Inbox/T.md": fm({ note_type: "task", parent: "[[P]]" }), "Projects/Tasks/T.md": "In the way.\n" };
+  const root = collection({ ...notes, "Hub.md": '---\nx: [0.12345678901234567890, "[[Inbox/P]]"]\n---\n' }, {}, types);
+  const done = repaired(root);
+  expect(done.edit.moves).toEqual([{ from: "Inbox/T.md", to: "Inbox/Tasks/T.md" }]);
+  expect(skippedOf(done)).toEqual([["Inbox/P.md", "move_note", "Hub.md: x must be written again, and the number 0.12345678901234567890 would lose digits"]]);
 });
 
 test("a repair names the files that stay in the folder of a note with another name (ER-18)", () => {

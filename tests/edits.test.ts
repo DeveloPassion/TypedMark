@@ -147,3 +147,16 @@ test("parentheses belong to the path of a Markdown link when they are balanced o
   expect(plan.unresolved).toEqual([]);
   expect(plan.files.find(({ path }) => path === "Tasks/Links.md")?.content.split("\n\n")).toEqual(links.map(([, link]) => link));
 });
+
+test("a link in angle brackets, or with a parenthesis that nothing closes, gets a new path that a URI can have (ER-8, NL-6)", () => {
+  const root = collection();
+  write(root, "Tasks/x(y.md", "---\nnote_type: task\n---\n");
+  write(root, "Tasks/Links.md", "[a](x(y.md)\n\n[a](<x(y.md>)\n");
+  const renamed = (name: string) => {
+    const { unresolved, files } = planEdit(root, schemaDirectory, { path: "Tasks/x(y.md", renameTo: `Tasks/${name}.md` });
+    return [unresolved, files.find(({ path }) => path === "Tasks/Links.md")?.content];
+  };
+  expect(renamed("New")).toEqual([[], "[a](New.md)\n\n[a](<New.md>)\n"]);
+  expect(renamed("Caf\u00e9 [1] ^{2}`")).toEqual([[], "[a](Caf%C3%A9%20%5B1%5D%20%5E%7B2%7D%60.md)\n\n[a](<Caf%C3%A9%20%5B1%5D%20%5E%7B2%7D%60.md>)\n"]);
+  expect(renamed("50% (&amp;)")).toEqual([[], "[a](50%25%20%28%26amp%3B%29.md)\n\n[a](<50%25%20(%26amp;).md>)\n"]);
+});

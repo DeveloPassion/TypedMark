@@ -187,3 +187,11 @@ test("no move is offered while another fix of the note changes its place", () =>
   // A date that cannot be read gives the year no other value.
   expect(move({ day: "soon", year: 2025, size: null }, "In/A.md")).toContainEqual(["NTS-146", undefined, { kind: "move_note", path: "N/2025/A.md" }]);
 });
+
+test("a note that is stored through itself has a move only when it settles there (CR-112)", () => {
+  const parent = { type: "link", format: "note_link", targets: ["note"], nullable: true };
+  const relationships = { belongs_to: { allowed_note_types: {} }, related_to: { allowed_note_types: {} } };
+  const move = (folder_pattern: string) => fieldFixes({ parent }, { parent: "[[S]]" }, { storage: { folder_pattern }, relationships }, "In/S.md");
+  expect(move("X/{parent:name}")).toEqual([["NTS-146", undefined, { kind: "move_note", path: "X/S/S.md" }]]);
+  expect(move("{parent:folder}/Sub")).toEqual([["NTS-146", undefined, undefined]]);
+});

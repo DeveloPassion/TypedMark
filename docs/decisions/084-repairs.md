@@ -30,7 +30,8 @@ extends [031](031-validation-fixes.md).
   (`FDR-98`), for a nested field, and for a value that JSON does not carry exactly. A constant has a
   fix only when it stays as it is: not when a nested default is added to it, and not for `tags` without
   a mandatory tag. A move has none while another fix of the note changes what its place reads, because
-  the shown path would be wrong. `repair` still files that note, by its new values.
+  the shown path would be wrong. `repair` still files that note, by its new values. A note whose place reads
+  its own place has a move only when it is right there.
 - **`repair` applies the fixes, all in one change.** It reads the collection once, makes its own
   report, and gives the fixes to the writer of `edit`. So one repair has one plan, one check
   that nothing changed (`ER-14`), and one journal. Without `--write`, it is a preview.
@@ -49,10 +50,18 @@ extends [031](031-validation-fixes.md).
   note that would get another type (`CM-76`) are such problems. Another reason for the wrong place of a note
   is no new error.
 - **The plan knows the cause of a problem.** Each reason against a plan carries the repaired notes that
-  bring it, so the message is not read. When the plan does not know them, it is made again with halves
-  of the repairs. After 40 such plans, the repair does the largest part that it found without a
-  problem, and `skipped` says so. Only a problem that no repair causes, such as an interrupted write, is in
-  `unresolved`, and then nothing is written.
+  bring it, so the message is not read. When the plan does not know them, the repairs are divided: a part
+  without a problem is done together with the parts before it, and another part is divided again, until each
+  repair with a problem is alone. After 40 such plans, a part is tried as it is and not divided any more. The
+  reason in `skipped` then says that the search ended, and that `--note` repairs such a note alone or gives its
+  own reason. Only a problem that no repair causes, such as an interrupted write, is in `unresolved`, and
+  then nothing is written.
+- **A reason is judged again when another note is left out too.** A place can be free then. Such a note gets
+  one more try, with the notes that stay. A note whose place reads the place of a blocked note is judged
+  only when that one stays.
+- **Notes that need the same unique value are all left out**, and so is a note that needs the value that one
+  of them keeps. Nothing says which note must have it. Give one of them another value, or leave one out with
+  `--skip`.
 - **`--skip` and `--rule` limit a repair.** A note in `--skip` is not repaired itself, and can still move
   with a note that it depends on. A rule that has no fix, or that does not exist, gives an empty repair.
 - **`left` is what still has a fix after the plan**, in the notes that `--note`, `--type`, and
@@ -64,8 +73,9 @@ extends [031](031-validation-fixes.md).
   `note_folder`, `Areas/House/Home.md` goes to `Areas/Home/Home.md`, and the other files stay in
   `House`. This also holds for `edit` and `rename`. The files of a general folder, such as `Inbox`, are not named.
 - A Markdown link whose path has parentheses, balanced or escaped, can be rewritten. A move of
-  `Launch (Project).md` stopped with `ER-10` before, when such a link reached it. This also holds for `edit`,
-  `rename`, and `retype`.
+  `Launch (Project).md` stopped with `ER-10` before, when such a link reached it. So did a new name with a
+  space, `é`, or a bracket for a link in `<…>`. Its path is now encoded as a URI needs it (`NL-6`). This also
+  holds for `edit`, `rename`, and `retype`.
 - A report has more members `fix`. A comparison of conformance reports ignores them.
 - For a fixed name with an optional folder of the note, the fix keeps that folder, as `edit` does.
 - On a disk that ignores case, a plan that would put notes in two new folders whose names differ only
@@ -78,6 +88,8 @@ extends [031](031-validation-fixes.md).
   a heading, or choose a value. More than one answer can be right there.
 - One moved note can make a dead link or an ambiguous name reach a note. When that note breaks a rule of
   the link, the move is left out. When a place reads the link, a second repair can file that note.
+- A note gets nothing when one of its new values causes a problem, also when its other fixes could be done
+  alone. `--rule` does the other ones. Only a move is left out alone, when the values of the note do not ask for it.
 - A note that only follows another one keeps its `updated_at`
   ([#119](https://github.com/DeveloPassion/TypedMark/issues/119)).
 - A second repair can do more when `skipped` had a move. On a disk that ignores case, a note cannot
