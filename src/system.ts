@@ -51,7 +51,9 @@ export async function instantiateSystem(input: InstantiateSystemInput): Promise<
 
 /** Refuse an existing target, and one that shares files with a source. */
 export function checkTarget(targetRoot: string, sourceRoots: readonly string[]): void {
-  if (lstatSync(targetRoot, { throwIfNoEntry: false })) throw new InputError(`Target already exists: ${targetRoot}`);
+  const existing = lstatSync(targetRoot, { throwIfNoEntry: false });
+  const hint = existing?.isDirectory() ? ". This makes a new folder; the command adopt makes a folder of notes a collection" : "";
+  if (existing) throw new InputError(`Target already exists: ${targetRoot}${hint}`);
   let existingParent = dirname(targetRoot);
   while (!existsSync(existingParent)) {
     if (dirname(existingParent) === existingParent) throw new InputError(`There is no ${existingParent}`);

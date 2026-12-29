@@ -318,7 +318,8 @@ function collectionAt(path: string): string {
   if (existsSync(resolve(folder, "typedmark.md"))) return folder;
   const interrupted = interruption(folder);
   if (interrupted) throw new InputError(interrupted);
-  throw new InputError(`${folder} is no collection and no system: typedmark.md is missing`, { rule_id: "CM-1" });
+  const hint = path === target && !["instantiate", "migration-readiness"].includes(command) ? ". The command adopt makes a folder of notes a collection" : "";
+  throw new InputError(`${folder} is no collection and no system: typedmark.md is missing${hint}`, { rule_id: "CM-1" });
 }
 function schemas(): string {
   const folder = folderAt(needed("--schemas"));

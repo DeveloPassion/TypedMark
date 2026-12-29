@@ -146,3 +146,25 @@ test("the released action management system goes into a folder with notes", asyn
   expect(results(root).filter(({ severity }) => severity === "error")).toEqual([]);
   expect(read(root, "Tasks/Call Ana.md")).toBe("Soon.\n");
 });
+
+test("the CLI shows the plan, writes with --write, and names the command where another one stops", async () => {
+  const [root, source] = [notes(MINE), system("task")];
+  const cli = async (...options: string[]) => {
+    const process = Bun.spawn(["bun", resolve(import.meta.dir, "../src/cli.ts"), ...options, "--schemas", schemaDirectory], { stdout: "pipe", stderr: "pipe" });
+    const [out, error] = await Promise.all([new Response(process.stdout).text(), new Response(process.stderr).text(), process.exited]);
+    return { code: process.exitCode, answer: out ? JSON.parse(out) : undefined, error };
+  };
+  const options = ["adopt", root, "--system", source, "--name", "mine", "--description", "My notes."];
+  const [added, made, first] = await Promise.all([cli("add", root, "--system", source), cli("instantiate", source, root, "--name", "mine"), cli(...options)]);
+  for (const { code, error } of [added, made]) {
+    expect(code).not.toBe(0);
+    expect(error).toContain("command adopt makes a folder of notes a collection");
+  }
+  expect(first).toMatchObject({
+    code: 0,
+    answer: { written: false, unresolved: [], files: expect.arrayContaining(["typedmark.md", ".typedmark/schemas/task.md"]) },
+  });
+  expect([...tree(root).keys()].sort()).toEqual(Object.keys(MINE).sort());
+  expect(await cli(...options, "--write")).toMatchObject({ code: 0, answer: { written: true } });
+  expect(await cli(...options, "--write")).toMatchObject({ code: 1, answer: { written: false, unresolved: [{ rule: "CM-1" }] } });
+});
