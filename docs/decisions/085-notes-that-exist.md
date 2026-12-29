@@ -24,7 +24,8 @@ Status: 2026-12-29. Implements [#95](https://github.com/DeveloPassion/TypedMark/
 - **A metadata directory without its `typedmark.md` stops the plan.** Nobody knows what its files are, and
   they would become a part of the collection.
 - A folder inside another collection gives a warning, because that collection loses sight of its notes
-  (`CM-546`).
+  (`CM-546`). A collection below the folder gives one too: its notes are not in the new collection. On a disk that
+  ignores case, a note with the name `TypedMark.md` makes such a collection.
 
 ## A note gets its first type
 
@@ -38,9 +39,18 @@ Status: 2026-12-29. Implements [#95](https://github.com/DeveloPassion/TypedMark/
   the links to the note. Headings go above a preservation block, which is the end of a note.
 - **A default is not written.** It counts without that, and `ER-6` asks an edit not to store it. A required
   value without a default is asked for, and `--set` gives it. `--map old=new` gives a field of the note
-  the name that the type has.
+  the name that the type has. Its text stays, with its digits, quotes, and comments.
+- **No value of the note gives way to one of the type.** A field with the name of a constant or of a derived
+  value had its own meaning in a note without a type, so another value there stops the plan. In a note that has the
+  type already, the constant and the derived value are written, as in a repair. A null goes when the
+  type has a value, but not when a comment would go with it.
+- **The title stays the same.** When it comes from the name of the note, and the new name has more
+  parts, the note stores it: `Kickoff.md` becomes `2026-11-02 - Kickoff.md` with `title: Kickoff`.
+- **The folder of the note stays.** A note without a type has no folder of its own (`ER-16`), so the files in a folder with its
+  name do not move, and `leftBehind` names them.
 - **The note conforms after it, or nothing is written**, as for a re-typing (`RT-11`). An error on another
-  note stops the plan until `--accept`.
+  note stops the plan until `--accept`. One that comes from the new link on the other side stops it always
+  (`ER-26`). A note in a wrong place whose place reads this one does not stop it: `repair` can move it after.
 - **Its links count as new when it had no type.** The other side of each field with `inverse` follows, and
   a note that links to it already gets its link back (`ER-30`, `ER-31`).
 - **A type that a folder or a tag gives is not stored**, unless the note would lose it at its new place.
@@ -52,7 +62,8 @@ Status: 2026-12-29. Implements [#95](https://github.com/DeveloPassion/TypedMark/
 
 `suggest-types --write` puts `note_type` into the text of each note and leaves the rest as it is. All notes are
 checked together and written at once. A note that would have an error stays as it is. When a type gives another
-note an error, a half of the notes at a time finds the one that brings it. `skipped` has each such note with the
+note an error, a half of the notes at a time finds the one that brings it. A note that is left out because of one that got
+no type has a second try. `skipped` has each such note with the
 reason. The command still moves nothing: `retype` does that, for one note at a time.
 
 ## A note that follows another one
@@ -60,7 +71,7 @@ reason. The command still moves nothing: `retype` does that, for one note at a t
 `MN-303` refreshes `updated_at` for "a rename or move of the note included", and names two exceptions: a
 link that only keeps its target, and a refreshed expansion. A note that moves because its place reads another
 note (`ER-13`, `ER-16`) is moved, and is no exception. So it gets the time of the write, in
-`edit`, `rename`, `retype`, and `repair`. When its frontmatter cannot be edited, the note still moves, and
+`edit`, `rename`, `retype`, and `repair`, and so do its place and its derived values that read this time. When its frontmatter cannot be edited, the note still moves, and
 `notCompleted` names the time that stays old. The moves of `update` keep the times, as before: a
 new release of a system changes the places, and nobody changed the notes.
 
@@ -68,11 +79,13 @@ new release of a system changes the places, and nobody changed the notes.
 
 `retype` has `leftBehind`, as `edit` and `rename` have (`ER-18`). Whether a folder was the note's own is a
 question for the type that the note had, so a re-typing to a type without `note_folder` names the files too.
+`carriedFiles` has the other files that go along, and `notCompleted` the times that stay old.
 
 ## Limits
 
 - `adopt` cannot leave out a part of a system. `add` can, with `--keep`, in a collection that exists.
 - `retype` takes one note. For many notes, a program of the MCP server can call it for each.
+- A write of the frontmatter gives all its lines the line end of the first one, also in a note that only follows.
 - An empty folder of `scaffold.folders` is not created.
 
 Sources: [Systems, Composition, and Evolution](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/systems-composition-evolution.md),

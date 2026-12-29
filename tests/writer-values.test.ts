@@ -476,3 +476,19 @@ test("a re-typing completes a note that follows the re-typed one (FDR-233, RT-9)
   expect(read(root, "Child/p (R) one.md")).toBe(note("child", 'up: "[[p (R)]]"', "slug: p (r) one"));
   expect(errors(root)).toEqual([]);
 });
+
+test("the place and the derived values of a note that follows another one read the time of the move (MN-303, ER-13)", () => {
+  const parent = schema("Parent.", 'storage: {folder_pattern: "P/{area}"}\nfrontmatter:\n  area: {type: text}\n');
+  const child = schema(
+    "Child.",
+    'storage: {folder_pattern: "{up:folder}/{updated_at:YYYY}"}\nfrontmatter:\n  up: {type: link, format: note_link}\n  year: {type: text, nullable: true, from_date: {field: updated_at, part: YYYY}}\n',
+  );
+  const files = { "P/a/p.md": note("parent", "area: a"), "P/a/2020/c.md": note("child", 'up: "[[p]]"', "updated_at: 2020-01-01T00:00:00Z", 'year: "2020"') };
+  const root = collection(files, { parent, child });
+  expect(errors(root)).toEqual([]);
+  const plan = edit(root, { path: "P/a/p.md", set: { area: "b" } });
+  const year = /year: "?(\d+)/u.exec(plan.files.find(({ path }) => path.endsWith("c.md"))!.content)![1];
+  expect(year).not.toBe("2020");
+  expect(plan.moves).toContainEqual({ from: "P/a/2020/c.md", to: `P/b/${year}/c.md` });
+  expect(errors(root)).toEqual([]);
+});

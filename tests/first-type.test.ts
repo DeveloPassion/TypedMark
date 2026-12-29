@@ -127,7 +127,7 @@ test("a note comes in line with the type that it has, and a second time changes 
     targetPath: "Meetings/Kickoff.md",
     addedTags: ["type/meeting"],
     addedHeadings: ["Agenda"],
-    completed: ["updated_at"],
+    completed: ["kind", "updated_at"],
   });
   applyRetype(root, own);
   const written = text(root, "Meetings/Kickoff.md");
@@ -191,4 +191,118 @@ test("a taken place, a broken note, and a mapping that gives another type stop t
   );
   expect(plan(root, "Folder/C.md", "page").unresolved).toMatchObject([{ rule: "CM-72" }]);
   expect(plan(root, "A.md", "meeting", { values: { held_on: "2026-11-02" } }).unresolved).toMatchObject([{ rule: "CM-72" }]);
+});
+
+const EXTENSIONS = "extensions:\n  typedmark:authoring: 0.1.0\n  typedmark:expressions: 0.1.0\n  typedmark:reuse: 0.1.0\n";
+const type = (body: string) => ({ ".typedmark/schemas/card.md": `---\nspecification_version: 0.4.0\ndescription: Card.\n${body}\n---\n` });
+const CARD = 'storage: {folder_pattern: Cards, note_name_pattern: "{title}"}\nfrontmatter:\n';
+const rules = ({ unresolved }: { unresolved: Array<{ rule: string }> }) => unresolved.map(({ rule }) => rule);
+
+test("a new name keeps the digits, the quotes, and the comments of a value, and two fields can swap", () => {
+  const fields = "  cost: {type: number, nullable: true}\n  a: {type: text, nullable: true}\n  b: {type: text, nullable: true}";
+  const own = "---\n# agreed with Ana\nprice: 1.2345678901234567890123 # net\na: 'x'   # one\nb: \"y\"\n---\nText.\n";
+  const root = collection({ ...type(CARD + fields), "A.md": own });
+  const change = plan(root, "A.md", "card", { map: { price: "cost", a: "b", b: "a" } });
+  expect(change.unresolved).toEqual([]);
+  expect(change.carried).toEqual(["price -> cost", "a -> b", "b -> a"]);
+  expect(change.content).toBe(own.replace("price:", "cost:").replace("a: 'x'", "b: 'x'").replace('b: "y"', 'a: "y"\nnote_type: card'));
+  expect(rules(plan(root, "A.md", "card", { map: { price: "note_type" } }))).toEqual(["RT-2"]);
+  expect(rules(plan(root, "A.md", "card", { map: { a: "b" } }))).toEqual(["RT-2"]);
+});
+
+test("a title that gets another name gives its place back to the name of the note", () => {
+  const root = collection({ ...type(`${CARD}  a: {type: text, nullable: true}\nheadings: {require_h1_title: true}`), "K.md": "---\ntitle: Big One\n---\n" });
+  const change = plan(root, "K.md", "card", { map: { title: "a" } });
+  expect(change).toMatchObject({ unresolved: [], targetPath: "Cards/K.md", content: "---\na: Big One\nnote_type: card\n---\n# K\n" });
+});
+
+test("no value of the note gives way to one of the type", () => {
+  const fields =
+    "  kind: {type: text, const_value: call, nullable: true}\n  s: {type: text, default_value: open}\n  t: {type: text, default_value: open}\n  d: {type: date, nullable: true}\n  year: {type: text, nullable: true, from_date: {field: d, part: YYYY}}";
+  const own = "---\nkind: a visit\ns: null # ask Ana\nt:\nd: 2020-02-03\nyear: a good one\n---\n";
+  const root = collection({ ...type(CARD + fields), "A.md": own, "B.md": "---\nt:\nd: 2020-02-03\nyear: 2020\n---\n" }, EXTENSIONS);
+  const stopped = plan(root, "A.md", "card");
+  expect(rules(stopped).sort()).toEqual(["FDR-213", "FDR-233", "MN-99"]);
+  expect(stopped.content).toBeUndefined();
+  const change = plan(root, "B.md", "card");
+  expect(change).toMatchObject({ unresolved: [], completed: ["t", "year"], carried: ["d", "year"] });
+  expect(change.content).not.toContain("t:\n");
+});
+
+test("a title that comes from the name stays the same when the name gets more parts", () => {
+  const dated = 'storage: {folder_pattern: Cards, note_name_pattern: "{day} - {title}"}\nfrontmatter:\n  day: {type: date, nullable: false}';
+  const own = "---\nday: 2026-11-02\n---\n";
+  const root = collection({ ...type(dated), "Kickoff.md": own, "2026-11-02 - Review.md": own });
+  for (const [from, title] of [
+    ["Kickoff.md", "Kickoff"],
+    ["2026-11-02 - Review.md", "Review"],
+  ] as const) {
+    const change = plan(root, from, "card");
+    expect(change).toMatchObject({ unresolved: [], targetPath: `Cards/2026-11-02 - ${title}.md`, completed: ["title"] });
+    expect(change.content).toContain(`title: ${title}\n`);
+  }
+});
+
+test("headings go to a note that ends with its frontmatter, and stay apart from a block with other line ends", () => {
+  const root = collection({
+    ...type(`${CARD}  a: {type: text, nullable: true}\nheadings: {required_h2: [One]}`),
+    "A.md": "---\na: x\n---",
+    "B.md": "x\r\n\r\n```typedmark-preserved\r\n- from: a\r\n  fields: {x: 1}\r\n```\r\n",
+  });
+  expect(plan(root, "A.md", "card").content).toBe("---\na: x\nnote_type: card\n---\n## One\n");
+  expect(plan(root, "B.md", "card").content).toContain("x\r\n\r\n## One\r\n\r\n```typedmark-preserved");
+});
+
+test("the folder of a note without a type stays, and its files are named", () => {
+  const root = collection({
+    ...type('storage: {folder_pattern: Cards, note_name_pattern: "{title}", note_folder: required}'),
+    "Health/Health.md": "Map.\n",
+    "Health/One.md": "1\n",
+    "Health/scan.pdf": "p",
+  });
+  const change = plan(root, "Health/Health.md", "card");
+  expect(change).toMatchObject({ unresolved: [], targetPath: "Cards/Health/Health.md", carriedFiles: [], leftBehind: ["Health/One.md", "Health/scan.pdf"] });
+  expect(change.moves).toHaveLength(1);
+});
+
+test("nobody can accept an error that the link back brings to another note (ER-26)", () => {
+  const meeting = TYPES.meeting!.replace("{type: date, nullable: false}", "{type: date, nullable: true}");
+  const root = collection(
+    {
+      ".typedmark/schemas/meeting.md": `---\nspecification_version: 0.4.0\ndescription: Meeting.\n${RELATIONS.meeting}\n${meeting}\nconditions:\n  - {when: {actions: {exists: true}}, then: {require: [held_on]}}\n---\n`,
+      "Meetings/K.md": "---\nnote_type: meeting\nkind: call\ntags: [type/meeting]\n---\n## Agenda\n\n## Decisions\n",
+      "D.md": '---\nmeeting: "[[K]]"\n---\n',
+    },
+    EXTENSIONS,
+  );
+  expect(errors(root)).toEqual([]);
+  for (const accept of [[], ["Meetings/K.md"]]) expect(rules(plan(root, "D.md", "action", { accept }))).toContain("ER-26");
+});
+
+test("a note that waited for this one does not stop its first type", () => {
+  const root = collection({
+    ...type(
+      'storage: {folder_pattern: "{up:folder}/Cards", note_name_pattern: "{title}"}\nfrontmatter:\n  up: {type: link, format: note_link, nullable: true}',
+    ),
+    "Loose/C.md": '---\nnote_type: card\nup: "[[Home]]"\n---\n',
+    "Home.md": "Text.\n",
+  });
+  expect(errors(root).map(({ code }) => code)).toEqual(["path"]);
+  const change = plan(root, "Home.md", "page");
+  expect(change.unresolved).toEqual([]);
+  expect(change.affected.every(({ stops }) => !stops)).toBe(true);
+});
+
+test("a note without a place gets it with the link back to the note that has a type now (ER-12)", () => {
+  const action = `${TYPES.action!.replace("folder_pattern: Actions", 'folder_pattern: "{meeting:folder}/Actions"')}`;
+  const root = collection({
+    ".typedmark/schemas/action.md": `---\nspecification_version: 0.4.0\ndescription: Action.\n${RELATIONS.action}\n${action}\n---\n`,
+    "Loose/Call.md": "---\nnote_type: action\n---\n",
+    "K.md": '---\nheld_on: 2026-11-02\nactions: ["[[Call]]"]\n---\n',
+  });
+  const change = plan(root, "K.md", "meeting");
+  expect(change.unresolved).toEqual([]);
+  expect(change.moves).toContainEqual({ from: "Loose/Call.md", to: "Meetings/Actions/Call.md" });
+  applyRetype(root, change);
+  expect(errors(root)).toEqual([]);
 });

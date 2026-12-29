@@ -86,6 +86,8 @@ export interface RetypePlan {
   rewrites: Array<{ path: string; links: number }>;
   /** Fields that the write completes on this note: derived values, and the time of the write (FDR-233, MN-303). */
   completed: string[];
+  /** Times that stay old, because the text shows them in a form that cannot be edited, per written note. */
+  notCompleted: EditPlan["notCompleted"];
   /** Canvases and bases that still name the old place of a file that moves. */
   notRewritten: string[];
   /** Expansions that the re-typing refreshes, and those that it could not evaluate (ER-47). */
@@ -95,6 +97,8 @@ export interface RetypePlan {
   retargeted: EditPlan["retargeted"];
   /** Links added and removed on the other side of inverse fields, when the note gets its first type or keeps its type. */
   inverse: EditPlan["inverse"];
+  /** Other files that go along with the folder of a note (ER-16). */
+  carriedFiles: EditPlan["carried"];
   /** Files that stay in the folder that the note leaves (ER-18). */
   leftBehind: string[];
   /** The note as it would be written; absent when the plan cannot be applied. */
@@ -150,6 +154,8 @@ export function planRetype(
     retargeted: [],
     inverse: [],
     leftBehind: [],
+    carriedFiles: [],
+    notCompleted: [],
     affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
@@ -445,8 +451,8 @@ function stageAndValidate(
     // The copy had the converted note already; the collection still has the note as it was.
     edit.read.set(plan.path, read!);
     edit.state = state;
-    const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind } = edit;
-    Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind });
+    const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, notCompleted, carried: carriedFiles } = edit;
+    Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, notCompleted, carriedFiles });
     const validate = (collectionRoot: string) => validatedModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, reuse);
     const after = validate(stage);
     const type = after.notes.find(({ path }) => path === plan.targetPath)?.noteType;

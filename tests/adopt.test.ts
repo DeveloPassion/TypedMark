@@ -131,6 +131,13 @@ test("a folder inside a collection gets a warning", async () => {
   expect(adoption.warnings[0]).toStartWith("CM-546");
 });
 
+test("a collection below the folder gets a warning, because its notes are not in the new one", async () => {
+  const root = notes({ ...MINE, "Other/typedmark.md": "---\n---\n", "Other/a.md": "a\n" });
+  const adoption = await plan(root, [system("task")]);
+  expect(adoption.notes.total).toBe(2);
+  expect(adoption.warnings).toEqual([expect.stringContaining("Other/typedmark.md")]);
+});
+
 test("notes that a system excludes are named", async () => {
   const root = notes({ ...MINE, "drafts/One.md": "One.\n" });
   const adoption = await plan(root, [system("task", { config: "exclude_paths: [drafts/**]\n" })]);

@@ -151,7 +151,7 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
     const own = results.filter(({ path }) => content.has(path));
     const others = addedFindings(before, results, []).filter(({ path }) => !content.has(path));
     const errors = [...own, ...others].filter(({ severity }) => severity === "error").reverse();
-    return new Map(errors.map(({ path, rule_id, message }) => [path, `${rule_id}: ${message}`]));
+    return new Map(errors.map(({ path, rule_id, message }) => [path, message.startsWith(rule_id) ? message : `${rule_id}: ${message}`]));
   };
   let good: string[] = [];
   /** Add these notes to the good ones. When another note gets an error, a half at a time finds the note that brings it. */
@@ -179,6 +179,12 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
     }
   };
   add([...typed.keys()]);
+  // The reason of a note can be another one that got no type in the end, such as the same unique value. So it gets one more try alone.
+  for (const { path, reason } of skipped.splice(0)) {
+    const { type } = typed.get(path) ?? {};
+    if (type && [...typed.keys()].some((other) => other !== path && !good.includes(other) && reason.includes(other))) add([path]);
+    else skipped.push({ path, type: type ?? suggestions.find((suggestion) => suggestion.path === path)!.candidates[0]!.type, reason });
+  }
   // Through the journal, so that no other writer starts in the middle, and no text that was saved since is lost.
   if (good.length)
     writeFiles(collectionRoot, {

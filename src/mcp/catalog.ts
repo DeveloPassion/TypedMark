@@ -546,7 +546,7 @@ ${CHANGES}
 interface RetypePlan extends Plan {
   path: string; targetPath: string; from: string; to: string;
   carried: string[]; preservedFields: string[]; preservedSections: string[]; restoredFields: string[]; restoredSections: string[];
-  addedTags: string[]; addedHeadings: string[]; undeclared: string[]; leftBehind: string[]; inverse: Changes["inverse"]; completed: string[]; notRewritten: string[];
+  addedTags: string[]; addedHeadings: string[]; undeclared: string[]; carriedFiles: Changes["carried"]; leftBehind: string[]; inverse: Changes["inverse"]; notCompleted: Changes["notCompleted"]; completed: string[]; notRewritten: string[];
   moves: Changes["moves"]; rewrites: Changes["rewrites"]; refreshed: unknown[]; notEvaluated: unknown[]; retargeted: unknown[];
   affected: Array<{ path: string; severity: string; stops: boolean; rule: string; field?: string; message: string }>; // what gets worse on other notes
 }`,

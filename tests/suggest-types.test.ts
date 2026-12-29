@@ -127,3 +127,13 @@ test("one write types all notes, without the one that breaks another note", () =
   expect(skipped).toEqual([{ path: "People/Ann.md", type: "person", reason: expect.stringContaining("People/Zoe.md would get an error") }]);
   expect(readFileSync(join(root, "People/Ann.md"), "utf8")).toContain("note_type: persn");
 });
+
+test("a note that is left out only because of one that got no type has a second try", () => {
+  const meeting = (extra: string) => `---\nmeeting_date: 2026-10-23\nattendees: [Ana]\nid: same\n${extra}---\n`;
+  const root = collection({ "Meetings/A.md": meeting("tags: wrong\n"), "Meetings/B.md": meeting(""), "Meetings/C.md": meeting("") });
+  const suggestions = suggestTypes(root, schemaDirectory).map((suggestion) => ({ ...suggestion, confidence: "high" as const }));
+  const { applied, skipped } = applySuggestions(root, schemaDirectory, suggestions);
+  expect(applied).toEqual(["Meetings/B.md"]);
+  expect(skipped.map(({ path }) => path)).toEqual(["Meetings/A.md", "Meetings/C.md"]);
+  expect(skipped[1]!.reason).toContain("Meetings/B.md");
+});

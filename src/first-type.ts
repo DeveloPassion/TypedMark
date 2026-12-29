@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { affectedNotes, notAccepted } from "./affected-notes";
 import { noteFieldDefinitions, type CollectionModel, type ManagedNote, type PlannedFiles } from "./collection-model";
 import type { CollectionState } from "./collection-state";
 import { plannedFiles } from "./added-findings";
-import { bodyStart, EditError, mandatoryTags, planEdit, setNoteField, type EditIssue } from "./edits";
+import { bodyStart, editFrontmatter, EditError, mandatoryTags, planEdit, renameFrontmatterKeys, setNoteField, type EditIssue } from "./edits";
 import { explained } from "./field-needs";
 import { digest } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
@@ -14,7 +14,7 @@ import type { RetypeOptions, RetypePlan } from "./retype";
 import { eolOf, withHeadings } from "./starter-body";
 import type { FixAction, ValidationResult } from "./types";
 import { readCollectionModel, type Reuse } from "./validator";
-import { cycleIssues, givenValues, unclearIssues } from "./writer-values";
+import { cycleIssues, givenValues, isDerived, unclearIssues } from "./writer-values";
 import { sameData } from "./canonical";
 
 type Data = Record<string, unknown>;
@@ -33,6 +33,7 @@ export const BLOCK_INFO = "typedmark-preserved";
  * has. Nothing leaves the note: a field that the type does not declare and a section that it does not
  * permit stay, and the findings say so. This is no re-typing, so there is nothing to preserve (RT-1).
  * The plan adds what the type asks for and what has one answer, and stops when the note would not conform.
+ * With a first type, it never puts a value in the place of another one that the note has: `--set` does that.
  */
 export function planOwnType({ collectionRoot, schemaDirectory, before, state, reuse }: Reading, plan: RetypePlan, options: RetypeOptions): RetypePlan {
   const { path, to } = plan;
@@ -49,16 +50,35 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
   if (forms.length > 1) return refuse({ rule: "ER-14", message: severalFiles(path, forms.length) });
   const bytes = readFileSync(join(collectionRoot, forms[0]!));
   const original = bytes.toString("utf8");
+  const failed = (error: unknown) => {
+    if (!(error instanceof EditError)) throw error;
+    return refuse({ rule: error.rule_id, message: `${path}: ${error.message.slice(error.rule_id.length + 2)}` });
+  };
   if (digest(bytes) !== document.digest) return refuse({ rule: "ER-14", message: `${path} changed while the plan was made; make the plan again` });
   if (!Buffer.from(original).equals(bytes)) return refuse({ rule: "ER-14", message: `${path} is not valid UTF-8, so its text cannot be written again` });
 
   const schema = before.schemas.get(to)!;
   const fields = noteFieldDefinitions(schema) as ManagedNote["fields"];
   const { values: given, unclear } = givenValues(options.values, fields);
-  const { values: moved, issues } = mappedValues(document.stored, fields, options.map, given);
+  const { names, issues } = newNames(document.stored, fields, options.map, given, own);
   issues.push(...cycleIssues(given), ...unclearIssues(unclear, before, to));
   if (issues.length) return refuse(...issues);
-  const asked: Data = { ...moved, ...given };
+  const asked: Data = { ...given };
+  let renamed = original;
+  /** The values of the note under the names that they have now. */
+  const stored: Data = {};
+  try {
+    for (const [name, value] of Object.entries(document.stored)) {
+      // A null, or the same value, makes place for the field that gets its name.
+      if (!names.has(name) && [...names.values()].includes(name)) renamed = editFrontmatter(renamed, { [name]: undefined });
+      else stored[names.get(name) ?? name] = value;
+    }
+    if (names.size) renamed = renameFrontmatterKeys(renamed, names);
+  } catch (error) {
+    return failed(error);
+  }
+  // The other side of a field with `inverse` follows its new name.
+  for (const name of names.values()) if (fields[name]!.inverse !== undefined && !Object.hasOwn(asked, name)) asked[name] = stored[name];
 
   const read = (content: string) => {
     const planned: PlannedFiles = { content: new Map([[path, Buffer.from(content)]]), removed: new Set(), moved: new Map(), folders: [] };
@@ -66,20 +86,19 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
   };
   const typeAt = (model: CollectionModel, place: string) => model.notes.find((candidate) => candidate.path === place)?.noteType;
 
-  const tags = Object.hasOwn(asked, "tags") ? asked.tags : document.stored.tags;
+  const tags = Object.hasOwn(asked, "tags") ? asked.tags : stored.tags;
   const allTags = withMandatory(tags, fields.tags?.default_value, mandatoryTags(before, to));
   plan.addedTags = allTags.added;
   if (allTags.added.length && Object.hasOwn(asked, "tags")) asked.tags = allTags.tags;
   // A type that comes from the folder or from a tag needs no `note_type`, as long as the note keeps it.
-  for (const storesType of first || Object.hasOwn(document.stored, "note_type") ? [true] : [false, true]) {
-    let text = original;
+  for (const storesType of first || Object.hasOwn(stored, "note_type") ? [true] : [false, true]) {
+    let text = renamed;
     try {
       const order = Object.keys(fields);
-      if (storesType && document.stored.note_type !== to) text = setNoteField(text, "note_type", to, order);
+      if (storesType && stored.note_type !== to) text = setNoteField(text, "note_type", to, order);
       if (allTags.added.length && !Object.hasOwn(asked, "tags")) text = setNoteField(text, "tags", allTags.tags, order);
     } catch (error) {
-      if (!(error instanceof EditError)) throw error;
-      return refuse({ rule: error.rule_id, message: `${path}: ${error.message.slice(error.rule_id.length + 2)}` });
+      return failed(error);
     }
     let model = read(text);
     let note = model.notes.find((candidate) => candidate.path === path);
@@ -100,23 +119,68 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
     );
     const { set: fixed, complete: stale } = noteRepair(model, note, fixes);
     delete fixed.tags;
+    // A value that no type has judged can mean another thing, so it stays, and its finding says what the type wants. A null can go, when no comment goes with it.
+    const remarks = (content: string) => content.split("#").length;
+    for (const name of Object.keys(fixed))
+      if ((first && (stored[name] ?? null) !== null) || (fixed[name] === undefined && remarks(editFrontmatter(text, { [name]: undefined })) !== remarks(text)))
+        delete fixed[name];
     const typed = { content: text, read: document.digest!, changed: text !== original, stale, first, before, state, model };
-    const edit = planEdit(collectionRoot, schemaDirectory, { path, set: { ...fixed, ...asked }, typed, runtime: options.runtime }, reuse);
+    const planned = (values: Data) => {
+      const edit = planEdit(collectionRoot, schemaDirectory, { path, set: { ...values, ...asked }, typed, runtime: options.runtime }, reuse);
+      const target = edit.moves.find(({ from }) => from === path)?.to ?? path;
+      const after =
+        edit.unresolved.length || !edit.files.length
+          ? before
+          : readCollectionModel({ collectionRoot, schemaDirectory }, { ...reuse, planned: plannedFiles(edit) });
+      return { edit, target, after };
+    };
+    let result = planned(fixed);
+    // A title that comes from the name is not the same in a name with more parts, so the note stores it then.
+    if (Object.hasOwn(fields, "title") && !Object.hasOwn(stored, "title") && !Object.hasOwn(asked, "title") && typeof title === "string") {
+      const next = result.after.notes.find((candidate) => candidate.path === result.target);
+      if (result.edit.unresolved.length || (next && next.values.title !== title)) {
+        const titled = planned({ ...fixed, title });
+        // `2026-11-02 - Kickoff.md` has the date of its new name already, so the title is only the rest.
+        const [old, now] = [path, titled.target].map((place) => posix.basename(place, ".md"));
+        const at = now!.lastIndexOf(title);
+        const [front, back] = [now!.slice(0, at), now!.slice(at + title.length)];
+        const rest = at < 0 ? "" : old!.slice(front.length, old!.length - back.length).trim();
+        if (rest && front + back && old === front + rest + back) {
+          const retitled = planOwnType({ collectionRoot, schemaDirectory, before, state, reuse }, plan, { ...options, values: { ...given, title: rest } });
+          retitled.completed = [...new Set([...retitled.completed, "title"])].sort();
+          return retitled;
+        }
+        if (!titled.edit.unresolved.length) {
+          result = titled;
+          fixed.title = title;
+        }
+      }
+    }
+    const { edit, after } = result;
     if (edit.unresolved.length) return refuse(...edit.unresolved);
 
-    plan.targetPath = edit.moves.find(({ from }) => from === path)?.to ?? path;
-    const after = edit.files.length ? readCollectionModel({ collectionRoot, schemaDirectory }, { ...reuse, planned: plannedFiles(edit) }) : before;
+    plan.targetPath = result.target;
     if (typeAt(after, plan.targetPath) !== to) {
       if (!storesType) continue;
       return refuse({ rule: "CM-76", message: `${path} would not keep the type ${to} at ${plan.targetPath}` });
     }
     const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, inverse } = edit;
-    Object.assign(plan, { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, inverse });
-    plan.completed = edit.completed.find((entry) => entry.path === plan.targetPath)?.fields ?? [];
-    const renamed = new Map(Object.entries(options.map ?? {}));
+    Object.assign(plan, { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, inverse, carriedFiles: edit.carried });
+    const completed = edit.completed.find((entry) => entry.path === plan.targetPath)?.fields ?? [];
+    plan.completed = [...new Set([...completed, ...Object.keys(fixed)])].sort();
+    plan.notCompleted = edit.notCompleted;
+    for (const name of first ? completed : []) {
+      const value = stored[name] ?? null;
+      const next = after.notes.find((candidate) => candidate.path === plan.targetPath)?.stored[name];
+      if (value !== null && isDerived((fields as ManagedNote["fields"])[name]) && String(value) !== String(next))
+        plan.unresolved.push({
+          rule: "FDR-233",
+          message: `${name} is ${JSON.stringify(value)}, and the type derives ${JSON.stringify(next)}. Give this value with --set, or give the field another name in the file`,
+        });
+    }
     for (const name of Object.keys(document.stored)) {
-      const target = renamed.get(name) ?? name;
-      if (name === "note_type") continue;
+      const target = names.get(name) ?? name;
+      if (name === "note_type" || (Object.hasOwn(fixed, name) && fixed[name] === undefined)) continue;
       if (Object.hasOwn(fields, target)) plan.carried.push(target === name ? name : `${name} -> ${target}`);
       else plan.undeclared.push(name);
     }
@@ -124,8 +188,17 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
     for (const error of results)
       if (error.path === plan.targetPath && error.severity === "error" && error.code !== "expansion_drift")
         plan.unresolved.push({ rule: error.rule_id, message: `${error.code}: ${explained(error, asked, fields)}` });
-    plan.affected = affectedNotes(() => before.report.results, results, plan.targetPath, moves);
-    plan.unresolved.push(...notAccepted(plan.affected, options.accept));
+    // A note that waited for this one had no place before. It still has another one than its type gives, which is not worse.
+    const misplaced = new Set(before.report.results.flatMap(({ path, code, severity }) => (code === "path" && severity === "error" ? [path] : [])));
+    plan.affected = affectedNotes(() => before.report.results, results, plan.targetPath, moves).map((entry) =>
+      misplaced.has(entry.path) && entry.message.startsWith("path: ") ? { ...entry, stops: false } : entry,
+    );
+    // Nobody can accept an error that the change of the other side brings (ER-26).
+    const written = new Set(inverse.map((entry) => entry.path));
+    for (const { path: other, rule, stops, message } of plan.affected)
+      if (stops && written.has(moves.find(({ from }) => from === other)?.to ?? other))
+        plan.unresolved.push({ rule: "ER-26", message: `${other}: the link back to ${path} would bring an error (${rule}: ${message}). Correct this first` });
+    plan.unresolved.push(...notAccepted(plan.unresolved.length ? [] : plan.affected, options.accept));
     if (plan.unresolved.length) return refuse();
     plan.content = edit.files.find((file) => file.path === plan.targetPath)?.content ?? original;
     plan.edit = edit;
@@ -138,26 +211,31 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
 export const mappingMessage = (path: string, wanted: string, found?: string) =>
   found ? `The mappings of the collection give ${path} the type ${found}` : `No mapping of the collection gives ${path} the type ${wanted}`;
 
-/** The values that go to another field of the note. Each one keeps its value, and its old name goes. */
-function mappedValues(stored: Data, fields: Data, map: Record<string, string> = {}, given: Data): { values: Data; issues: EditIssue[] } {
-  const values: Data = {};
+/** The new names of fields of the note. The text of each value stays, so a swap of two names is possible too. */
+function newNames(
+  stored: Data,
+  fields: Data,
+  map: Record<string, string> = {},
+  given: Data,
+  own: ManagedNote | undefined,
+): { names: Map<string, string>; issues: EditIssue[] } {
+  const names = new Map<string, string>();
   const issues: EditIssue[] = [];
   const stop = (message: string) => issues.push({ rule: "RT-2", message });
   for (const [source, target] of Object.entries(map)) {
     if (source === target) continue;
     if (!Object.hasOwn(stored, source)) stop(`The note has no field ${source}, so it cannot become ${target}`);
-    else if (source === "note_type") stop("note_type is the type of the note, and cannot become another field");
+    else if (source === "note_type" || target === "note_type") stop("note_type is the type of the note, so it has no part in a change of names");
     else if (!Object.hasOwn(fields, target)) stop(`The type has no field ${target}, so ${source} cannot become it`);
-    else if (Object.hasOwn(values, target)) stop(`Two fields cannot both become ${target}`);
+    else if (own && own.fields[source]?.inverse !== undefined)
+      stop(`${source} has another side, which must change too. Use edit to give its links to ${target}`);
+    else if ([...names.values()].includes(target)) stop(`Two fields cannot both become ${target}`);
     else if (Object.hasOwn(given, target)) stop(`${target} is given, and ${source} would become it too`);
-    else if (Object.hasOwn(stored, target) && stored[target] !== null && !Object.hasOwn(map, target) && !sameData(stored[target], stored[source]))
+    else if ((stored[target] ?? null) !== null && (map[target] ?? target) === target && !sameData(stored[target], stored[source]))
       stop(`The note has a value in ${target} already, so ${source} cannot become it`);
-    else {
-      values[target] = stored[source];
-      if (!Object.hasOwn(values, source)) values[source] = undefined;
-    }
+    else names.set(source, target);
   }
-  return { values, issues };
+  return { names, issues };
 }
 
 /** The tags with the mandatory ones that are missing, at the end (MN-130). A value that is no list stays as it is, and is a finding. */
@@ -173,6 +251,8 @@ function withMandatory(tags: unknown, standard: unknown, mandatory: readonly str
 function withOwnHeadings(text: string, headings: { required_h2?: string[]; require_h1_title?: boolean }, title: unknown): { text: string; added: string[] } {
   const start = bodyStart(text);
   const body = text.slice(start);
+  // The line that closes the frontmatter can be the end of the file.
+  const open = start === text.length && start > 1 && !/[\r\n]$/u.test(text) ? eolOf(text) : "";
   const lines = body.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/gu) ?? [];
   const block = locateBodyBlocks(body).findLast((candidate) => candidate.kind === "code" && candidate.info === BLOCK_INFO);
   const end = block && !lines.slice(block.endLine).join("").trim() ? block.startLine - 1 : lines.length;
@@ -185,6 +265,6 @@ function withOwnHeadings(text: string, headings: { required_h2?: string[]; requi
       .map((heading) => heading.text!);
   const known = names(own);
   const added = names(next).filter((name) => !known.includes(name));
-  const gap = rest && !/(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)$/u.test(next) ? eolOf(body) : "";
-  return { text: text.slice(0, start) + next + gap + rest, added };
+  const gap = rest && !/(?:\r\n|\r(?!\n)|\n)[ \t]*(?:\r\n|\r|\n)$/u.test(next) ? eolOf(body) : "";
+  return { text: text.slice(0, start) + open + next + gap + rest, added };
 }

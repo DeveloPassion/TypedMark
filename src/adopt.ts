@@ -11,6 +11,7 @@ import type { EditIssue } from "./edits";
 import { interruption } from "./journal";
 import { namesOnDisk, occupied } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
+import { exclusionPatterns, isSubtreeExcluded } from "./paths";
 import { summarizeFindings, type FindingCounts, type FindingGroup } from "./read";
 import { applyUpdate, checkPlaces, CONFIG, frontmatter, tree, type UpdatePlan } from "./update";
 import { readCollectionModel } from "./validator";
@@ -114,6 +115,8 @@ export async function planAdoption(input: AdoptInput): Promise<AdoptPlan> {
       if (severity === "error" && (path === CONFIG || path.startsWith(`${metadata}/`))) unresolved(rule, `${path}: ${message}`);
     if (created.size) checkLinks(alone, after, (rule, message) => unresolved(rule, `${message}, or adopt the folder without --starters`));
     report(plan, after, created);
+    for (const inner of innerCollections(folder, metadata, after))
+      plan.warnings.push(`CM-546 ${inner} makes its folder a collection of its own, so the collection does not see the notes there`);
     const parent = parentCollection(folder);
     if (parent) plan.warnings.push(`CM-546 The folder is inside the collection ${parent}, which does not see the notes of the folder any more after this`);
     return plan;
@@ -141,6 +144,19 @@ function report({ notes, findings, state }: AdoptPlan, after: CollectionModel, c
 }
 
 const isEmptyFolder = (path: string) => lstatSync(path).isDirectory() && readdirSync(path).length === 0;
+
+/** The configurations below a folder, by their names on the disk. On a disk that ignores case, a note `TypedMark.md` is one too. */
+function innerCollections(folder: string, metadata: string, { config }: CollectionModel): string[] {
+  const excludes = exclusionPatterns(config.exclude_paths);
+  const visit = (inner: string): string[] =>
+    readdirSync(join(folder, inner), { withFileTypes: true }).flatMap((entry) => {
+      const path = inner + entry.name;
+      if (!entry.isDirectory() || path.normalize("NFC") === metadata || isSubtreeExcluded(path, excludes)) return [];
+      if (!existsSync(join(folder, path, CONFIG))) return visit(`${path}/`);
+      return [`${path}/${readdirSync(join(folder, path)).find((name) => name.toLowerCase() === CONFIG) ?? CONFIG}`];
+    });
+  return visit("");
+}
 
 /** The collection around a folder, if there is one. */
 function parentCollection(folder: string): string | undefined {
