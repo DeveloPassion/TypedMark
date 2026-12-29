@@ -2,8 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { validateCollection } from "../src/folder";
-import { applyEdit, editFrontmatter, planEdit } from "../src/edits";
+import { applyEdit } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
+import { editFrontmatter, planEdit } from "../src/edits";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];
@@ -80,7 +81,7 @@ function collection() {
 
 test("an edit re-files its note and the notes stored through it, rewriting every link (ER-7 to ER-13)", () => {
   const root = collection();
-  const plan = planEdit(root, schemaDirectory, { path: "Projects/Launch.md", set: { title: "Go-live" } });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "Projects/Launch.md", set: { title: "Go-live" } });
   expect(plan.unresolved).toEqual([]);
   expect(plan.moves).toEqual([
     { from: "Projects/Launch.md", to: "Projects/Go-live.md" },
@@ -106,12 +107,12 @@ test("a name stays a name when it still resolves, and taken targets write nothin
   const root = collection();
   rmSync(join(root, "Notes/Go-live.md"));
   writeFileSync(join(root, "Tasks/Other.md"), "---\nnote_type: task\n---\n");
-  const plan = planEdit(root, schemaDirectory, { path: "Projects/Launch.md", set: { title: "Go-live" } });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "Projects/Launch.md", set: { title: "Go-live" } });
   expect(plan.unresolved).toEqual([]);
   expect(plan.files.find((file) => file.path === "Tasks/Write.md")?.content).toContain(
     "[[Go-live#Scope|the scope]], ![[Go-live]], [plan](../Projects/Go-live.md)",
   );
-  const taken = planEdit(root, schemaDirectory, { path: "Tasks/Write.md", renameTo: "Tasks/Other.md" });
+  const taken = planEdit(readingOf(root, schemaDirectory), { path: "Tasks/Write.md", renameTo: "Tasks/Other.md" });
   expect(taken.unresolved).toMatchObject([{ rule: "ER-14" }]);
   expect(taken.files).toEqual([]);
   expect(() => applyEdit(root, taken)).toThrow("ER-14");
@@ -121,9 +122,11 @@ test("a value that is not a number stays, on each note that the edit does not ch
   const root = collection();
   const text = "---\nnote_type: task\nscore: .NaN    # mine\nlist: [.NaN, 1.0]\nmap: {a: .NaN}\nproject: '[[Launch]]'\n---\n";
   write(root, "Tasks/Odd.md", text);
-  const { files } = planEdit(root, schemaDirectory, { path: "Projects/Launch.md", set: { title: "Go-live" } });
+  const { files } = planEdit(readingOf(root, schemaDirectory), { path: "Projects/Launch.md", set: { title: "Go-live" } });
   expect(files.find(({ path }) => path === "Tasks/Odd.md")?.content).toBe(text.replace("'[[Launch]]'", '"[[Projects/Go-live]]"'));
-  expect(planEdit(root, schemaDirectory, { path: "Tasks/Write.md", set: { title: "W" } }).files.map(({ path }) => path)).not.toContain("Tasks/Odd.md");
+  expect(planEdit(readingOf(root, schemaDirectory), { path: "Tasks/Write.md", set: { title: "W" } }).files.map(({ path }) => path)).not.toContain(
+    "Tasks/Odd.md",
+  );
 });
 
 test("parentheses belong to the path of a Markdown link when they are balanced or escaped (ER-7, ER-8)", () => {
@@ -143,7 +146,7 @@ test("parentheses belong to the path of a Markdown link when they are balanced o
     ["[a](Go%20(X%20(Y.md)", "[a](Go%20(X%20(Y.md)"],
   ];
   write(root, "Tasks/Links.md", links.map(([link]) => link).join("\n\n"));
-  const plan = planEdit(root, schemaDirectory, { path: "Tasks/Go (X (Y)).md", renameTo: "Tasks/New (Z).md" });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "Tasks/Go (X (Y)).md", renameTo: "Tasks/New (Z).md" });
   expect(plan.unresolved).toEqual([]);
   expect(plan.files.find(({ path }) => path === "Tasks/Links.md")?.content.split("\n\n")).toEqual(links.map(([, link]) => link));
 });
@@ -153,7 +156,7 @@ test("a link in angle brackets, or with a parenthesis that nothing closes, gets 
   write(root, "Tasks/x(y.md", "---\nnote_type: task\n---\n");
   write(root, "Tasks/Links.md", "[a](x(y.md)\n\n[a](<x(y.md>)\n");
   const renamed = (name: string) => {
-    const { unresolved, files } = planEdit(root, schemaDirectory, { path: "Tasks/x(y.md", renameTo: `Tasks/${name}.md` });
+    const { unresolved, files } = planEdit(readingOf(root, schemaDirectory), { path: "Tasks/x(y.md", renameTo: `Tasks/${name}.md` });
     return [unresolved, files.find(({ path }) => path === "Tasks/Links.md")?.content];
   };
   expect(renamed("New")).toEqual([[], "[a](New.md)\n\n[a](<New.md>)\n"]);

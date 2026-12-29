@@ -74,7 +74,7 @@ export async function planAdoption(input: AdoptInput): Promise<AdoptPlan> {
   else if (lstatSync(folder).isSymbolicLink()) unresolved("CM-547", `${folder} is a link, and no collection is read behind one. Give the folder itself`);
   if (plan.unresolved.length) return plan;
 
-  plan.state = collectionState(folder);
+  plan.state = collectionState(diskFiles(folder));
   const work = mkdtempSync(join(tmpdir(), "typedmark-adopt-"));
   try {
     const made = join(work, "collection");

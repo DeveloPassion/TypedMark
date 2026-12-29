@@ -2,11 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { applyEdit, applyRetype, applySuggestions } from "../src/folder-writes";
+import { planSuggestions } from "../src/suggest-types";
 import { viewInFolder } from "../src/folder-view";
-import { validateCollection } from "../src/folder";
-import { applyEdit, planEdit, type EditRequest } from "../src/edits";
-import { applyRetype, planRetype } from "../src/retype";
-import { applySuggestions } from "../src/suggest-types";
+import { validateCollection, readingOf } from "../src/folder";
+import { planEdit, type EditRequest } from "../src/edits";
+import { planRetype } from "../src/retype";
 import { applyUpdate } from "../src/update";
 import * as release from "./update-fixture";
 
@@ -39,7 +40,7 @@ function collection(notes: Record<string, string>, config = "", metadata = ".typ
   for (const [path, content] of Object.entries(notes)) write(root, path, content);
   return root;
 }
-const plan = (root: string, request: EditRequest) => planEdit(root, schemaDirectory, request);
+const plan = (root: string, request: EditRequest) => planEdit(readingOf(root, schemaDirectory), request);
 const reasons = (root: string, path: string, renameTo: string) => plan(root, { path, renameTo }).unresolved.map(({ rule, message }) => `${rule} ${message}`);
 function run(...args: string[]) {
   const result = Bun.spawnSync([process.execPath, resolve(import.meta.dir, "../src/cli.ts"), ...args, "--schemas", schemaDirectory]);
@@ -103,7 +104,7 @@ describe("an edit is all or nothing (ER-14)", () => {
     for (const to of ["note", "project"]) {
       const root = collection({ "Notes/T.md": TASK("T") }, "");
       write(root, ".typedmark/schemas/task.md", readFileSync(join(root, ".typedmark/schemas/note.md"), "utf8"));
-      const change = planRetype(root, schemaDirectory, "Notes/T.md", to);
+      const change = planRetype(readingOf(root, schemaDirectory), "Notes/T.md", to);
       expect(change.unresolved).toEqual([]);
       write(root, "Notes/T.md", TASK("T", "Mine.\n"));
       const before = snapshot(root);
@@ -116,7 +117,9 @@ describe("an edit is all or nothing (ER-14)", () => {
     const root = collection(notes);
     mkdirSync(join(root, ".typedmark-update"));
     expect(plan(root, rename).unresolved).toEqual([{ rule: "ER-14", message: expect.stringContaining("--recover") }]);
-    expect(planRetype(root, schemaDirectory, "Work/T.md", "note").unresolved).toEqual([{ rule: "ER-14", message: expect.stringContaining("--recover") }]);
+    expect(planRetype(readingOf(root, schemaDirectory), "Work/T.md", "note").unresolved).toEqual([
+      { rule: "ER-14", message: expect.stringContaining("--recover") },
+    ]);
     expect(JSON.parse(run("update", root, "--recover").output)).toEqual({ recovered: true });
     expect(plan(root, rename).unresolved).toEqual([]);
   });
@@ -132,7 +135,7 @@ describe("an edit is all or nothing (ER-14)", () => {
   test("a read-only note gets another type and stays read-only", () => {
     const root = collection({ "Work/T.md": TASK("T"), "Work/U.md": TASK("U") });
     for (const name of ["T", "U"]) chmodSync(join(root, `Work/${name}.md`), 0o444);
-    const change = planRetype(root, schemaDirectory, "Work/T.md", "note");
+    const change = planRetype(readingOf(root, schemaDirectory), "Work/T.md", "note");
     expect(change.unresolved).toEqual([]);
     applyRetype(root, change);
     expect(readFileSync(join(root, "Notes/T.md"), "utf8")).toContain("note_type: note");
@@ -143,7 +146,7 @@ describe("an edit is all or nothing (ER-14)", () => {
   test("a suggested type waits for the recovery too", () => {
     const root = collection(notes);
     mkdirSync(join(root, ".typedmark-update"));
-    expect(() => applySuggestions(root, schemaDirectory, [])).toThrow("--recover");
+    expect(() => applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), []))).toThrow("--recover");
   });
 
   test("a note that is not UTF-8 is not written again", () => {
@@ -209,7 +212,7 @@ describe("a target stays in the collection (ER-14)", () => {
     const outside = folder();
     symlinkSync(outside, join(root, "Notes"), "junction");
     const message = "Notes/T.md cannot be used: Notes is a link to another folder";
-    expect(planRetype(root, schemaDirectory, "Work/T.md", "note").unresolved).toEqual([{ rule: "ER-14", message }]);
+    expect(planRetype(readingOf(root, schemaDirectory), "Work/T.md", "note").unresolved).toEqual([{ rule: "ER-14", message }]);
     rmSync(join(root, "Work"), { recursive: true });
     write(
       root,
@@ -400,7 +403,7 @@ test("a retype works beside a link, and in a collection that is reached through 
   const outside = folder();
   write(outside, "Far.md", TASK("Far"));
   symlinkSync(outside, join(root, "Shared"), "junction");
-  const change = planRetype(root, schemaDirectory, "Work/T.md", "note");
+  const change = planRetype(readingOf(root, schemaDirectory), "Work/T.md", "note");
   expect(change).toMatchObject({ unresolved: [], targetPath: "Notes/T.md" });
   applyRetype(root, change);
   expect(existsSync(join(root, "Notes/T.md"))).toBe(true);

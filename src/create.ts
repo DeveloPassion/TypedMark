@@ -1,24 +1,23 @@
-import { diskFiles } from "./disk-files";
-import { readCollectionModel, reusing, type Reuse } from "./folder";
+import { bytesOf } from "./bytes";
 import { addedFindings, findingsOfEdit, type AddedFinding } from "./added-findings";
 import { type CollectionModel, type PlannedFiles, configurationIssues } from "./collection-model";
 import { collectionState, withNotesOf } from "./collection-state";
 import { holdsItself } from "./cycles";
-import { applyEdit, blockedTargets, EditError, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
+import { blockedTargets, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
 import { inexactDecimal } from "./exact-integers";
 import { compileExpression } from "./expressions";
+import { serializeMarkdown } from "./frontmatter";
 import { explained, hintsOf, mustBeEmpty, type FieldNeed } from "./field-needs";
 import { isMapping, isTemplatePlaceholder, type FieldDefinition } from "./field-values";
 import { planInverse } from "./inverse-links";
-import { interruption } from "./journal";
 import { materializeStarters, MaterializationError, sequenceOf, starterValues, SYSTEM_RUNTIME, type MaterializationRuntime } from "./materialization";
-import { ignoresCase, namesOnDisk, sharedNotes } from "./names-on-disk";
+import { namesOf, sharedNotes } from "./names";
 import { linkedNotePath, parseNoteLink, storedLinks } from "./note-links";
+import { modelOf, type Reading } from "./reading";
 import { isRelative, startsOf } from "./relative-links";
 import { followsLine04 } from "./specification-lines";
 import { eolOf, regionReceipts, withHeadings } from "./starter-body";
 import { resolveStoragePath, storageFields, titleFallback, validateStorageDefinition, type StorageDefinition, type StoragePatterns } from "./storage";
-import { serializeMarkdown } from "./system";
 import { deriveStarter, resolveTemplate } from "./templates";
 import type { ValidationResult } from "./types";
 import { noteFieldDefinitions } from "./validator";
@@ -75,18 +74,16 @@ const concrete = (value: unknown) => value !== undefined && value !== null;
  * Plan one new note, with every change that it brings to other notes (ER-28 to ER-34). Nothing
  * is written. A plan that cannot be written says why, and `needs` says what to give next time.
  */
-export function planCreate(collectionRoot: string, schemaDirectory: string, request: CreateRequest, reuse: Reuse = {}): CreatePlan {
+export function planCreate(reading: Reading, request: CreateRequest): CreatePlan {
   const { noteType, name } = request;
   const plan: CreatePlan = { noteType, needs: { fields: [] }, findings: [], unresolved: [] };
   const refuse = (...issues: EditIssue[]) => {
     plan.unresolved.push(...issues);
     return plan;
   };
-  const interrupted = interruption(collectionRoot);
-  if (interrupted) return refuse({ rule: "ER-14", message: interrupted });
-  const kept = reusing(schemaDirectory, reuse);
-  const seen = collectionState(collectionRoot, { notes: false });
-  const before = readCollectionModel({ collectionRoot, schemaDirectory }, kept);
+  if (reading.interrupted) return refuse({ rule: "ER-14", message: reading.interrupted });
+  const seen = collectionState(reading.files, { notes: false });
+  const before = modelOf(reading);
   const state = withNotesOf(seen, before);
   const type = before.schemas.get(noteType);
   const declared = type && (noteFieldDefinitions(type) as Fields);
@@ -109,14 +106,14 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   const timezone: string = config.timezone ?? "UTC";
   const schema = before.schemas.get(noteType)!;
   const fields = noteFieldDefinitions(schema) as Fields;
-  const disk = namesOnDisk(collectionRoot);
+  const disk = namesOf(reading.files);
   // One instant for the whole operation (RHT-174).
   const { instant: now, uuid } = request.runtime ?? SYSTEM_RUNTIME;
   const instant = now();
   const runtime: MaterializationRuntime = { instant: () => instant, uuid };
 
   const metadata = typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark";
-  const template = resolveTemplate(diskFiles(collectionRoot), disk.forms(metadata, "folder")[0]!, noteType, schema);
+  const template = resolveTemplate(reading.files, disk.forms(metadata, "folder")[0]!, noteType, schema);
   if (template.kind === "invalid") return refuse({ rule: template.rule, message: template.message });
   const document = template.kind === "file" ? template.document : undefined;
   const endless = Object.entries(document?.data ?? {}).find(([, value]) => holdsItself(value));
@@ -209,8 +206,8 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   };
   /** The collection with the note, as it would be on the disk. */
   const read = (draft: Draft, path: string): CollectionModel => {
-    const planned: PlannedFiles = { content: new Map([[path, Buffer.from(contentOf(draft))]]), removed: new Set(), moved: new Map(), folders: [] };
-    return readCollectionModel({ collectionRoot, schemaDirectory }, { planned, fill: { path, instant }, ...kept });
+    const planned: PlannedFiles = { content: new Map([[path, bytesOf(contentOf(draft))]]), removed: new Set(), moved: new Map(), folders: [] };
+    return modelOf(reading, { planned, fill: { path, instant } });
   };
   /** Errors of the note itself, as far as the caller can do something about them. */
   const errorsOf = (model: CollectionModel, path: string) =>
@@ -255,12 +252,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   plan.content = contentOf(draft);
   if (taken) refuse(taken);
   for (const issue of derivedConflicts(fields, given, draft.values, timezone)) refuse(issue);
-  const edit = planEdit(
-    collectionRoot,
-    schemaDirectory,
-    { path, runtime, created: { content: plan.content, before, state, model, fill: { path, instant } } },
-    kept,
-  );
+  const edit = planEdit(reading, { path, runtime, created: { content: plan.content, before, state, model, fill: { path, instant } } });
   refuse(...edit.unresolved);
   if (plan.unresolved.length) {
     const errors = errorsOf(model, path);
@@ -275,7 +267,7 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
   if (missing.size || plan.unresolved.length) return incomplete(draft);
   plan.edit = edit;
   plan.content = edit.files.find((file) => file.path === path)!.content;
-  plan.findings = findingsOfEdit(collectionRoot, schemaDirectory, path, edit, Object.keys(given), false, kept) ?? [];
+  plan.findings = findingsOfEdit(reading, path, edit, Object.keys(given)) ?? [];
   plan.needs.fields = needsOf(draft);
   return plan;
 
@@ -342,15 +334,15 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
     const path = draft.path!;
     plan.path = path;
     plan.content = contentOf(draft);
-    const caseless = ignoresCase(collectionRoot);
+    const caseless = reading.ignoresCase;
     const known = before.documents.find((document) => document.path === path || (caseless && document.path.toLowerCase() === path.toLowerCase()));
     if (known) {
       plan.exists = known.path;
       refuse({ rule: "NTS-152", message: `${known.path} exists already` });
       return undefined;
     }
-    const outside = outsideCollection(config, path, true);
-    const blocked = outside ? [] : blockedTargets(collectionRoot, disk, [{ from: path, to: path }], () => false);
+    const outside = outsideCollection(reading, config, path, true);
+    const blocked = outside ? [] : blockedTargets(reading.files, disk, [{ from: path, to: path }], () => false);
     refuse(...(outside ? [{ rule: "ER-14", message: `${path} cannot be used: ${outside}` }] : []), ...blocked.map((message) => ({ rule: "NTS-152", message })));
     if (outside || blocked.length) return undefined;
     const model = read(draft, path);
@@ -400,12 +392,6 @@ export function planCreate(collectionRoot: string, schemaDirectory: string, requ
     learn(errors, values);
     incomplete(draft);
   }
-}
-
-/** Write a plan with nothing unresolved, all or nothing (ER-14). It fails when something is at the path by now. */
-export function applyCreate(collectionRoot: string, plan: CreatePlan): void {
-  if (plan.unresolved.length || !plan.edit) throw new EditError("ER-34", "The plan of the note has unresolved issues");
-  applyEdit(collectionRoot, plan.edit);
 }
 
 const withValues = (data: Data): Data => Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));

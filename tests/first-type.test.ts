@@ -2,8 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { validateCollection } from "../src/folder";
-import { applyRetype, planRetype, type RetypeOptions } from "../src/retype";
+import { applyRetype } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
+import { planRetype, type RetypeOptions } from "../src/retype";
 
 const roots: string[] = [];
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -52,7 +53,7 @@ function collection(notes: Record<string, string>, config = "") {
   }
   return root;
 }
-const plan = (root: string, path: string, to: string, options: RetypeOptions = {}) => planRetype(root, schemaDirectory, path, to, options);
+const plan = (root: string, path: string, to: string, options: RetypeOptions = {}) => planRetype(readingOf(root, schemaDirectory), path, to, options);
 const text = (root: string, path: string) => readFileSync(join(root, path), "utf8");
 const errors = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.filter(({ severity }) => severity === "error");
 

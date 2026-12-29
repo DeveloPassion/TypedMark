@@ -1,5 +1,7 @@
-import type { NamesOnDisk } from "./names";
-import { readCollectionModel } from "./folder";
+import { type NamesOnDisk, obstacles, sharedPaths } from "./names";
+import { diskFiles } from "./disk-files";
+import { readCollectionModel, readingOf } from "./folder";
+import { applyEdit } from "./folder-writes";
 import { exactData } from "./exact-reading";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
@@ -24,16 +26,16 @@ import {
   type Source,
   KEYED,
 } from "./compose";
-import { applyEdit, EditError, editFrontmatter, exactFrontmatter, planEdit, renameFrontmatterKey, setNoteField, type EditIssue } from "./edits";
+import { EditError, editFrontmatter, exactFrontmatter, planEdit, renameFrontmatterKey, setNoteField, type EditIssue } from "./edits";
 import { parseExpansions } from "./expansion-markers";
 import { classifyConversion, isMapping, validateManagedFieldConstraints, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
 import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
 import { collectionState, refuseChanged, type CollectionState } from "./collection-state";
-import { digest, interruption, message, writeFiles } from "./journal";
+import { digest, interruption, writeFiles } from "./journal";
 import { linkedNotePath, redirectedLinks } from "./note-links";
-import { formatPaths, namesOnDisk, obstacles, sharedPaths } from "./names-on-disk";
+import { formatPaths, namesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
 import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, without, type State, type StateFile } from "./recompose";
 import { readStableCollection } from "./snapshot";
@@ -182,7 +184,7 @@ export function planUpdate(input: {
     (path) => !path.startsWith(`${old.metadataDirectory}/`),
   );
   let declared: string | undefined;
-  plan.state = collectionState(collectionRoot);
+  plan.state = collectionState(diskFiles(collectionRoot));
   const planned = readStableCollection(
     collectionRoot,
     (stage, info) => {
@@ -356,13 +358,13 @@ export function applyUpdate(
     const mode = from === undefined ? undefined : statSync(join(collectionRoot, disk.of(from)), { throwIfNoEntry: false })?.mode;
     return { ...file, path: file.before === undefined ? disk.of(file.path) : file.path, ...(mode === undefined ? {} : { mode }) };
   });
-  writeFiles(collectionRoot, { files, removed: plan.removed, check: () => refuseChanged(state, collectionState(collectionRoot)) });
+  writeFiles(collectionRoot, { files, removed: plan.removed, check: () => refuseChanged(state, collectionState(diskFiles(collectionRoot))) });
 }
 
 /** The snapshot of a plan has neither links nor nested collections, so the collection itself shows whether a new file stays in it (ER-14). */
 export function checkPlaces(collectionRoot: string, plan: Pick<UpdatePlan, "files" | "removed">, unresolved: Unresolved): void {
   const disk = namesOnDisk(collectionRoot);
-  const obstacle = obstacles(collectionRoot, (folder) => disk.forms(folder, "folder")[0]!);
+  const obstacle = obstacles(diskFiles(collectionRoot), (folder) => disk.forms(folder, "folder")[0]!);
   const outside = plan.files.flatMap(({ path, before }) => {
     const reason = before === undefined ? obstacle(nfc(path)) : undefined;
     return reason ? [`${nfc(path)} cannot be written: ${reason}`] : [];
@@ -1447,7 +1449,7 @@ function refile(
   }
   if (!renames.length || plan.unresolved.length) return;
   const [first, ...rest] = renames;
-  const edit = planEdit(stage, schemaDirectory, { path: first!.from, renameTo: first!.to, alsoRename: rest });
+  const edit = planEdit(readingOf(stage, schemaDirectory), { path: first!.from, renameTo: first!.to, alsoRename: rest });
   for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
   const leaving = new Set(edit.carried.map((move) => move.from));
   for (const { to } of edit.carried) if (leaving.has(to)) unresolved("ME-9", `${to} is replaced by a file of another note folder; this tool cannot swap them`);

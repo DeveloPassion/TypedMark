@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { basename } from "./posix-path";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { boundRule, validateFieldValue, type FieldDefinition } from "./field-values";
 import { admittedBy, parseNoteLink, resolveNoteLink } from "./note-links";
@@ -34,7 +34,7 @@ export const lowered = (model: CollectionModel, code: string) => ["off", "info",
 
 /** The first link that reaches `target`: its name, its path, or a Markdown link. */
 export function linkTo(target: string, reaches: (link: string) => boolean): string | undefined {
-  const name = posix.basename(stem(target));
+  const name = basename(stem(target));
   const encoded = stem(target)
     .split("/")
     .map((segment) => encodeURIComponent(segment).replace(/[()]/gu, (sign) => `%${sign.charCodeAt(0).toString(16).toUpperCase()}`))

@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { NamesOnDisk } from "./names";
+import { type NamesOnDisk, obstacles, sharedPaths } from "./names";
+import { diskFiles } from "./disk-files";
 import { plainData, readArtifact, sameData, type Data } from "./canonical";
 import type { CollectionModel } from "./collection-model";
 import {
@@ -29,11 +30,11 @@ import { isMapping, type FieldDefinition } from "./field-values";
 import { interruption } from "./journal";
 import { MaterializationError } from "./materialization";
 import { admittedBy, extractBodyLinks, resolveNoteLink, type FieldLink, storedLinks } from "./note-links";
-import { formatPaths, namesOnDisk, obstacles, occupied, sharedPaths } from "./names-on-disk";
+import { formatPaths, namesOnDisk, occupied } from "./names-on-disk";
 import { exclusionPatterns, isExcluded } from "./paths";
 import { collectionState } from "./collection-state";
 import { readStableCollection } from "./snapshot";
-import { serializeMarkdown } from "./system";
+import { serializeMarkdown } from "./frontmatter";
 import { prepareStarters, prepareSystem } from "./system-import";
 import {
   checkPlaces,
@@ -142,7 +143,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
   plan.system = system.source;
 
   let lines: [string, string] | undefined;
-  plan.state = collectionState(collectionRoot);
+  plan.state = collectionState(diskFiles(collectionRoot));
   const planned = readStableCollection(
     collectionRoot,
     (stage, info) => {
@@ -580,7 +581,7 @@ function checkStarters(
 ): void {
   const schemas = schemasOf(entries, metadataDirectory);
   // A new file goes into the first of the folders that have this path.
-  const obstacle = obstacles(collectionRoot, (folder) => disk.forms(folder, "folder")[0]!);
+  const obstacle = obstacles(diskFiles(collectionRoot), (folder) => disk.forms(folder, "folder")[0]!);
   for (const { path, note_type: type } of starters) {
     const stop = (reason: string) => unresolved("SCE-44", `The starter note ${path} cannot be created: ${reason}; run without --starters`);
     if (!schemas.has(type)) stop(`the type ${type} is left out`);

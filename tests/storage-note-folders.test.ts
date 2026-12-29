@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { validateCollection } from "../src/folder";
+import { applyEdit } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
 import { storageAccepts } from "../src/automation-rules";
-import { applyEdit, planEdit } from "../src/edits";
+import { planEdit } from "../src/edits";
 import { planRetype } from "../src/retype";
 import { checkStoragePath, resolveStoragePath } from "../src/storage";
 
@@ -75,17 +76,17 @@ test("renaming and archiving keep an optional note folder (NTS-191, ER-12)", () 
     { project: { storage, frontmatter: { done: { type: "checkbox" } } } },
     { "Projects/Launch/Launch (Project).md": { note_type: "project" }, "Projects/Rollout (Project).md": { note_type: "project" } },
   );
-  expect(planEdit(root, schemaDirectory, { path: "Projects/Launch/Launch (Project).md", set: { archived: true } }).moves).toEqual([
+  expect(planEdit(readingOf(root, schemaDirectory), { path: "Projects/Launch/Launch (Project).md", set: { archived: true } }).moves).toEqual([
     { from: "Projects/Launch/Launch (Project).md", to: "Archive/Launch/Launch (Project).md" },
   ]);
-  expect(planEdit(root, schemaDirectory, { path: "Projects/Rollout (Project).md", set: { archived: true } }).moves).toEqual([
+  expect(planEdit(readingOf(root, schemaDirectory), { path: "Projects/Rollout (Project).md", set: { archived: true } }).moves).toEqual([
     { from: "Projects/Rollout (Project).md", to: "Archive/Rollout (Project).md" },
   ]);
 });
 
 test("re-typing keeps a note folder the target makes optional (NTS-191)", () => {
   const root = collection({ area: { storage: required }, project: { storage: optional } }, { "Areas/Health/Health.md": { note_type: "area" } });
-  expect(planRetype(root, schemaDirectory, "Areas/Health/Health.md", "project").targetPath).toBe("Projects/Health/Health (Project).md");
+  expect(planRetype(readingOf(root, schemaDirectory), "Areas/Health/Health.md", "project").targetPath).toBe("Projects/Health/Health (Project).md");
 });
 
 test("automation targeting accepts either placement of an optional note folder", () => {
@@ -109,7 +110,7 @@ describe("note-folder moves (ER-16 to ER-18)", () => {
 
   test("a rename between note folders carries the folder and keeps every link resolving", () => {
     const root = folderCollection();
-    const plan = planEdit(root, schemaDirectory, { path: "Projects/Launch/Launch (Project).md", renameTo: "Projects/Go-live/Go-live (Project).md" });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: "Projects/Launch/Launch (Project).md", renameTo: "Projects/Go-live/Go-live (Project).md" });
     expect(plan.unresolved).toEqual([]);
     expect(plan.moves).toEqual([
       { from: "Projects/Launch/Launch (Project).md", to: "Projects/Go-live/Go-live (Project).md" },
@@ -131,7 +132,7 @@ describe("note-folder moves (ER-16 to ER-18)", () => {
 
   test("a caller can move only the note, and the rest is listed (ER-16, ER-18)", () => {
     const root = folderCollection();
-    const plan = planEdit(root, schemaDirectory, {
+    const plan = planEdit(readingOf(root, schemaDirectory), {
       path: "Projects/Launch/Launch (Project).md",
       renameTo: "Projects/Go-live/Go-live (Project).md",
       onlyNote: true,
@@ -152,17 +153,17 @@ describe("note-folder moves (ER-16 to ER-18)", () => {
       writeFileSync(join(root, path), "x");
     }
     const left = ["Areas/House/Side.md", "Areas/House/img/a.png", "Areas/House/plan.png"];
-    const renamed = planEdit(root, schemaDirectory, { path: "Areas/House/Home.md", renameTo: "Areas/Home/Home.md" });
+    const renamed = planEdit(readingOf(root, schemaDirectory), { path: "Areas/House/Home.md", renameTo: "Areas/Home/Home.md" });
     expect([renamed.unresolved, renamed.leftBehind]).toEqual([[], left]);
-    const edited = planEdit(root, schemaDirectory, { path: "Areas/House/Home.md", set: { place: "Zones" } });
+    const edited = planEdit(readingOf(root, schemaDirectory), { path: "Areas/House/Home.md", set: { place: "Zones" } });
     expect([edited.moves[0]!.to, edited.leftBehind]).toEqual(["Zones/Home/Home.md", left]);
     // The inbox is no folder of one note.
-    expect(planEdit(root, schemaDirectory, { path: "Inbox/Garden.md", renameTo: "Areas/Garden/Garden.md" }).leftBehind).toEqual([]);
+    expect(planEdit(readingOf(root, schemaDirectory), { path: "Inbox/Garden.md", renameTo: "Areas/Garden/Garden.md" }).leftBehind).toEqual([]);
   });
 
   test("leaving the note folder for a flat path lists the files left behind (ER-18)", () => {
     const root = folderCollection(archived);
-    const plan = planEdit(root, schemaDirectory, { path: "Projects/Launch/Launch (Project).md", set: { archived: true } });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: "Projects/Launch/Launch (Project).md", set: { archived: true } });
     expect(plan.moves).toEqual([{ from: "Projects/Launch/Launch (Project).md", to: "Archive/Launch (Project).md" }]);
     expect(plan.leftBehind).toEqual(["Projects/Launch/Board.canvas", "Projects/Launch/Kickoff.md", "Projects/Launch/img/logo.png"]);
   });
@@ -171,7 +172,7 @@ describe("note-folder moves (ER-16 to ER-18)", () => {
     const root = folderCollection();
     mkdirSync(join(root, "Projects/Go-live"));
     writeFileSync(join(root, "Projects/Go-live/Board.canvas"), "{}");
-    const plan = planEdit(root, schemaDirectory, { path: "Projects/Launch/Launch (Project).md", renameTo: "Projects/Go-live/Go-live (Project).md" });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: "Projects/Launch/Launch (Project).md", renameTo: "Projects/Go-live/Go-live (Project).md" });
     expect(plan.unresolved.map((issue) => issue.rule)).toContain("ER-14");
     expect(plan.files).toEqual([]);
     expect(plan.carried).toEqual([]);
@@ -184,7 +185,7 @@ test("a re-typing names the files that stay in the folder that the note leaves (
     { "Areas/House/House.md": { note_type: "area" } },
   );
   writeFileSync(join(root, "Areas/House/Plan.canvas"), "{}");
-  const plan = planRetype(root, schemaDirectory, "Areas/House/House.md", "page");
+  const plan = planRetype(readingOf(root, schemaDirectory), "Areas/House/House.md", "page");
   expect(plan.unresolved).toEqual([]);
   expect(plan).toMatchObject({ targetPath: "Pages/House.md", leftBehind: ["Areas/House/Plan.canvas"] });
 });

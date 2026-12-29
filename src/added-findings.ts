@@ -1,7 +1,8 @@
-import { readCollectionModel, type Reuse } from "./folder";
+import { bytesOf } from "./bytes";
 import type { PlannedFiles } from "./collection-model";
 import type { EditPlan } from "./edits";
-import { logicalPath } from "./names-on-disk";
+import { logicalPath } from "./names";
+import { modelOf, type Reading } from "./reading";
 import type { Severity, ValidationResult } from "./types";
 
 export interface AddedFinding {
@@ -64,9 +65,9 @@ export function findingsAddedByRepair(before: ValidationResult[], after: Validat
 const visible = (results: ValidationResult[]) => results.filter(({ severity }) => severity !== "info");
 
 /** The files of the collection as the plan leaves them, for a model of a change that is not written yet. */
-export function plannedFiles(plan: EditPlan): PlannedFiles {
+export function plannedFiles(plan: Pick<EditPlan, "files" | "removed" | "carried" | "recased">): PlannedFiles {
   return {
-    content: new Map(plan.files.map(({ path, content }) => [path, Buffer.from(content)])),
+    content: new Map(plan.files.map(({ path, content }) => [path, bytesOf(content)])),
     removed: new Set(plan.removed),
     moved: new Map(plan.carried.map(({ from, to }) => [from, to])),
     folders: (plan.recased ?? []).map(({ from, to }) => ({ from, to })),
@@ -78,24 +79,14 @@ export function plannedFiles(plan: EditPlan): PlannedFiles {
  * each one that is left on a field that it sets. Undefined when the plan is not complete,
  * or when the collection cannot be read any more: that never stops a write.
  */
-export function findingsOfEdit(
-  collectionRoot: string,
-  schemaDirectory: string,
-  notePath: string,
-  plan: EditPlan,
-  set: readonly string[] = [],
-  written = false,
-  reuse: Reuse = {},
-): AddedFinding[] | undefined {
+export function findingsOfEdit(reading: Reading, notePath: string, plan: EditPlan, set: readonly string[] = [], written = false): AddedFinding[] | undefined {
   if (plan.unresolved.length || !plan.before) return undefined;
-  const note = notePath && logicalPath(notePath);
+  const note = notePath && logicalPath(notePath, reading);
   const target = new Map(plan.moves.map(({ from, to }) => [from, to]));
   let after: ValidationResult[];
   try {
     const known = written ? undefined : plan.after;
-    after = visible(
-      known ?? readCollectionModel({ collectionRoot, schemaDirectory }, written ? reuse : { ...reuse, planned: plannedFiles(plan) }).report.results,
-    );
+    after = visible(known ?? modelOf(reading, written ? {} : { planned: plannedFiles(plan) }).report.results);
   } catch {
     return undefined;
   }

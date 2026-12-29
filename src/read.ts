@@ -5,7 +5,7 @@ import { InputError } from "./errors";
 import { inJson, withTexts } from "./exact-integers";
 import { present } from "./field-needs";
 import { isMapping } from "./field-values";
-import { normalizedPath, severalFiles } from "./names";
+import { logicalPath, severalFiles } from "./names";
 import { admittedBy, inspectBodyLinks, isNamed, NoteLinkError, notesNamed, resolveNoteLink, storedLinks, type ParsedNoteLink } from "./note-links";
 import { compareUnicodeCodePoints } from "./order";
 import { isImplementedVersion, isSpecificationVersion } from "./specification-lines";
@@ -164,7 +164,7 @@ const LISTED = 20;
 
 /** The note that a caller means: by its path, or else by its id, its name, or an alias (NL-18). Nothing decides between two notes. */
 export function noteOf(model: CollectionModel, given: string): CollectionNote {
-  const path = normalizedPath(given.replaceAll("\\", "/")).replace(/^\//u, "");
+  const path = logicalPath(given, { windows: true }).replace(/^\//u, "");
   for (const candidate of [path, `${path}.md`]) {
     const [found, ...others] = model.documents.filter((document) => document.path === candidate);
     if (others.length) throw new InputError(severalFiles(candidate, others.length + 1));

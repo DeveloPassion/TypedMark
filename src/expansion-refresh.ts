@@ -1,8 +1,8 @@
-import { isDeepStrictEqual } from "node:util";
 import { exactJson, parseJson } from "./exact-reading";
 import { parseBodyRegions } from "./body-regions";
 import type { CollectionModel, ExpansionState } from "./collection-model";
-import { digest } from "./journal";
+import { equalParts } from "./cycles";
+import { digestOfText } from "./digest";
 import { parseNoteLink, resolveNoteLink } from "./note-links";
 
 export interface ExpansionReport {
@@ -85,7 +85,7 @@ export function withRegion(body: string, id: string, text: string): string | und
   const after = parseBodyRegions(next, "expansion");
   const others = (list: typeof regions) => list.filter((other) => idOf(other.descriptor) !== id).map((other) => [other.descriptor, other.region]);
   const own = after.regions.filter(({ descriptor }) => idOf(descriptor) === id).map((other) => other.region);
-  return !after.failures.length && isDeepStrictEqual(others(after.regions), others(regions)) && isDeepStrictEqual(own, eject ? [] : [text]) ? next : undefined;
+  return !after.failures.length && equalParts(others(after.regions), others(regions)) && equalParts(own, eject ? [] : [text]) ? next : undefined;
 }
 
 /** The start marker with its state changed, and the rest of the descriptor as its author wrote it (RHT-107). */
@@ -93,7 +93,7 @@ function materialized(line: string, descriptor: object): string {
   const [start, end] = [line.indexOf("{"), line.lastIndexOf("}") + 1];
   const wanted = { ...descriptor, state: "materialized" };
   const json = line.slice(start, end).replace(/("state"\s*:\s*)"pending"/u, '$1"materialized"');
-  return line.slice(0, start) + (isDeepStrictEqual(parseJson(json), wanted) ? json : exactJson(wanted)) + line.slice(end);
+  return line.slice(0, start) + (equalParts(parseJson(json), wanted) ? json : exactJson(wanted)) + line.slice(end);
 }
 
 /** The note that the link in a `note_field` descriptor reaches. */
@@ -208,7 +208,7 @@ export function refreshExpansions(input: RefreshInput): Refresh {
     for (const state of stale)
       if (!given.has(key(state.path, state.expansion)))
         texts.set(state.path, (texts.get(state.path) ?? new Map<string, string>()).set(state.expansion, state.expected!));
-    const all = digest(Buffer.from(JSON.stringify([...texts].map(([path, own]) => [path, [...own]]))));
+    const all = digestOfText(JSON.stringify([...texts].map(([path, own]) => [path, [...own]])));
     if (seen.has(all)) giveMost("comes back to an earlier text");
     else seen.add(all);
     if (idle > allowed) {

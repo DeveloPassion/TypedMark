@@ -4,9 +4,10 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { type FolderState, MemoryFiles } from "./collection-files";
 import { InputError } from "./errors";
-import { parseMarkdown } from "./frontmatter";
-import { CONFIGURATION, ignoresCase } from "./names-on-disk";
-import { exclusionPatterns, isExcluded, isSubtreeExcluded, isWork } from "./paths";
+import { diskFiles } from "./disk-files";
+import { CONFIGURATION, ignoresCase } from "./names";
+import { isWork } from "./paths";
+import { scopeOf } from "./scope";
 
 export class SnapshotChangedError extends InputError {}
 export interface SnapshotInfo {
@@ -40,7 +41,11 @@ export function stableFiles(root: string, options: SnapshotOptions = {}): Folder
   const captured = capture(root, wanted);
   const print = fingerprint(captured);
   if (fingerprint(capture(root, wanted)) !== print) throw new SnapshotChangedError("The collection changed while its snapshot was being read");
-  const files = () => new MemoryFiles(captured.files, { ignoresCase: captured.folds, folders: captured.includedDirectories });
+  const files = () => {
+    const memory = new MemoryFiles(captured.files, { ignoresCase: captured.folds });
+    for (const folder of captured.includedDirectories) memory.mark(folder, "folder");
+    return memory;
+  };
   return { files, blockedPaths: captured.blockedPaths, fingerprint: print };
 }
 
@@ -74,21 +79,11 @@ function capture(root: string, options: CaptureOptions): Capture {
   const files = new Map<string, Buffer>();
   const blockedPaths = new Set<string>();
   const includedDirectories = new Set<string>();
-  let config: Record<string, unknown> = {};
   const configuration = join(root, "typedmark.md");
-  if (existsSync(configuration) && !lstatSync(configuration).isSymbolicLink()) {
-    const content = readFileSync(configuration);
-    files.set("typedmark.md", content);
-    try {
-      config = parseMarkdown(content).data;
-    } catch {
-      /* The validator reports malformed configuration. */
-    }
-  }
-  const excludes = exclusionPatterns(config.exclude_paths);
-  const metadata = (typeof config.metadata_directory === "string" ? config.metadata_directory : ".typedmark").normalize("NFC");
+  if (existsSync(configuration) && !lstatSync(configuration).isSymbolicLink()) files.set("typedmark.md", readFileSync(configuration));
+  const scope = scopeOf(files.get("typedmark.md"));
   const selections = (options.includePaths ?? []).map((path) => path.normalize("NFC"));
-  const folds = ignoresCase(root);
+  const folds = ignoresCase(diskFiles(root));
   const visit = (directory: string, prefix = "", onlyGoverned = options.artifactsOnly === true) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (!prefix && isWork(entry.name)) continue;
@@ -99,7 +94,7 @@ function capture(root: string, options: CaptureOptions): Capture {
       const logicalPath = path.normalize("NFC");
       const included = selections.some((selected) => logicalPath === selected || logicalPath.startsWith(`${selected}/`));
       const leadsToSelection = selections.some((selected) => selected.startsWith(`${logicalPath}/`));
-      const governed = logicalPath === "typedmark.md" || logicalPath === metadata || logicalPath.startsWith(`${metadata}/`) || included;
+      const governed = scope.governs(path) || included;
       if (onlyGoverned && !governed && !leadsToSelection) continue;
       if (entry.isSymbolicLink() || lstatSync(absolute).isSymbolicLink()) {
         if (governed || leadsToSelection) {
@@ -110,7 +105,7 @@ function capture(root: string, options: CaptureOptions): Capture {
       }
       const neededAncestor = entry.isDirectory() && leadsToSelection;
       if (onlyGoverned && !governed && !neededAncestor) continue;
-      if (!governed && !neededAncestor && (entry.isDirectory() ? isSubtreeExcluded(path, excludes) : isExcluded(path, excludes))) continue;
+      if (!included && !neededAncestor && scope.excludes(path, entry.isDirectory() ? "folder" : "file")) continue;
       if (entry.isDirectory()) {
         const nested = !governed && existsSync(join(absolute, "typedmark.md"));
         if (nested && !neededAncestor) continue;

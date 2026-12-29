@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { parse } from "yaml";
-import { validateCollection } from "../src/folder";
-import { applyRetype, planRetype } from "../src/retype";
+import { applyRetype } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
+import { planRetype } from "../src/retype";
 import { parseMarkdown } from "../src/frontmatter";
 import { locateBodyBlocks } from "../src/markdown-headings";
 
@@ -77,7 +78,7 @@ const block = (body: string) => locateBodyBlocks(body).find((candidate) => candi
 
 test("re-typing carries compatible values and preserves the rest (RT-2..RT-8, RT-13..RT-16)", () => {
   const root = collection({ "Work/Launch.md": task, "Work/Other.md": other });
-  const plan = planRetype(root, schemaDirectory, "Work/Launch.md", "note");
+  const plan = planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "note");
   expect(plan.unresolved).toEqual([]);
   expect(plan).toMatchObject({
     from: "task",
@@ -108,8 +109,8 @@ test("re-typing carries compatible values and preserves the rest (RT-2..RT-8, RT
 
 test("re-typing back restores the preserved entry, so the round trip is semantically lossless (RT-19)", () => {
   const root = collection({ "Work/Launch.md": task, "Work/Other.md": other });
-  applyRetype(root, planRetype(root, schemaDirectory, "Work/Launch.md", "note"));
-  const back = planRetype(root, schemaDirectory, "Work/Launch.md", "task");
+  applyRetype(root, planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "note"));
+  const back = planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "task");
   expect(back.unresolved).toEqual([]);
   expect(back).toMatchObject({ restoredFields: ["priority", "status", "estimate"], restoredSections: ["Checklist"] });
   applyRetype(root, back);
@@ -125,12 +126,12 @@ test("re-typing back restores the preserved entry, so the round trip is semantic
 
 test("a later re-typing appends to the existing block rather than adding a second one (RT-18)", () => {
   const root = collection({ "Work/Launch.md": task, "Work/Other.md": other });
-  applyRetype(root, planRetype(root, schemaDirectory, "Work/Launch.md", "note"));
+  applyRetype(root, planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "note"));
   writeFileSync(
     join(root, ".typedmark/schemas/memo.md"),
     '---\nspecification_version: 0.1.0\ndescription: memo.\nstorage: {folder_pattern: Work, note_name_pattern: "{title}"}\n---\n',
   );
-  const plan = planRetype(root, schemaDirectory, "Work/Launch.md", "memo");
+  const plan = planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "memo");
   applyRetype(root, plan);
   const { body } = read(root, "Work/Launch.md");
   expect(locateBodyBlocks(body).filter((candidate) => candidate.info === "typedmark-preserved")).toHaveLength(1);
@@ -143,17 +144,17 @@ test("unsatisfied requirements are reported and nothing is written (RT-10, RT-11
     join(root, ".typedmark/schemas/contact.md"),
     '---\nspecification_version: 0.1.0\ndescription: contact.\nstorage: {folder_pattern: Work, note_name_pattern: "{title}"}\nfrontmatter:\n  owner: {type: text, nullable: false}\n---\n',
   );
-  const plan = planRetype(root, schemaDirectory, "Work/Launch.md", "contact");
+  const plan = planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "contact");
   expect(plan.content).toBeUndefined();
   expect(plan.unresolved).toContainEqual(expect.objectContaining({ message: expect.stringContaining("owner") }));
   expect(() => applyRetype(root, plan)).toThrow();
   expect(read(root, "Work/Launch.md").data.note_type).toBe("task");
-  expect(planRetype(root, schemaDirectory, "Work/Launch.md", "contact", { values: { owner: "Ana" } }).unresolved).toEqual([]);
+  expect(planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "contact", { values: { owner: "Ana" } }).unresolved).toEqual([]);
 });
 
 test("a folder move rewrites links that reach the note by path (RT-9, RT-12)", () => {
   const root = collection({ "Work/Launch.md": task, "Work/Other.md": other });
-  const plan = planRetype(root, schemaDirectory, "Work/Launch.md", "project", { values: { owner: "Ana" } });
+  const plan = planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "project", { values: { owner: "Ana" } });
   expect(plan).toMatchObject({ targetPath: "Projects/Launch.md", unresolved: [], moves: [{ from: "Work/Launch.md", to: "Projects/Launch.md" }], rewrites: [] });
   applyRetype(root, plan);
   expect(existsSync(join(root, "Work/Launch.md"))).toBe(false);
@@ -163,7 +164,7 @@ test("a folder move rewrites links that reach the note by path (RT-9, RT-12)", (
     "Work/Launch.md": task,
     "Work/Other.md": other.replace("## Summary\n", "## Summary\n\nSee [[Work/Launch]] and [[Launch|it]].\n"),
   });
-  const moved = planRetype(linked, schemaDirectory, "Work/Launch.md", "project", { values: { owner: "Ana" } });
+  const moved = planRetype(readingOf(linked, schemaDirectory), "Work/Launch.md", "project", { values: { owner: "Ana" } });
   expect(moved).toMatchObject({ unresolved: [], rewrites: [{ path: "Work/Other.md", links: 1 }] });
   applyRetype(linked, moved);
   expect(readFileSync(join(linked, "Work/Other.md"), "utf8")).toContain("See [[Projects/Launch]] and [[Launch|it]].");
@@ -176,7 +177,7 @@ frontmatter:
   estimate: {type: text, nullable: true, default_value: null}`;
   try {
     const root = collection({ "Work/Launch.md": task, "Work/Other.md": other.replace("## Summary\n", "## Summary\n\nSee [[Launch#Checklist|the launch]].\n") });
-    const plan = planRetype(root, schemaDirectory, "Work/Launch.md", "meeting");
+    const plan = planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "meeting");
     expect(plan).toMatchObject({ targetPath: "Meetings/Launch (Meeting).md", unresolved: [], rewrites: [{ path: "Work/Other.md", links: 1 }] });
     applyRetype(root, plan);
     expect(readFileSync(join(root, "Work/Other.md"), "utf8")).toContain("See [[Launch (Meeting)#Checklist|the launch]].");
@@ -186,7 +187,7 @@ frontmatter:
     ).toEqual([]);
 
     const taken = collection({ "Work/Launch.md": task, "Meetings/Launch (Meeting).md": "# Taken\n" });
-    const refused = planRetype(taken, schemaDirectory, "Work/Launch.md", "meeting");
+    const refused = planRetype(readingOf(taken, schemaDirectory), "Work/Launch.md", "meeting");
     expect(refused.unresolved).toContainEqual(expect.objectContaining({ rule: "ER-14" }));
     expect(refused.content).toBeUndefined();
     expect(() => applyRetype(taken, refused)).toThrow();
@@ -201,7 +202,7 @@ test("explicit field maps rename carried fields (RT-2)", () => {
     join(root, ".typedmark/schemas/memo.md"),
     '---\nspecification_version: 0.1.0\ndescription: memo.\nstorage: {folder_pattern: Work, note_name_pattern: "{title}"}\nfrontmatter:\n  rank: {type: number, nullable: true, default_value: null}\n---\n',
   );
-  const plan = planRetype(root, schemaDirectory, "Work/Launch.md", "memo", { map: { priority: "rank" } });
+  const plan = planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "memo", { map: { priority: "rank" } });
   expect(plan.carried).toContain("priority -> rank");
   applyRetype(root, plan);
   expect(read(root, "Work/Launch.md").data.rank).toBe(2);
@@ -210,7 +211,7 @@ test("explicit field maps rename carried fields (RT-2)", () => {
 test("the preservation fence outgrows backtick runs in preserved content (RT-17)", () => {
   const fenced = task.replace("- [x] draft `code` and [[Other]]", "````js\nconst x = 1;\n````");
   const root = collection({ "Work/Launch.md": fenced, "Work/Other.md": other });
-  applyRetype(root, planRetype(root, schemaDirectory, "Work/Launch.md", "note"));
+  applyRetype(root, planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "note"));
   const { body } = read(root, "Work/Launch.md");
   expect(body).toContain("`````typedmark-preserved");
   expect(parse(block(body)!.literal!)[0].sections[0].markdown).toBe("````js\nconst x = 1;\n````");
@@ -218,6 +219,6 @@ test("the preservation fence outgrows backtick runs in preserved content (RT-17)
 
 test("refuses unknown notes and missing targets (RT-1)", () => {
   const root = collection({ "Work/Launch.md": task, "Work/Other.md": other });
-  expect(planRetype(root, schemaDirectory, "Work/Missing.md", "note").unresolved).toMatchObject([{ rule: "RT-1" }]);
-  expect(planRetype(root, schemaDirectory, "Work/Launch.md", "nothing").unresolved).toMatchObject([{ rule: "RT-1" }]);
+  expect(planRetype(readingOf(root, schemaDirectory), "Work/Missing.md", "note").unresolved).toMatchObject([{ rule: "RT-1" }]);
+  expect(planRetype(readingOf(root, schemaDirectory), "Work/Launch.md", "nothing").unresolved).toMatchObject([{ rule: "RT-1" }]);
 });

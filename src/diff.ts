@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import type { EditPlan } from "../edits";
-import { InputError } from "../errors";
-import { digest } from "../journal";
-import { namesOnDisk } from "../names-on-disk";
+import { textOf } from "./bytes";
+import type { CollectionFiles } from "./collection-files";
+import { digest } from "./digest";
+import type { EditPlan } from "./edits";
+import { InputError } from "./errors";
+import { namesOf } from "./names";
 
 /** Lines that a write replaces. `line` is the first one in the old text, from 1. */
 export interface Part {
@@ -73,19 +73,19 @@ export function partsOf(before: string, after: string): Part[] {
  * What a plan changes in each file that it writes, the note of the plan first. The parts of the
  * later files are left out when all of them together are too long, and never cut.
  */
-export function diffOf(collectionRoot: string, plan: EditPlan, path: string, limit = DIFF_LIMIT): FileDiff[] {
-  const disk = namesOnDisk(collectionRoot);
+export function diffOf({ files }: { files: CollectionFiles }, plan: EditPlan, path: string, limit = DIFF_LIMIT): FileDiff[] {
+  const names = namesOf(files);
   const origins = new Map(plan.moves.map(({ from, to }) => [to, from]));
-  const files = [...plan.files].sort((left, right) => Number(right.path === path) - Number(left.path === path));
+  const written = [...plan.files].sort((left, right) => Number(right.path === path) - Number(left.path === path));
   let rest = limit;
-  return files.map(({ path, content }) => {
+  return written.map(({ path, content }) => {
     const source = origins.get(path) ?? path;
     const read = plan.read.get(source);
     let old = "";
     if (read !== undefined) {
-      const bytes = readFileSync(join(collectionRoot, disk.of(source)));
+      const bytes = files.read(names.of(source));
       if (digest(bytes) !== read) throw new InputError(`${source} changed while the plan was made; make the plan again`, { rule_id: "ER-14" });
-      old = bytes.toString("utf8");
+      old = textOf(bytes);
     }
     const parts = read === undefined ? [{ line: 1, old: [], new: content.split("\n") }] : partsOf(old, content);
     const lines = { old: 0, new: 0 };

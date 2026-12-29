@@ -1,12 +1,11 @@
 import { mkdir, mkdtemp, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { stringify } from "yaml";
 import { readCollectionModel, validateCollection } from "./folder";
 import { InputError, reasonOf } from "./errors";
 import { exactJson } from "./exact-reading";
 import { getCapabilities } from "./adapter";
-import { parseMarkdown } from "./frontmatter";
+import { parseMarkdown, serializeMarkdown } from "./frontmatter";
 import type { ValidationReport } from "./types";
 import { readStableCollection } from "./snapshot";
 import { prepareSystem } from "./system-import";
@@ -198,12 +197,6 @@ export function checkMigrationReadiness(input: { systemRoot: string; fromVersion
     if (!reasonOf(error)) throw error;
     return { status: "manual_resolution_required", reasons: ["The target system could not be read as a stable, interpretable snapshot."] };
   }
-}
-
-export function serializeMarkdown(frontmatter: Record<string, unknown>, body: string): string {
-  // Keep all content; quoted multiline strings also preserve all-space lines
-  // that the library's block-scalar serializer otherwise drops.
-  return `---\n${stringify(frontmatter, { lineWidth: 0, blockQuote: false })}---\n${body}`;
 }
 
 function safeTarget(root: string, requestedPath: string): string {

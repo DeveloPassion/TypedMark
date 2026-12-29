@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { validateCollection } from "../src/folder";
-import { applyEdit, planEdit, type EditRequest } from "../src/edits";
+import { applyEdit } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
+import { planEdit, type EditRequest } from "../src/edits";
 import { instantiateSystem } from "../src/system";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -70,7 +71,7 @@ function collection(
 }
 const project = (title: string, extra: Data = {}) => ({ note_type: "project", title, ...extra });
 const task = (title: string, extra: Data = {}) => ({ note_type: "task", title, ...extra });
-const plan = (root: string, path: string, set: Data, extra: Partial<EditRequest> = {}) => planEdit(root, schemaDirectory, { path, set, ...extra });
+const plan = (root: string, path: string, set: Data, extra: Partial<EditRequest> = {}) => planEdit(readingOf(root, schemaDirectory), { path, set, ...extra });
 const results = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.map((result) => `${result.code}:${result.path}`);
 function edit(root: string, path: string, set: Data) {
   const planned = plan(root, path, set);

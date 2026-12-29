@@ -38,3 +38,15 @@ export function normalize(path: string): string {
 }
 
 export const join = (...parts: string[]): string => normalize(parts.filter(Boolean).join("/"));
+
+/** The way from one folder to another one, both by their paths from the root. */
+export function relative(from: string, to: string): string {
+  const [source, target] = [from, to].map((path) =>
+    normalize(path)
+      .split("/")
+      .filter((name) => name && name !== "."),
+  );
+  let shared = 0;
+  while (shared < source!.length && source![shared] === target![shared]) shared++;
+  return [...source!.slice(shared).map(() => ".."), ...target!.slice(shared)].join("/");
+}

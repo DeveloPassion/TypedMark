@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { validateCollection } from "../src/folder";
+import { applyEdit, applyRetype, applySuggestions } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
 import { type AddOptions, planAddition } from "../src/add-system";
-import { applyEdit, planEdit, type EditRequest } from "../src/edits";
+import { planEdit, type EditRequest } from "../src/edits";
 import { namesOnDisk } from "../src/names-on-disk";
-import { applyRetype, planRetype } from "../src/retype";
-import { applySuggestions, suggestTypes } from "../src/suggest-types";
+import { planRetype } from "../src/retype";
+import { suggestTypes, planSuggestions } from "../src/suggest-types";
 import { recoverFiles } from "../src/journal";
 import { applyUpdate } from "../src/update";
 import * as release from "./update-fixture";
@@ -61,7 +62,7 @@ const files = (root: string) =>
   Object.fromEntries(Object.entries(snapshot(root)).filter(([path]) => !path.startsWith(".typedmark/") && path !== "typedmark.md"));
 const errors = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.filter(({ severity }) => severity === "error");
 function edit(root: string, request: EditRequest) {
-  const plan = planEdit(root, schemaDirectory, request);
+  const plan = planEdit(readingOf(root, schemaDirectory), request);
   expect(plan.unresolved).toEqual([]);
   applyEdit(root, plan);
   expect(errors(root)).toEqual([]);
@@ -71,7 +72,7 @@ function edit(root: string, request: EditRequest) {
 describe.if(keepsForms)("notes with a decomposed name", () => {
   test("a retype that keeps the path writes the file that is there", () => {
     const root = collection({ [`Work/${CAFE_NFD}.md`]: TASK(CAFE, "Text.\n"), "Work/Other.md": TASK("Other") });
-    const plan = planRetype(root, schemaDirectory, `Work/${CAFE_NFD}.md`, "note");
+    const plan = planRetype(readingOf(root, schemaDirectory), `Work/${CAFE_NFD}.md`, "note");
     expect(plan.unresolved).toEqual([]);
     expect(plan.targetPath).toBe(`Work/${CAFE}.md`);
     applyRetype(root, plan);
@@ -82,7 +83,7 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
 
   test("an error on the re-typed note itself is no error on another note (RT-11)", () => {
     const root = collection({ [`Work/${CAFE_NFD}.md`]: TASK(CAFE) });
-    const plan = planRetype(root, schemaDirectory, `Work/${CAFE}.md`, "strict", { accept: [`Work/${CAFE}.md`] });
+    const plan = planRetype(readingOf(root, schemaDirectory), `Work/${CAFE}.md`, "strict", { accept: [`Work/${CAFE}.md`] });
     expect(plan.unresolved).toHaveLength(1);
     expect(plan.affected).toEqual([]);
     expect(() => applyRetype(root, plan)).toThrow("unresolved");
@@ -93,7 +94,7 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
       [`Work/${CAFE_NFD}.md`]: TASK(CAFE),
       [`Work/${THE_NFD}.md`]: TASK(THE, `See [[Work/${CAFE}]].\n`),
     });
-    const plan = planRetype(root, schemaDirectory, `Work/${CAFE}.md`, "project");
+    const plan = planRetype(readingOf(root, schemaDirectory), `Work/${CAFE}.md`, "project");
     expect(plan.unresolved).toEqual([]);
     applyRetype(root, plan);
     expect(Object.keys(files(root)).sort()).toEqual([`Projects/${CAFE}.md`, `Work/${THE_NFD}.md`].sort());
@@ -114,7 +115,7 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
     expect(plan.moves).toEqual([{ from: `Inbox/${CAFE}.md`, to: `Inbox/${THE}.md` }]);
     expect(files(root)).toEqual({ [`Inbox/${THE}.md`]: "Free.\n" });
     // The other form of the same name is no other path.
-    expect(planEdit(root, schemaDirectory, { path: `Inbox/${THE}.md`, renameTo: `Inbox/${THE_NFD}.md` })).toMatchObject({ moves: [], files: [] });
+    expect(planEdit(readingOf(root, schemaDirectory), { path: `Inbox/${THE}.md`, renameTo: `Inbox/${THE_NFD}.md` })).toMatchObject({ moves: [], files: [] });
   });
 
   test("an edit works beside another such note, and leaves it alone", () => {
@@ -167,13 +168,13 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
 
   test("a target that a folder has in the other form is taken (ER-14)", () => {
     const root = collection({ "Inbox/A.md": "A.\n", [`Other/${CAFE_NFD}.md/x.png`]: "Mine.\n" });
-    const plan = planEdit(root, schemaDirectory, { path: "Inbox/A.md", renameTo: `Other/${CAFE}.md` });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: "Inbox/A.md", renameTo: `Other/${CAFE}.md` });
     expect(plan.unresolved).toEqual([{ rule: "ER-14", message: `Other/${CAFE}.md is taken` }]);
   });
 
   test.if(sep === "\\")("a path with backslashes is the path with slashes", () => {
     const root = collection({ "Inbox/A.md": "A.\n", [`Inbox/${CAFE_NFD}.md`]: "Coffee.\n", [`${ETE_NFD}/${THE}.md`]: "Tea.\n" });
-    expect(planEdit(root, schemaDirectory, { path: "Inbox\\A.md", renameTo: `Inbox\\${CAFE}.md` }).unresolved).toEqual([
+    expect(planEdit(readingOf(root, schemaDirectory), { path: "Inbox\\A.md", renameTo: `Inbox\\${CAFE}.md` }).unresolved).toEqual([
       { rule: "ER-14", message: expect.stringContaining(`would both be at Inbox/${CAFE}.md`) },
     ]);
     edit(root, { path: "Inbox\\A.md", renameTo: `${ETE}\\A.md` });
@@ -183,7 +184,7 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
   test("a target that a file takes after the plan stops the write (ER-14)", () => {
     for (const name of [CAFE, CAFE_NFD]) {
       const root = collection({ "Inbox/A.md": "A.\n" });
-      const plan = planEdit(root, schemaDirectory, { path: "Inbox/A.md", renameTo: `Inbox/${CAFE}.md` });
+      const plan = planEdit(readingOf(root, schemaDirectory), { path: "Inbox/A.md", renameTo: `Inbox/${CAFE}.md` });
       write(root, `Inbox/${name}.md`, "Mine.\n");
       const before = snapshot(root);
       expect(() => applyEdit(root, plan)).toThrow("is taken; nothing was written");
@@ -194,13 +195,15 @@ describe.if(keepsForms)("notes with a decomposed name", () => {
   test("a name in another case is the same name where the disk ignores case", () => {
     const root = collection({ "Inbox/A.md": "A.\n", [`${ETE_NFD}/${CAFE_NFD}.md`]: "Coffee.\n" });
     const ignoresCase = existsSync(join(root, "inbox"));
-    const plan = planEdit(root, schemaDirectory, { path: "Inbox/A.md", renameTo: `${ETE.toLowerCase()}/${CAFE.toLowerCase()}.md` });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: "Inbox/A.md", renameTo: `${ETE.toLowerCase()}/${CAFE.toLowerCase()}.md` });
     expect(plan.unresolved.length > 0).toBe(ignoresCase);
   });
 
   test("a suggested type is stored in the file that is there", () => {
     const root = collection({ [`Work/${CAFE_NFD}.md`]: TASK(CAFE).replace("task", "taks") });
-    expect(applySuggestions(root, schemaDirectory, suggestTypes(root, schemaDirectory)).applied).toEqual([`Work/${CAFE}.md`]);
+    expect(applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestTypes(readingOf(root, schemaDirectory)))).applied).toEqual([
+      `Work/${CAFE}.md`,
+    ]);
     expect(files(root)).toEqual({ [`Work/${CAFE_NFD}.md`]: TASK(CAFE) });
   });
 });
@@ -216,24 +219,24 @@ describe.if(keepsForms)("one name in both forms", () => {
       { path: `Work/${CAFE}.md`, set: { title: "Next" } },
       { path: "Work/Other.md", set: { title: "Next" } },
     ]) {
-      const plan = planEdit(root, schemaDirectory, request);
+      const plan = planEdit(readingOf(root, schemaDirectory), request);
       expect(plan.unresolved).toEqual([issue]);
       expect(plan.files).toEqual([]);
       expect(() => applyEdit(root, plan)).toThrow("ER-14");
     }
     for (const path of [`Work/${CAFE}.md`, "Work/Other.md"]) {
-      const plan = planRetype(root, schemaDirectory, path, "note");
+      const plan = planRetype(readingOf(root, schemaDirectory), path, "note");
       expect(plan.unresolved).toEqual([issue]);
       expect(() => applyRetype(root, plan)).toThrow("unresolved");
     }
     const suggestions = [{ path: `Work/${CAFE}.md`, confidence: "high" as const, candidates: [{ type: "note", score: 1, reasons: [] }] }];
-    expect(applySuggestions(root, schemaDirectory, suggestions).applied).toEqual([]);
+    expect(applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestions)).applied).toEqual([]);
     expect(snapshot(root)).toEqual(before);
   });
 
   test("a second form that appears after the plan stops the write", () => {
     const root = collection({ [`Work/${CAFE_NFD}.md`]: TASK(CAFE), "Work/Other.md": TASK("Other") });
-    const plan = planEdit(root, schemaDirectory, { path: `Work/${CAFE}.md`, set: { title: "Next" } });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: `Work/${CAFE}.md`, set: { title: "Next" } });
     write(root, `Work/${CAFE}.md`, TASK(CAFE));
     const before = snapshot(root);
     expect(() => applyEdit(root, plan)).toThrow("2 files");

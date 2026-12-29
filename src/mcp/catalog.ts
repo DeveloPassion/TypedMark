@@ -5,18 +5,23 @@ import { join } from "node:path";
 import { getCapabilities } from "../adapter";
 import { findingsOfEdit } from "../added-findings";
 import type { CollectionModel } from "../collection-model";
-import { applyCreate, planCreate } from "../create";
-import { applyEdit, planEdit, type EditPlan, type EditRequest } from "../edits";
+import { planCreate } from "../create";
+import { diffOf } from "../diff";
+import { diskFiles } from "../disk-files";
+import { planEdit, type EditPlan, type EditRequest } from "../edits";
 import { exportEffectiveSchema } from "../effective-schema";
 import { InputError, reasonOf } from "../errors";
-import { sharedNotes } from "../names-on-disk";
+import { readingOf } from "../folder";
+import { applyCreate, applyEdit, applyRepair, applyRetype } from "../folder-writes";
+import { sharedNotes } from "../names";
 import type { OpenCollection } from "../open-collection";
 import { viewAnswer } from "../present";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "../read";
-import { applyRepair, planRepair } from "../repair";
-import { applyRetype, planRetype } from "../retype";
+import type { Reading } from "../reading";
+import { planRepair } from "../repair";
+import { planRetype } from "../retype";
 import { SnapshotChangedError, stableFiles } from "../snapshot";
 import { followsLine02 } from "../specification-lines";
 import { suggestTypes } from "../suggest-types";
@@ -24,7 +29,6 @@ import { reportTranslations } from "../translation-report";
 import { LANGUAGE_TAG } from "../translations";
 import { interruption } from "../work-folder";
 import { signatureOf, type Signature } from "./arguments";
-import { diffOf } from "./diff";
 
 /*
  * The one list of operations. The tool `search`, the functions in the sandbox, and the table in
@@ -114,6 +118,12 @@ export class Session {
     return (this.#model ??= open.load(stableFiles(collectionRoot)).model());
   }
 
+  /** The collection for a planner, as it is on the disk now. */
+  reading(): Reading {
+    const { collectionRoot, schemaDirectory, open } = this.collection;
+    return readingOf(collectionRoot, schemaDirectory, open.reuse);
+  }
+
   /**
    * A write that runs, or that a stopped process left, makes the collection a mix of two states.
    * Its files can be read, so an operation answers, and the caller gets this with the answer.
@@ -134,7 +144,7 @@ export class Session {
     const { path, edit, write } = plan;
     if (answer.unresolved.length || !edit) return { ...answer, written: false };
     // The text of a new note is in the answer already.
-    const diff = diffOf(this.collection.collectionRoot, edit, path).filter((file) => operation !== "create" || file.path !== path);
+    const diff = diffOf({ files: diskFiles(this.collection.collectionRoot) }, edit, path).filter((file) => operation !== "create" || file.path !== path);
     const preview = { ...answer, diff, written: false };
     return this.collection.writes ? { ...preview, plan: this.plans.keep({ operation, path, edit, write }) } : { ...preview, notice: READ_ONLY };
   }
@@ -169,9 +179,10 @@ const slashed = (paths: string[] = []) => paths.map(slash);
 
 /** The plan of an edit or a rename, with the same data as the CLI prints. */
 function edited(session: Session, operation: string, request: EditRequest, fields: string[]): Answer {
-  const { collectionRoot, schemaDirectory, open } = session.collection;
-  const plan = planEdit(collectionRoot, schemaDirectory, request, open.reuse);
-  const findings = findingsOfEdit(collectionRoot, schemaDirectory, request.path, plan, fields, false, open.reuse);
+  const { collectionRoot } = session.collection;
+  const reading = session.reading();
+  const plan = planEdit(reading, request);
+  const findings = findingsOfEdit(reading, request.path, plan, fields);
   const { files, read, state, before, after, ...summary } = plan;
   const path = plan.moves[0]?.to ?? request.path;
   return session.planned(operation, { ...summary, ...(findings ? { findings } : {}) }, { path, edit: plan, write: () => applyEdit(collectionRoot, plan) });
@@ -454,7 +465,7 @@ ${REASONS}`,
   candidates: Array<{ type: string; score: number; reasons: string[] }>;
 }`,
     example: 'return typedmark.suggestTypes().filter(({ confidence }) => confidence !== "low").map(({ path, candidates }) => [path, candidates[0].type]);',
-    run: ({ collection }) => suggestTypes(collection.collectionRoot, collection.schemaDirectory, collection.open.reuse),
+    run: (session) => suggestTypes(session.reading()),
   },
   {
     name: "create",
@@ -479,8 +490,8 @@ interface CreatePlan extends Partial<Changes>, Plan {
     example: `${SAMPLE}const plan = typedmark.create("task", { values: { title: "Write the report", status: "open" } });
 return { path: plan.path, needs: plan.needs, unresolved: plan.unresolved, plan: plan.plan };`,
     run: (session, { type, values, name }) => {
-      const { collectionRoot, schemaDirectory } = session.collection;
-      const plan = planCreate(collectionRoot, schemaDirectory, { noteType: type, values, name }, session.collection.open.reuse);
+      const { collectionRoot } = session.collection;
+      const plan = planCreate(session.reading(), { noteType: type, values, name });
       const { edit, findings, unresolved, ...summary } = plan;
       const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind } = edit ?? {};
       const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind };
@@ -561,10 +572,10 @@ interface RetypePlan extends Plan {
     example: `${SAMPLE}const plan = typedmark.retype("Tasks/Call Ana.md", "project");
 return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolved: plan.unresolved, plan: plan.plan };`,
     run: (session, { path, to, map, values, accept }) => {
-      const { collectionRoot, schemaDirectory } = session.collection;
-      // This planner looks at the file before it knows whether the path is a note, and `..` could leave the collection.
+      const { collectionRoot } = session.collection;
+      // Such a path is a wrong call, and no note that is missing.
       if (/\0|(?:^|[\\/])\.\.(?:[\\/]|$)/u.test(path)) throw new InputError(`${JSON.stringify(path)} is no path of a note in the collection`);
-      const plan = planRetype(collectionRoot, schemaDirectory, path, to, { map, values, accept: slashed(accept) }, session.collection.open.reuse);
+      const plan = planRetype(session.reading(), path, to, { map, values, accept: slashed(accept) });
       const { content, edit, ...summary } = plan;
       return session.planned("retype", summary, { path: plan.targetPath, edit, write: () => applyRetype(collectionRoot, plan) });
     },
@@ -593,10 +604,11 @@ interface RepairPlan extends EditPlan { // without a fix to do, diff is absent, 
     example: `const { repairs, skipped, unresolved, plan } = typedmark.repair({ rules: ["MN-128"] });
 return { count: repairs.length, first: repairs.slice(0, 10), skipped, unresolved, plan };`,
     run: (session, { note, type, rules, skip }) => {
-      const { collectionRoot, schemaDirectory, open } = session.collection;
-      const plan = planRepair(collectionRoot, schemaDirectory, { note, type, rules, skip: slashed(skip) }, open.reuse);
+      const { collectionRoot } = session.collection;
+      const reading = session.reading();
+      const plan = planRepair(reading, { note, type, rules, skip: slashed(skip) });
       const { edit, ...fixes } = plan;
-      const findings = findingsOfEdit(collectionRoot, schemaDirectory, "", edit, [], false, open.reuse);
+      const findings = findingsOfEdit(reading, "", edit);
       const { files, read, state, before, after, ...summary } = edit;
       const answer = { ...fixes, ...summary, ...(findings ? { findings } : {}) };
       // Without a file there is nothing to apply.

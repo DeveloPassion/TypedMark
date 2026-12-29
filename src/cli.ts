@@ -1,5 +1,6 @@
 import { viewInFolder } from "./folder-view";
-import { reusing, validatedModel } from "./folder";
+import { readingOf, validatedModel } from "./folder";
+import { applyCreate, applyEdit, applyRepair, applyRetype, applySuggestions } from "./folder-writes";
 import { exactJson } from "./exact-reading";
 import { withoutCycles } from "./cycles";
 import { resolve } from "node:path";
@@ -8,23 +9,23 @@ import { parseCall, usage, UsageError, type Call } from "./cli-options";
 import { getCapabilities, runConformanceVector } from "./adapter";
 import { checkMigrationReadiness, instantiateSystem } from "./system";
 import { composeSystems, CompositionError } from "./compose";
-import { sharedNotes } from "./names-on-disk";
+import { sharedNotes } from "./names";
 import { followsLine02, isImplementedVersion } from "./specification-lines";
 import { queryCollection } from "./query";
 import { readJson } from "./utf8";
 import { InputError, messageOf, reasonOf } from "./errors";
-import { applyRetype, planRetype } from "./retype";
-import { applyCreate, planCreate } from "./create";
-import { applyEdit, planEdit } from "./edits";
+import { planRetype } from "./retype";
+import { planCreate } from "./create";
+import { planEdit } from "./edits";
 import { itemDefinition, type GivenItems } from "./list-items";
-import { applyRepair, planRepair } from "./repair";
+import { planRepair } from "./repair";
 import { interruption, recoverFiles } from "./journal";
 import { applyUpdate, planUpdate } from "./update";
 import { applyUpgrade, planUpgrade } from "./upgrade";
 import { planAddition } from "./add-system";
 import { applyAdoption, planAdoption } from "./adopt";
 import { findingsOfEdit } from "./added-findings";
-import { applySuggestions, suggestTypes } from "./suggest-types";
+import { planSuggestions, suggestTypes } from "./suggest-types";
 import { exportCollectionEffectiveSchema } from "./effective-schema";
 import { renderPresentation, viewAnswer } from "./present";
 import { reportTranslations } from "./translation-report";
@@ -208,8 +209,9 @@ async function main(): Promise<void> {
     console.log(exactJson(withoutCycles(exportCollectionEffectiveSchema({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }, first)), 2));
   } else if (command === "suggest-types") {
     // Advice only (#119); --write stores note_type for high-confidence suggestions that then validate.
-    const suggestions = suggestTypes(collectionAt(target), schemas());
-    const written = has("--write") ? applySuggestions(resolve(target), schemas(), suggestions) : { applied: [] };
+    const reading = readingOf(collectionAt(target), schemas());
+    const suggestions = suggestTypes(reading);
+    const written = has("--write") ? applySuggestions(resolve(target), planSuggestions(reading, suggestions)) : { applied: [] };
     console.log(json({ suggestions, ...written }));
   } else if (command === "view") {
     // Read-only: evaluates and arranges one saved view, as text or as the JSON presentation.
@@ -228,7 +230,11 @@ async function main(): Promise<void> {
       if (Object.hasOwn(map, source)) fail(`--map gives ${source} twice`);
       map[source] = field;
     }
-    const plan = planRetype(collectionAt(target), schemas(), first, needed("--to"), { map, values: valuesByType("--set"), accept: paths("--accept") });
+    const plan = planRetype(readingOf(collectionAt(target), schemas()), first, needed("--to"), {
+      map,
+      values: valuesByType("--set"),
+      accept: paths("--accept"),
+    });
     const { content, edit, ...summary } = plan;
     // A note that has all that its type asks for is no change.
     const write = has("--write") && !plan.unresolved.length && plan.edit!.files.length > 0;
@@ -237,7 +243,7 @@ async function main(): Promise<void> {
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "create") {
     // Dry run unless --write. `needs` says what to give in the next call (ER-34).
-    const plan = planCreate(collectionAt(target), schemas(), { noteType: first, values: valuesByType("--set"), name: option("--name") });
+    const plan = planCreate(readingOf(collectionAt(target), schemas()), { noteType: first, values: valuesByType("--set"), name: option("--name") });
     const write = has("--write") && !plan.unresolved.length;
     if (write) applyCreate(resolve(target), plan);
     const { edit, findings, unresolved, ...summary } = plan;
@@ -252,36 +258,32 @@ async function main(): Promise<void> {
       const { values, unclear } = given(fields, only);
       return { values: { ...values, ...unset }, unclear };
     };
-    const [root, directory] = [collectionAt(target), schemas()];
-    const kept = reusing(directory);
+    const reading = readingOf(collectionAt(target), schemas());
     const [add, remove] = [itemsByType("--add"), itemsByType("--remove")];
     const items: GivenItems = (fields, only) => ({ add: add(fields, only), remove: remove(fields, only) });
     const changesItems = all("--add").length + all("--remove").length > 0;
-    const plan = planEdit(root, directory, { path: first, set, ...(changesItems ? { items } : {}), renameTo: second, onlyNote: has("--only-note") }, kept);
+    const plan = planEdit(reading, { path: first, set, ...(changesItems ? { items } : {}), renameTo: second, onlyNote: has("--only-note") });
     const write = has("--write") && !plan.unresolved.length;
     if (write) applyEdit(resolve(target), plan);
     // What the change makes worse. It does not stop the write: a repair can need several edits.
     const findings = findingsOfEdit(
-      resolve(target),
-      resolve(needed("--schemas")),
+      reading,
       first,
       plan,
       [...all("--unset"), ...["--set", "--add", "--remove"].flatMap((name) => pairs(name).map(([field]) => field))],
       write,
-      kept,
     );
     const { files, read, state, before, after, ...summary } = plan;
     console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "repair") {
     // Dry run unless --write. It applies the fixes that validate shows, all in one write (CR-113).
-    const [root, directory] = [collectionAt(target), schemas()];
-    const kept = reusing(directory);
-    const plan = planRepair(root, directory, { note: option("--note"), type: option("--type"), rules: all("--rule"), skip: paths("--skip") }, kept);
+    const reading = readingOf(collectionAt(target), schemas());
+    const plan = planRepair(reading, { note: option("--note"), type: option("--type"), rules: all("--rule"), skip: paths("--skip") });
     const { edit, ...fixes } = plan;
     const write = has("--write") && !edit.unresolved.length && edit.files.length > 0;
     if (write) applyRepair(resolve(target), plan);
-    const findings = findingsOfEdit(root, directory, "", edit, [], false, kept);
+    const findings = findingsOfEdit(reading, "", edit);
     const { files, read, state, before, after, ...summary } = edit;
     console.log(json({ ...fixes, ...summary, ...(findings ? { findings } : {}), written: write }));
     process.exitCode = edit.unresolved.length ? 1 : 0;

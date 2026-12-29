@@ -2,10 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { applyEdit } from "../src/folder-writes";
 import { viewInFolder } from "../src/folder-view";
-import { validateCollection } from "../src/folder";
+import { validateCollection, readingOf } from "../src/folder";
 import { findingsOfEdit } from "../src/added-findings";
-import { applyEdit, planEdit, type EditRequest } from "../src/edits";
+import { planEdit, type EditRequest } from "../src/edits";
 import { validateFieldValue } from "../src/field-values";
 import { renderPresentation } from "../src/present";
 import { schemaDirectory } from "./update-fixture";
@@ -161,9 +162,9 @@ test("the preview of a change has the findings of the written change", () => {
   ];
   for (const [request, expected] of cases) {
     const root = collection(files);
-    const plan = planEdit(root, schemaDirectory, request);
+    const plan = planEdit(readingOf(root, schemaDirectory), request);
     expect(plan.unresolved).toEqual([]);
-    const found = (written: boolean) => findingsOfEdit(root, schemaDirectory, request.path, plan, Object.keys(request.set ?? {}), written);
+    const found = (written: boolean) => findingsOfEdit(readingOf(root, schemaDirectory), request.path, plan, Object.keys(request.set ?? {}), written);
     const preview = found(false);
     applyEdit(root, plan);
     expect(found(true)).toEqual(preview);

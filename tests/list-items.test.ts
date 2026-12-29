@@ -2,8 +2,9 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { schemasIn } from "../src/folder";
-import { applyEdit, planEdit, type EditRequest } from "../src/edits";
+import { applyEdit } from "../src/folder-writes";
+import { schemasIn, readingOf } from "../src/folder";
+import { planEdit, type EditRequest } from "../src/edits";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const registry = schemasIn(schemaDirectory);
@@ -35,7 +36,8 @@ function put(path: string, text: string) {
 }
 const NOTE = "Meetings/Kickoff.md";
 const text = (path = NOTE) => readFileSync(join(root, path), "utf8");
-const plan = (items: EditRequest["items"], more: Partial<EditRequest> = {}) => planEdit(root, schemaDirectory, { path: NOTE, items, ...more }, { registry });
+const plan = (items: EditRequest["items"], more: Partial<EditRequest> = {}) =>
+  planEdit(readingOf(root, schemaDirectory, { registry }), { path: NOTE, items, ...more });
 /** Write the plan, and give the frontmatter lines of the note. */
 function done(items: EditRequest["items"], more: Partial<EditRequest> = {}, path = NOTE): string[] {
   const edit = plan(items, more);

@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { stringify } from "yaml";
-import { validateCollection } from "../src/folder";
+import { applyEdit } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
 import { parseBodyRegions } from "../src/body-regions";
 import { sameData } from "../src/canonical";
 import { planCreate } from "../src/create";
 import { equalValues, holdsItself, INSIDE_ITSELF, withoutCycles } from "../src/cycles";
-import { applyEdit, planEdit } from "../src/edits";
+import { planEdit } from "../src/edits";
 import { reasonOf } from "../src/errors";
 import { parseValue } from "../src/exact-integers";
 import { MAX_BLOCKS, MAX_COLLECTIONS, deepJson, deepYaml, refuseDeepBody } from "../src/nesting";
@@ -99,12 +100,12 @@ const LOOP = "o: &r {self: *r,   n: 1} # kept\n";
 test("a change beside a value that holds itself keeps its text", () => {
   for (const frontmatter of [LOOP, "a: &r\n  - *r\n  - x\n", "zz: &r {self: *r}\n"]) {
     const root = collection({ "N/A.md": note("A", `${frontmatter}t: old\n`, "[[B]]\n") });
-    const plan = planEdit(root, schemaDirectory, { path: "N/A.md", set: { t: "new" } });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: "N/A.md", set: { t: "new" } });
     expect(messages(plan)).toEqual([]);
     applyEdit(root, plan);
     expect(content(root, "N/A.md")).toBe(note("A", `${frontmatter}t: new\n`, "[[B]]\n"));
     // The body of the note follows a rename of another note, and the frontmatter stays.
-    const rename = planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" });
+    const rename = planEdit(readingOf(root, schemaDirectory), { path: "N/B.md", renameTo: "N/C.md" });
     expect(messages(rename)).toEqual([]);
     applyEdit(root, rename);
     expect(content(root, "N/A.md")).toBe(note("A", `${frontmatter}t: new\n`, "[[C]]\n"));
@@ -114,7 +115,7 @@ test("a change beside a value that holds itself keeps its text", () => {
 test("a value that holds itself can be replaced and removed", () => {
   for (const request of [{ set: { o: 1 } }, { set: { o: undefined } }]) {
     const root = collection({ "N/A.md": note("A", LOOP) });
-    const plan = planEdit(root, schemaDirectory, { path: "N/A.md", ...request });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: "N/A.md", ...request });
     expect(messages(plan)).toEqual([]);
     applyEdit(root, plan);
     expect(content(root, "N/A.md")).not.toContain("self");
@@ -124,7 +125,7 @@ test("a value that holds itself can be replaced and removed", () => {
 test("a set and an ordered map that hold themselves keep their text too", () => {
   for (const frontmatter of ["o: &r !!set {? a, ? *r}\n", "o: &r !!omap [a: *r]\n", "o: {b: &r !!set {? *r}}\n"]) {
     const root = collection({ "N/A.md": note("A", `${frontmatter}t: old\n`) });
-    const plan = planEdit(root, schemaDirectory, { path: "N/A.md", set: { t: "new" } });
+    const plan = planEdit(readingOf(root, schemaDirectory), { path: "N/A.md", set: { t: "new" } });
     expect(messages(plan)).toEqual([]);
     applyEdit(root, plan);
     expect(content(root, "N/A.md")).toBe(note("A", `${frontmatter}t: new\n`));
@@ -143,28 +144,28 @@ test("a set and an ordered map that hold themselves keep their text too", () => 
 
 test("a link in a value that holds itself cannot be written again, and the plan says it", () => {
   const root = collection({ "N/A.md": note("A", 'a: &r [*r, "[[B]]"]\n') });
-  const plan = planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "N/B.md", renameTo: "N/C.md" });
   expect(plan.unresolved).toEqual([{ rule: "ER-10", message: expect.stringMatching(/^N\/A\.md: a link in a must change, .* holds itself$/u) }]);
 });
 
 test("a retype writes the frontmatter again, so it refuses such a value in that note only", () => {
   const root = collection({ "N/A.md": note("A", LOOP) });
-  expect(planRetype(root, schemaDirectory, "N/A.md", "two").unresolved).toEqual([
+  expect(planRetype(readingOf(root, schemaDirectory), "N/A.md", "two").unresolved).toEqual([
     { rule: "RT-3", message: "The frontmatter must be written again, and this tool cannot write o, because its value holds itself" },
   ]);
-  expect(messages(planRetype(root, schemaDirectory, "N/B.md", "two"))).toEqual([]);
+  expect(messages(planRetype(readingOf(root, schemaDirectory), "N/B.md", "two"))).toEqual([]);
 });
 
 test("a given value that holds itself is refused, and so is a template with one", () => {
   expect(reason(() => parseValue("&r {self: *r}")).message).toBe("the value holds itself, and this tool cannot write that");
   const root = collection({ "N/A.md": note("A", LOOP) });
   const refused = ["o: the value holds itself, and this tool cannot write that"];
-  expect(messages(planEdit(root, schemaDirectory, { path: "N/B.md", set: { o: selfHolding() } }))).toEqual(refused);
-  expect(messages(planCreate(root, schemaDirectory, { noteType: "one", values: { title: "C", o: selfHolding() } }))).toEqual(refused);
-  expect(messages(planCreate(root, schemaDirectory, { noteType: "one", values: { title: "C" } }))).toEqual([]);
+  expect(messages(planEdit(readingOf(root, schemaDirectory), { path: "N/B.md", set: { o: selfHolding() } }))).toEqual(refused);
+  expect(messages(planCreate(readingOf(root, schemaDirectory), { noteType: "one", values: { title: "C", o: selfHolding() } }))).toEqual(refused);
+  expect(messages(planCreate(readingOf(root, schemaDirectory), { noteType: "one", values: { title: "C" } }))).toEqual([]);
   mkdirSync(join(root, ".typedmark/templates"));
   writeFileSync(join(root, ".typedmark/templates/one.md"), `---\ntitle: ""\n${LOOP}---\n`);
-  expect(messages(planCreate(root, schemaDirectory, { noteType: "one", values: { title: "C" } }))[0]).toContain("gives o a value that holds itself");
+  expect(messages(planCreate(readingOf(root, schemaDirectory), { noteType: "one", values: { title: "C" } }))[0]).toContain("gives o a value that holds itself");
 });
 
 test("a default that holds itself needs a value", () => {
@@ -177,7 +178,7 @@ test("a default that holds itself needs a value", () => {
     const root = collection({});
     const schema = join(root, ".typedmark/schemas/one.md");
     writeFileSync(schema, readFileSync(schema, "utf8").replace(/^  o: &a1\n(?: {4}.*\n)+ {2}a: \*a1$/mu, `  o: ${definition}`));
-    const create = (values: Record<string, unknown>) => planCreate(root, schemaDirectory, { noteType: "one", values: { title: "C", ...values } });
+    const create = (values: Record<string, unknown>) => planCreate(readingOf(root, schemaDirectory), { noteType: "one", values: { title: "C", ...values } });
     expect(create(given).unresolved).toEqual([{ rule: "ER-28", message }]);
     expect(messages(create({ o: null }))).toEqual([]);
   }
@@ -241,7 +242,7 @@ test("each command names the note whose body is too deep, on one line", () => {
   for (const text of [note("A", "", quotes(15_000) + MARKER), `---\na: [\n---\n${quotes(15_000)}${MARKER}`]) {
     const root = collection({ "N/A.md": text });
     expect(reason(() => validateCollection({ collectionRoot: root, schemaDirectory }))).toEqual(expected);
-    expect(reason(() => planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" }))).toEqual(expected);
+    expect(reason(() => planEdit(readingOf(root, schemaDirectory), { path: "N/B.md", renameTo: "N/C.md" }))).toEqual(expected);
     expect(reason(() => planUpgrade(root, schemaDirectory))).toEqual(expected);
     const { exitCode, stdout, stderr } = cli("read", root, "B");
     expect([exitCode, stdout, stderr]).toEqual([1, "", `${JSON.stringify(expected)}\n`]);
@@ -256,8 +257,8 @@ test("a line of many quote signs as a decoration stops no command", () => {
   const { evaluation, results } = JSON.parse(stdout);
   expect([exitCode, stderr, evaluation]).toEqual([1, "", "complete"]);
   expect(results).toMatchObject([{ path: "N/A.md", code: "invalid_expansion" }]);
-  applyEdit(root, planEdit(root, schemaDirectory, { path: "N/A.md", set: { t: "new" } }));
-  applyEdit(root, planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" }));
+  applyEdit(root, planEdit(readingOf(root, schemaDirectory), { path: "N/A.md", set: { t: "new" } }));
+  applyEdit(root, planEdit(readingOf(root, schemaDirectory), { path: "N/B.md", renameTo: "N/C.md" }));
   expect(content(root, "N/A.md")).toBe(note("A", "t: new\n", `[[C]]\n\n${line}\n${line}[[C]]\n${MARKER}`));
 });
 
@@ -271,16 +272,16 @@ test("a body that only the parser of the markers reads as deep is refused too", 
   }
   const expected = (path: string) => ({ message: expect.stringContaining(`${path} cannot be read: its body has more than`), paths: [path] });
   const root = collection({ "N/A.md": note("A", "", texts[0] + MARKER) });
-  expect(reason(() => planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" }))).toEqual(expected("N/A.md"));
+  expect(reason(() => planEdit(readingOf(root, schemaDirectory), { path: "N/B.md", renameTo: "N/C.md" }))).toEqual(expected("N/A.md"));
   const template = ".typedmark/templates/one.md";
   const templated = collection({ [template]: `---\ntitle: ""\n---\n${texts[1]}${MARKER}` });
   expect(reason(() => validateCollection({ collectionRoot: templated, schemaDirectory }))).toEqual(expected(template));
-  expect(reason(() => planCreate(templated, schemaDirectory, { noteType: "one", values: { title: "C" } }))).toEqual(expected(template));
+  expect(reason(() => planCreate(readingOf(templated, schemaDirectory), { noteType: "one", values: { title: "C" } }))).toEqual(expected(template));
 });
 
 test("a body with as many levels as are allowed is read in full", () => {
   const root = collection({ "N/A.md": note("A", "", quotes(MAX_BLOCKS)) });
-  const plan = planEdit(root, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "N/B.md", renameTo: "N/C.md" });
   applyEdit(root, plan);
   expect(content(root, "N/A.md")).toBe(note("A", "", quotes(MAX_BLOCKS).replace("B", "C")));
 });
@@ -310,7 +311,7 @@ test("frontmatter can have so many mappings and lists inside each other, and no 
   expect(validateCollection({ collectionRoot: allowed, schemaDirectory }).results).toEqual([]);
   expect(validateCollection({ collectionRoot: deep, schemaDirectory }).results).toMatchObject([{ path: "N/A.md", rule_id: "MN-118", message: why }]);
   // Another note can change, and the link in the body of this one follows.
-  const plan = planEdit(deep, schemaDirectory, { path: "N/B.md", renameTo: "N/C.md" });
+  const plan = planEdit(readingOf(deep, schemaDirectory), { path: "N/B.md", renameTo: "N/C.md" });
   expect([messages(plan), plan.rewrites.map(({ path }) => path)]).toEqual([[], ["N/A.md"]]);
 });
 

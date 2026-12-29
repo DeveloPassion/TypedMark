@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { readCollectionModel, validateCollection } from "../src/folder";
+import { applyEdit, applyRetype } from "../src/folder-writes";
+import { readCollectionModel, validateCollection, readingOf } from "../src/folder";
 import { planAddition } from "../src/add-system";
-import { applyEdit, editFrontmatter, planEdit } from "../src/edits";
-import { applyRetype, planRetype } from "../src/retype";
+import { editFrontmatter, planEdit } from "../src/edits";
+import { planRetype } from "../src/retype";
 import { instantiateSystem } from "../src/system";
 import { viewTree } from "../src/tree-views";
 
@@ -50,7 +51,7 @@ const findings = (root: string) => validateCollection({ collectionRoot: root, sc
 
 test("notes stored beside a note follow it when it gets a new path (ER-13)", () => {
   const root = collection(TYPES, { ...A, ...T, "Notes/A.md": { note_type: "note", title: "A" } });
-  const plan = planEdit(root, schemaDirectory, { path: "Projects/A.md", renameTo: "Projects/Z.md" });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "Projects/A.md", renameTo: "Projects/Z.md" });
   expect(plan.moves).toEqual([
     { from: "Projects/A.md", to: "Projects/Z.md" },
     { from: "Projects/A/T.md", to: "Projects/Z/T.md" },
@@ -61,15 +62,15 @@ test("notes stored beside a note follow it when it gets a new path (ER-13)", () 
 
 test("notes stored beside a note follow it when it gets a new type (RT-9, ER-13)", () => {
   const root = collection({ ...TYPES, task: beside(["project", "area"]) }, { ...A, ...T });
-  applyRetype(root, planRetype(root, schemaDirectory, "Projects/A.md", "area"));
+  applyRetype(root, planRetype(readingOf(root, schemaDirectory), "Projects/A.md", "area"));
   expect(findings(root)).toEqual([]);
 });
 
 test("a retype does not send a link to another note (ER-10, FDR-163)", () => {
   const root = collection({ ...TYPES, step: beside(["area"]) }, { ...A, ...T, "Areas/A.md": { note_type: "area", title: "A" } });
-  expect(planRetype(root, schemaDirectory, "Projects/A/T.md", "step").unresolved.map((issue) => issue.rule)).toEqual(["ER-10"]);
+  expect(planRetype(readingOf(root, schemaDirectory), "Projects/A/T.md", "step").unresolved.map((issue) => issue.rule)).toEqual(["ER-10"]);
   // Another value is an answer to the question.
-  const plan = planRetype(root, schemaDirectory, "Projects/A/T.md", "step", { values: { parent: "[[Areas/A]]" } });
+  const plan = planRetype(readingOf(root, schemaDirectory), "Projects/A/T.md", "step", { values: { parent: "[[Areas/A]]" } });
   expect(plan).toMatchObject({ unresolved: [], targetPath: "Areas/A/T.md" });
 });
 

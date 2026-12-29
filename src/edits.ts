@@ -1,9 +1,10 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, posix, resolve, sep } from "node:path";
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
-import { type NamesOnDisk, severalFiles } from "./names";
-import { readCollectionModel, reusing, type Reuse } from "./folder";
-import { InputError, messageOf } from "./errors";
+import { bytesOf, sameBytes, textOf } from "./bytes";
+import type { CollectionFiles } from "./collection-files";
+import { beforeRecasing, listedName, logicalPath, type NamesOnDisk, namesOf, obstacles, type Recased, severalFiles, sharedPaths } from "./names";
+import { basename, dirname, join, relative } from "./posix-path";
+import { modelOf, type Reading } from "./reading";
+import { InputError } from "./errors";
 import { addedFindings, findingsAddedByRepair, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
 import { noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote, configurationIssues } from "./collection-model";
@@ -13,8 +14,8 @@ import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links"
 import { changedLists, type GivenItems, type UnchangedItem } from "./list-items";
 import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expansion-refresh";
 import { compareFieldValues, type FieldDefinition } from "./field-values";
-import { collectionState, refuseChanged, withNotesOf, type CollectionState } from "./collection-state";
-import { digest, interruption, message, WORK, writeFiles } from "./journal";
+import { collectionState, withNotesOf, type CollectionState } from "./collection-state";
+import { digest } from "./digest";
 import {
   admittedBy,
   bodyLinksOf,
@@ -26,8 +27,7 @@ import {
   storedLinks,
   type ParsedNoteLink,
 } from "./note-links";
-import { beforeRecasing, ignoresCase, listedName, logicalPath, namesOnDisk, obstacles, occupied, type Recased, sharedPaths } from "./names-on-disk";
-import { exclusionPatterns, isExcluded } from "./paths";
+import { exclusionPatterns, isExcluded, WORK } from "./paths";
 import { withoutProblems, type Cause, type HeldBack, type Issue, type Tried } from "./repair-search";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
 import { followsLine04 } from "./specification-lines";
@@ -531,7 +531,7 @@ function candidates(link: ParsedNoteLink, source: string, target: string): strin
   };
   const rooted = (leading: boolean) => (leading || !stem(target).includes("/") ? "/" : "") + stem(target) + extension;
   if (link.form === "wikilink") {
-    if (!link.target.includes("/")) return [posix.basename(stem(target)) + extension, rooted(false)];
+    if (!link.target.includes("/")) return [basename(stem(target)) + extension, rooted(false)];
     if (/^\.\.?\//u.test(link.target)) return [relative()];
     return [rooted(link.target.startsWith("/"))];
   }
@@ -539,7 +539,7 @@ function candidates(link: ParsedNoteLink, source: string, target: string): strin
   return [relativePath(source, target) + extension];
 }
 // A note can be beside the folder that has its name, such as `P.md` and `P/`.
-const relativePath = (source: string, target: string) => posix.join(posix.relative(posix.dirname(source), posix.dirname(target)), posix.basename(stem(target)));
+const relativePath = (source: string, target: string) => join(relative(dirname(source), dirname(target)), basename(stem(target)));
 
 type Admitted = (note: ManagedNote) => boolean;
 /** The path that a link reaches. In a field with `targets`, a name reaches the note of an admitted type first. */
@@ -569,12 +569,12 @@ type Move = EditPlan["moves"][number];
 const WINDOWS_NAME = /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
 
 /** Why a target is no place of the collection, whatever is on the disk (CM-548). */
-export function outsideCollection(config: Data, path: string, isNote: boolean): string | undefined {
+export function outsideCollection({ windows }: Reading, config: Data, path: string, isNote: boolean): string | undefined {
   const segments = path.split("/");
-  if (path.startsWith("/") || (sep === "\\" && /^[a-z]:/iu.test(path))) return "it must be a path from the root of the collection";
+  if (path.startsWith("/") || (windows && /^[a-z]:/iu.test(path))) return "it must be a path from the root of the collection";
   if (segments.includes("..")) return "it is outside the collection";
   if (/\p{Cc}/u.test(path) || segments.some((segment) => segment === "" || segment === ".")) return "it is not the path of a file";
-  if (sep === "\\" && segments.some((segment) => WINDOWS_NAME.test(segment))) return "Windows does not keep this name";
+  if (windows && segments.some((segment) => WINDOWS_NAME.test(segment))) return "Windows does not keep this name";
   if (isNote && !path.endsWith(".md")) return "the name of a note ends in .md";
   // A disk that ignores case finds these under each spelling.
   if (segments.at(-1)!.toLowerCase() === "typedmark.md") return "this name is for the configuration of a collection";
@@ -589,19 +589,19 @@ export function outsideCollection(config: Data, path: string, isNote: boolean): 
  * the model knows nothing is named once, also when nobody may read it. `skip`
  * takes a folder by its name on the disk and leaves it out.
  */
-function unread(root: string, folder: string, known: ReadonlySet<string>, skip: (folder: string) => boolean = () => false): string[] {
-  return readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => {
+function unread(files: CollectionFiles, folder: string, known: ReadonlySet<string>, skip: (folder: string) => boolean = () => false): string[] {
+  return files.list(folder).flatMap((entry) => {
     const name = `${folder}/${entry.name}`;
     const path = name.normalize("NFC");
-    if (entry.isDirectory() && !entry.isSymbolicLink() && [...known].some((other) => other.startsWith(`${path}/`))) return unread(root, name, known, skip);
-    return known.has(path) || (entry.isDirectory() && skip(name)) ? [] : [path];
+    if (entry.kind === "folder" && [...known].some((other) => other.startsWith(`${path}/`))) return unread(files, name, known, skip);
+    return known.has(path) || (entry.kind === "folder" && skip(name)) ? [] : [path];
   });
 }
 
 /** Whether a folder holds no file and no link, in any folder below it. */
-function isEmpty(folder: string): boolean {
+function isEmpty(files: CollectionFiles, folder: string): boolean {
   try {
-    return readdirSync(folder, { withFileTypes: true }).every((entry) => entry.isDirectory() && !entry.isSymbolicLink() && isEmpty(join(folder, entry.name)));
+    return files.list(folder).every(({ name, kind }) => kind === "folder" && isEmpty(files, `${folder}/${name}`));
   } catch {
     // Nobody may read it, so it can hold something.
     return false;
@@ -612,7 +612,7 @@ function isEmpty(folder: string): boolean {
  * The folders on the way of a move that get another case only, on a disk that finds
  * them under both names. The name of the note can change too. The outer folder comes first.
  */
-function recasedFolders(root: string, disk: NamesOnDisk, moves: readonly Move[]): Recased[] {
+function recasedFolders(files: CollectionFiles, disk: NamesOnDisk, moves: readonly Move[]): Recased[] {
   const found = new Map<string, string>();
   for (const { from, to } of moves) {
     const [old, next] = [from.split("/"), to.split("/")];
@@ -620,35 +620,35 @@ function recasedFolders(root: string, disk: NamesOnDisk, moves: readonly Move[])
       if (old[length - 1]!.toLowerCase() !== next[length - 1]!.toLowerCase()) break;
       if (old[length - 1] === next[length - 1]) continue;
       const [folder, name] = [old.slice(0, length).join("/"), next.slice(0, length).join("/")];
-      const listing = listedName(join(root, disk.forms(name, "folder")[0]!));
+      const listing = listedName(files, disk.forms(name, "folder")[0]!);
       if (listing?.normalize("NFC") === old[length - 1] && !found.has(folder)) found.set(folder, name);
     }
   }
   return [...found].map(([from, to]) => ({ from, to })).sort((left, right) => left.from.length - right.from.length);
 }
 
-/** What the disk has against the targets of a plan (ER-14). The files that `leaves` names go away in the same plan. */
+/** What the files have against the targets of a plan (ER-14). The files that `leaves` names go away in the same plan. */
 export const blockedTargets = (...given: Parameters<typeof targetIssues>): string[] => targetIssues(...given).map(({ message }) => message);
 
 /** The same, with the target, or the folder, that each reason is about. */
 function targetIssues(
-  root: string,
+  files: CollectionFiles,
   disk: NamesOnDisk,
   moves: readonly Move[],
   leaves: (path: string) => boolean,
   recased: readonly Recased[] = [],
 ): Array<{ to: string; message: string }> {
   const before = beforeRecasing(recased);
-  const obstacle = obstacles(root, (folder) => disk.forms(before(folder), "folder")[0]!);
+  const obstacle = obstacles(files, (folder) => disk.forms(before(folder), "folder")[0]!);
   /** The path in the model of the file that is at a target now. Where the disk ignores case, that can be the note itself. */
   const occupant = (to: string, name: string) => {
-    const listing = listedName(join(root, name));
-    return listing === undefined ? undefined : posix.join(before(posix.dirname(to)), listing.normalize("NFC"));
+    const listing = listedName(files, name);
+    return listing === undefined ? undefined : join(before(dirname(to)), listing.normalize("NFC"));
   };
   // What the plan does not move would keep the old path, also a file that came after the plan. An empty folder goes along.
   const moved = new Set(moves.map(({ from }) => from));
   const staying = recased.flatMap(({ from, to }) =>
-    unread(root, disk.forms(from, "folder")[0]!, moved, (folder) => isEmpty(join(root, folder)))
+    unread(files, disk.forms(from, "folder")[0]!, moved, (folder) => isEmpty(files, folder))
       .slice(0, 1)
       .map((path) => ({ to, message: `${to} cannot be used: ${path} would stay in the folder ${from}` })),
   );
@@ -657,7 +657,7 @@ function targetIssues(
     const reason = obstacle(to);
     if (reason) return [{ to, message: `${to} cannot be used: ${reason}` }];
     const taken = disk.forms(to).some((name) => {
-      if (!occupied(join(root, name))) return false;
+      if (!files.kind(name)) return false;
       const path = occupant(to, name);
       return path === undefined || !leaves(path);
     });
@@ -787,8 +787,8 @@ function typedValues(model: CollectionModel, note: ManagedNote | undefined, { se
  * Plan an edit, rename, or move with every re-filing and link rewrite it needs
  * (ER-7 to ER-14). Nothing is written; `files` is empty when anything is unresolved.
  */
-export function planEdit(collectionRoot: string, schemaDirectory: string, asked: EditRequest, reuse: Reuse = {}): EditPlan {
-  return planChange(collectionToChange(collectionRoot, schemaDirectory, reuse, asked.created ?? asked.typed), asked).plan;
+export function planEdit(reading: Reading, asked: EditRequest): EditPlan {
+  return planChange(collectionToChange(reading, asked.created ?? asked.typed), asked).plan;
 }
 
 /** The collection as if a note was not there, so that the links to it count as new when it gets its first type. */
@@ -800,60 +800,45 @@ const withoutNote = (model: CollectionModel, path: string): CollectionModel => (
 
 /** What a plan reads once, also when it is made in several tries. */
 interface CollectionToChange {
-  collectionRoot: string;
-  schemaDirectory: string;
-  kept: Required<Reuse>;
-  interrupted: string | undefined;
+  reading: Reading;
   model: CollectionModel;
   state: CollectionState;
   disk: NamesOnDisk;
-  caseless: boolean;
   /** For each managed note, whether it is in its place. */
   conformed?: ReadonlyMap<string, boolean>;
-  texts: Map<string, { bytes: Buffer; text: string; same: boolean; links?: BodyLinks }>;
+  texts: Map<string, { bytes: Uint8Array; text: string; same: boolean; links?: BodyLinks }>;
 }
 type BodyLinks = ReturnType<typeof bodyLinksOf>["links"];
 
-function collectionToChange(collectionRoot: string, schemaDirectory: string, reuse: Reuse, given?: CreatedNote | TypedNote): CollectionToChange {
-  // Half of an interrupted write is no state to plan on.
-  const interrupted = interruption(collectionRoot);
+function collectionToChange(reading: Reading, given?: CreatedNote | TypedNote): CollectionToChange {
   // Before the model, so that a change during the reading is one after the plan.
-  const seen = given?.state ?? collectionState(collectionRoot, { notes: false });
-  const kept = reusing(schemaDirectory, reuse);
-  const model = given?.model ?? readCollectionModel({ collectionRoot, schemaDirectory }, kept);
-  return {
-    collectionRoot,
-    schemaDirectory,
-    kept,
-    interrupted,
-    model,
-    state: given?.state ?? withNotesOf(seen, model),
-    disk: namesOnDisk(collectionRoot),
-    caseless: ignoresCase(collectionRoot),
-    texts: new Map(),
-  };
+  const seen = given?.state ?? collectionState(reading.files, { notes: false });
+  const model = given?.model ?? modelOf(reading);
+  return { reading, model, state: given?.state ?? withNotesOf(seen, model), disk: namesOf(reading.files), texts: new Map() };
 }
 
 /** Plan changes of many notes as one change, without those that bring a problem. All its plans are from one reading. */
-export function planRepairs(
-  collectionRoot: string,
-  schemaDirectory: string,
-  repairsOf: (model: CollectionModel) => ReadonlyMap<string, NoteRepair>,
-  reuse: Reuse = {},
-) {
-  const collection = collectionToChange(collectionRoot, schemaDirectory, reuse);
+export function planRepairs(reading: Reading, repairsOf: (model: CollectionModel) => ReadonlyMap<string, NoteRepair>) {
+  const collection = collectionToChange(reading);
   return withoutProblems(repairsOf(collection.model), (repairs) => planChange(collection, { path: "", repairs }));
 }
 
 /** One try of a plan. With `repairs`, many notes change, and `path` is empty. */
 function planChange(collection: CollectionToChange, asked: EditRequest & { repairs?: ReadonlyMap<string, NoteRepair> }): Tried<EditPlan> {
-  const { collectionRoot, schemaDirectory, kept, interrupted, model, disk, caseless } = collection;
+  const { reading, model, disk } = collection;
+  const { files, ignoresCase: caseless } = reading;
   const { created, typed } = asked;
   // The model has normalized paths, and a caller can take a name from the disk.
-  const path = logicalPath(asked.path);
+  const path = logicalPath(asked.path, reading);
   const note = model.notes.find((candidate) => candidate.path === path);
   const given = typedValues(model, note, asked);
-  const request = { ...asked, before: typed?.before ?? asked.before, path, renameTo: asked.renameTo && logicalPath(asked.renameTo), set: given.values };
+  const request = {
+    ...asked,
+    before: typed?.before ?? asked.before,
+    path,
+    renameTo: asked.renameTo && logicalPath(asked.renameTo, reading),
+    set: given.values,
+  };
   const earlier = created?.before ?? model;
   const plan: EditPlan = {
     moves: [],
@@ -883,7 +868,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   };
   /** The plan as it is, when no repair brings the reason against it. */
   const stopped = (): Tried<EditPlan> => ({ plan, issues: issues.map((issue) => ({ ...issue, final: true })) });
-  if (interrupted) unresolved("ER-14", interrupted);
+  // Half of an interrupted write is no state to plan on.
+  if (reading.interrupted) unresolved("ER-14", reading.interrupted);
   for (const { rule, message } of [...configurationIssues(model, "ER-14"), ...cycleIssues(request.set), ...given.issues]) unresolved(rule, message);
   if (issues.length) return stopped();
   const timezone = model.config.timezone ?? "UTC";
@@ -893,7 +879,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   const loses = (link: ParsedNoteLink, reached: string | undefined, targets: string[] | undefined) =>
     request.before !== undefined && note !== undefined && reached === note.path && isNamed(link) && admittedBy(model, targets)?.(note) === false;
   // The note that a storage placeholder reads. A note does not follow another one that its field no longer admits.
-  const reading = (managed: ManagedNote) => {
+  const reader = (managed: ManagedNote) => {
     const reach = linkedNotePath(linking(managed.path), managed);
     // A new back-link reaches the created note, which was not there before. A field with `targets` reaches no note without a type.
     const reachNew = linkedNotePath(model, managed);
@@ -993,7 +979,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   /** Whether the frontmatter of a note can be edited so that these fields change, and nothing else. */
   const takes = (path: string, fields: Data): boolean => {
     try {
-      editFrontmatter(collection.texts.get(path)?.text ?? readFileSync(join(collectionRoot, disk.of(path)), "utf8"), fields);
+      editFrontmatter(collection.texts.get(path)?.text ?? textOf(files.read(disk.of(path))), fields);
       return true;
     } catch (error) {
       if (error instanceof EditError) return false;
@@ -1063,8 +1049,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const storage = values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     // A format that the line of the type does not have gives no path (NTS-127).
     if (!storage || validateStorageDefinition(storage, undefined, followsLine04(schema?.specification_version)).length) return undefined;
-    const before = reading(managed);
-    const after = values === managed.values ? before : reading({ ...managed, stored: storedOf(managed) });
+    const before = reader(managed);
+    const after = values === managed.values ? before : reader({ ...managed, stored: storedOf(managed) });
     const linked = (field: string, value: unknown) => {
       const target = after(field, value);
       return target === undefined ? undefined : follow(target);
@@ -1126,7 +1112,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     if (!storage?.note_folder) return false;
     return inNoteFolder(
       path,
-      namePart(storage, path, values, managed.fields, timezone, reading({ ...managed, stored: values === managed.values ? managed.stored : storedOf(managed) }))
+      namePart(storage, path, values, managed.fields, timezone, reader({ ...managed, stored: values === managed.values ? managed.stored : storedOf(managed) }))
         .name,
     );
   };
@@ -1142,8 +1128,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const storage = managed.values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
     const place = storage?.note_folder ? refiled(managed, managed.values, (path) => path) : undefined;
     if (place === undefined) return false;
-    const folder = storage!.note_folder === "required" ? posix.dirname(posix.dirname(place)) : posix.dirname(place);
-    return posix.dirname(posix.dirname(managed.path)) === folder;
+    const folder = storage!.note_folder === "required" ? dirname(dirname(place)) : dirname(place);
+    return dirname(dirname(managed.path)) === folder;
   };
   const sameName = (one: string, other: string) => one.normalize("NFC").toLowerCase() === other.normalize("NFC").toLowerCase();
   // A note moving between folders of its own carries the rest of its folder (ER-16); otherwise the rest stays (ER-18).
@@ -1151,14 +1137,14 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     let changed = false;
     for (const [from, to] of [...moves]) {
       const managed = noteAt(from);
-      const oldFolder = posix.dirname(from),
-        newFolder = posix.dirname(to);
+      const oldFolder = dirname(from),
+        newFolder = dirname(to);
       if (!managed || oldFolder === newFolder || oldFolder === ".") continue;
       // The folder of a re-typed note is its own by the type that the note had. Without a type it had none, so nothing goes along.
       const untyped = from === request.path && typed?.first === true;
       const source = (from === request.path && request.before?.notes.find((other) => other.path === from)) || managed;
       const own = !untyped && ownFolder(source, source.values, from);
-      if (untyped ? !sameName(posix.basename(oldFolder), posix.basename(from, ".md")) : !own && !inFolderOfItsOwn(source)) continue;
+      if (untyped ? !sameName(basename(oldFolder), basename(from, ".md")) : !own && !inFolderOfItsOwn(source)) continue;
       leftFolders.add(oldFolder);
       const carries = own && !request.onlyNote && ownFolder(managed, valuesOf(managed), to);
       for (const path of everyFile) {
@@ -1249,7 +1235,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     plan.moves = [...moves].map(([from, to]) => ({ from, to }));
     plan.carried = [...assetMoves].map(([from, to]) => ({ from, to }));
     const hidden = [...leftFolders].flatMap((folder) =>
-      unread(collectionRoot, disk.forms(folder, "folder")[0]!, new Set(everyFile.filter((path) => path.startsWith(`${folder}/`)))),
+      unread(files, disk.forms(folder, "folder")[0]!, new Set(everyFile.filter((path) => path.startsWith(`${folder}/`)))),
     );
     plan.leftBehind = [...new Set([...leftBehind, ...hidden])].filter((path) => mapped(path) === path).sort();
     // Targets must be free and distinct (ER-14).
@@ -1258,7 +1244,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     /** Whether the disk keeps two files apart after the plan because it does so now: both stay, or both go to one folder under the names that they have. */
     const apart = (one: string, two: string) =>
       [one, two].every((path) => mapped(path) === path) ||
-      (posix.dirname(one) === posix.dirname(two) && [one, two].every((path) => posix.basename(mapped(path)) === posix.basename(disk.forms(path)[0]!)));
+      (dirname(one) === dirname(two) && [one, two].every((path) => basename(mapped(path)) === basename(disk.forms(path)[0]!)));
     for (const path of everyFile) {
       const target = mapped(path).normalize("NFC");
       const place = target.toLowerCase();
@@ -1270,14 +1256,14 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     }
     // Each target stays in the collection, where its links can reach it.
     const inside = [...plan.moves, ...plan.carried].filter(({ from, to }) => {
-      const reason = outsideCollection(model.config, to, documentPaths.has(from));
+      const reason = outsideCollection(reading, model.config, to, documentPaths.has(from));
       if (reason) against([from], "ER-14", `${to} cannot be used: ${reason}`);
       return !reason;
     });
     // Two new folders whose names differ only in their case are one folder on a disk that ignores it, so one of them would get the other name.
     const folders = new Map<string, Move>();
     for (const move of caseless ? inside : [])
-      for (let folder = posix.dirname(move.to); folder !== "."; folder = posix.dirname(folder)) {
+      for (let folder = dirname(move.to); folder !== "."; folder = dirname(folder)) {
         const place = folder.normalize("NFC").toLowerCase();
         const other = folders.get(place);
         if (!other) folders.set(place, move);
@@ -1288,7 +1274,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
         }
       }
     // A folder changes its case only as a whole: nothing in it may keep the old path.
-    const recased = recasedFolders(collectionRoot, disk, inside).filter(({ from, to }) =>
+    const recased = recasedFolders(files, disk, inside).filter(({ from, to }) =>
       everyFile.every((path) => !mapped(path).toLowerCase().startsWith(`${from.toLowerCase()}/`) || mapped(path).startsWith(`${to}/`)),
     );
     if (recased.length) {
@@ -1298,7 +1284,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       plan.leftBehind = plan.leftBehind.filter((path) => !along.has(path));
     }
     // Other files can also occupy a target.
-    for (const { to, message } of targetIssues(collectionRoot, disk, inside, (path) => documentPaths.has(path) || model.assets.has(path), recased)) {
+    for (const { to, message } of targetIssues(files, disk, inside, (path) => documentPaths.has(path) || model.assets.has(path), recased)) {
       const sources = inside.filter((move) => move.to === to || move.to.startsWith(`${to}/`)).map(({ from }) => from);
       against(sources, "ER-14", message);
     }
@@ -1360,7 +1346,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   };
   /** The repaired notes that bring a change of a name that a note shares with another file: a move of that other one. */
   const namesakes = (path: string): Cause[] => {
-    const nameOf = (file: string) => posix.basename(file).normalize("NFC").toLowerCase();
+    const nameOf = (file: string) => basename(file).normalize("NFC").toLowerCase();
     return [...moves].flatMap(([from, to]) => ([from, to].some((file) => nameOf(file) === nameOf(path)) ? movers(from) : []));
   };
   /** Why the links in a field of a note change, for each such field. */
@@ -1369,12 +1355,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const isNew = created !== undefined && candidate.path === request.path;
     let file = collection.texts.get(candidate.path);
     if (!file) {
-      const bytes = isNew
-        ? Buffer.from(created.content)
-        : typed && candidate.path === request.path
-          ? Buffer.from(typed.content)
-          : readFileSync(join(collectionRoot, disk.of(candidate.path)));
-      collection.texts.set(candidate.path, (file = { bytes, text: bytes.toString("utf8"), same: candidate.digest === digest(bytes) }));
+      const bytes = isNew ? bytesOf(created.content) : typed && candidate.path === request.path ? bytesOf(typed.content) : files.read(disk.of(candidate.path));
+      collection.texts.set(candidate.path, (file = { bytes, text: textOf(bytes), same: candidate.digest === digest(bytes) }));
     }
     const { bytes, text } = file;
     if (!file.same) {
@@ -1570,7 +1552,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     if (content !== text || target !== candidate.path || isNew || retyped?.changed) {
       plan.files.push({ path: target, content });
       if (!isNew) plan.read.set(candidate.path, retyped?.read ?? digest(bytes));
-      if (!Buffer.from(text).equals(bytes))
+      if (!sameBytes(bytesOf(text), bytes))
         unresolved("ER-14", `${candidate.path} is not valid UTF-8, so its text cannot be written again`, {
           path: candidate.path,
           causes: () => [...writers(candidate.path), ...causesSince(0)()],
@@ -1585,18 +1567,16 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (!/\.(?:canvas|base)$/iu.test(path)) continue;
       let text: string;
       try {
-        text = readFileSync(join(collectionRoot, disk.of(path)), "utf8");
+        text = textOf(files.read(disk.of(path)));
       } catch {
         continue;
       }
-      if (
-        namesOldPlace(path, text, resolve(collectionRoot), moved, (link, later) => (later ? resolved(link, mapped(path), after) : resolved(link, path, model)))
-      )
+      if (namesOldPlace(path, text, reading.folder, moved, (link, later) => (later ? resolved(link, mapped(path), after) : resolved(link, path, model))))
         plan.notRewritten.push(mapped(path));
     }
   plan.notRewritten.sort();
   if (!issues.length) {
-    refresh(plan, model, request, collectionRoot, schemaDirectory, kept);
+    refresh(plan, model, request, reading);
     for (const { rule, message } of plan.unresolved) issues.push({ rule, message, key: rule, causes: none, near: none });
   }
   // The change of the other side can also break a rule that only a whole validation knows, such as a condition (ER-26).
@@ -1699,7 +1679,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const restored = !judged && note!.values.deleted === true;
     if (!plan.files.length) plan.after ??= model.report.results;
     if (created && plan.files.length === 1 && plan.files[0]!.content === created.content) plan.after ??= model.report.results;
-    plan.after ??= readCollectionModel({ collectionRoot, schemaDirectory }, { ...kept, planned: plannedFiles(plan) }).report.results;
+    plan.after ??= modelOf(reading, { planned: plannedFiles(plan) }).report.results;
     const findingsOf = request.repairs ? findingsAddedByRepair : addedFindings;
     // An expansion that is still out of date never stops a write (ER-47).
     for (const finding of findingsOf(plan.before, plan.after, plan.moves)) {
@@ -1725,13 +1705,13 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
  * Bring the expansions that the plan makes stale up to date, as a part of the plan (ER-47), and name the links that
  * reach another note. A collection without an expansion that can change is not read again.
  */
-function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, collectionRoot: string, schemaDirectory: string, reuse: Reuse): void {
+function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, reading: Reading): void {
   // A re-typed note is in the model already, so its change is no file of the plan.
   const changed = request.before && !request.typed ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
   const { created } = request;
   const follows = model.expansions?.some(({ mode, path, source }) => mode === "auto" || source.kind === "note_field" || (created && path === request.path));
   if (!(plan.files.length || plan.carried.length || changed.length) || !follows) return;
-  const disk = namesOnDisk(collectionRoot);
+  const disk = namesOf(reading.files);
   const origins = new Map(plan.moves.map(({ from, to }) => [to, from]));
   const targets = new Map(plan.moves.map(({ from, to }) => [from, to]));
   const before = request.before ?? created?.before ?? model;
@@ -1742,14 +1722,14 @@ function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, c
     origin: (path) => origins.get(path) ?? path,
     files: new Map(plan.files.map(({ path, content }) => [path, content])),
     changed,
-    text: (path) => readFileSync(join(collectionRoot, disk.of(path)), "utf8"),
+    text: (path) => textOf(reading.files.read(disk.of(path))),
     bodyStart,
     notes: model.documents.length,
     read: (files) =>
-      readCollectionModel(
-        { collectionRoot, schemaDirectory },
-        { planned: plannedFiles({ ...plan, files: [...files].map(([path, content]) => ({ path, content })) }), fill: created?.fill, ...reuse },
-      ),
+      modelOf(reading, {
+        planned: plannedFiles({ ...plan, files: [...files].map(([path, content]) => ({ path, content })) }),
+        fill: created?.fill,
+      }),
   });
   for (const [path, content] of files) {
     const file = planned.get(path);
@@ -1762,39 +1742,4 @@ function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, c
   const retargeted = retargetedLinks(before, after, (path) => targets.get(path) ?? path);
   Object.assign(plan, { refreshed, notEvaluated, retargeted, after: after.report.results });
   for (const { expansion, rule, message: text } of unfilled) plan.unresolved.push({ rule, message: `${request.path}: expansion ${expansion}: ${text}` });
-}
-
-/** Write a plan with nothing unresolved, all or nothing (ER-14). */
-export function applyEdit(collectionRoot: string, plan: EditPlan): void {
-  if (plan.unresolved.length) throw new EditError("ER-14", "The edit plan has unresolved issues");
-  const written = new Set(plan.files.map(({ path }) => path));
-  const moves = [...plan.moves, ...plan.carried];
-  const leaving = new Set(moves.map(({ from }) => from));
-  try {
-    // Every name is looked up before the first write: a path that stands for several files stops here.
-    const disk = namesOnDisk(collectionRoot);
-    const [blocked] = blockedTargets(collectionRoot, disk, moves, (path) => leaving.has(path), plan.recased);
-    if (blocked) throw new InputError(`${blocked}; nothing was written`);
-    // A note that moves stays read-only when it was.
-    const origin = new Map(plan.moves.map(({ from, to }) => [to, from]));
-    const modeOf = (path: string) => {
-      const name = join(collectionRoot, disk.of(path));
-      return occupied(name) ? statSync(name).mode : undefined;
-    };
-    writeFiles(collectionRoot, {
-      files: plan.files.map(({ path, content }) => ({
-        path: disk.of(path),
-        content: Buffer.from(content),
-        before: plan.read.get(path),
-        ...(origin.has(path) ? { mode: modeOf(origin.get(path)!) } : {}),
-      })),
-      removed: plan.removed.filter((path) => !written.has(path)).map((path) => ({ path: disk.of(path), before: plan.read.get(path)! })),
-      // Carried files move as they are, so binary files stay intact (ER-16).
-      moved: plan.carried.map(({ from, to }) => ({ from: disk.of(from), to: disk.of(to) })),
-      recased: (plan.recased ?? []).map(({ from, to }) => ({ from: disk.forms(from, "folder")[0]!, to: disk.forms(to, "folder")[0]! })),
-      check: () => refuseChanged(plan.state, collectionState(collectionRoot)),
-    });
-  } catch (error) {
-    throw new EditError("ER-14", messageOf(error), { cause: error });
-  }
 }

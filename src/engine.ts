@@ -4,13 +4,25 @@
  * Node: `scripts/check-engine.ts` bundles it for a browser and runs the golden vectors through it.
  */
 
+export { type AddedFinding, findingsOfEdit } from "./added-findings";
+export { type Change, changeOf, type PlannedWrite } from "./change";
 export { type CollectionFiles, type Entry, type EntryKind, type FolderState, MemoryFiles } from "./collection-files";
 export type { CollectionModel, CollectionNote, ManagedNote, PlannedFiles } from "./collection-model";
+export { type CollectionState, collectionState, refuseChanged } from "./collection-state";
+export { type CreatePlan, type CreateRequest, planCreate } from "./create";
+export { diffOf, type FileDiff, type Part } from "./diff";
+export { EditError, type EditPlan, type EditRequest, planEdit } from "./edits";
 export { InputError, reasonOf } from "./errors";
 export { NoteCache } from "./note-cache";
 export { OpenCollection } from "./open-collection";
+export { isWork } from "./paths";
 export { type Presentation, type PresentedRow, type ReadCollection, presentView, renderPresentation, viewAnswer, ViewPresentationError } from "./present";
 export * from "./read";
+export type { Reading } from "./reading";
+export { planRepair, type RepairPlan, type RepairScope } from "./repair";
+export { planRetype, type RetypeOptions, type RetypePlan } from "./retype";
 export { SchemaRegistry } from "./schema-registry";
+export { type Scope, scopeOf } from "./scope";
+export { planSuggestions, type SuggestionPlan, suggestTypes, type TypeSuggestion } from "./suggest-types";
 export type { ExtensionMap, FixAction, ValidationMode, ValidationReport, ValidationResult } from "./types";
 export { type ModelOptions, readModel } from "./validator";

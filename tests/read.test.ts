@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { validateCollection, validatedModel } from "../src/folder";
+import { validateCollection, validatedModel, readingOf } from "../src/folder";
 import { planCreate } from "../src/create";
 import { planEdit } from "../src/edits";
 import { reasonOf } from "../src/errors";
@@ -462,9 +462,9 @@ test("each command that needs the configuration gives the same reason when it ca
 test("a plan names a typedmark.md that is no YAML, and mappings that cannot be read, with their rule", () => {
   const root = collection({ "Tasks/A.md": task() });
   const plans = () => [
-    planEdit(root, schemaDirectory, { path: "Tasks/A.md", set: { status: "done" } }).unresolved,
-    planRetype(root, schemaDirectory, "Tasks/A.md", "project").unresolved,
-    planCreate(root, schemaDirectory, { noteType: "task", values: { title: "New" } }).unresolved,
+    planEdit(readingOf(root, schemaDirectory), { path: "Tasks/A.md", set: { status: "done" } }).unresolved,
+    planRetype(readingOf(root, schemaDirectory), "Tasks/A.md", "project").unresolved,
+    planCreate(readingOf(root, schemaDirectory), { noteType: "task", values: { title: "New" } }).unresolved,
   ];
   write(root, "typedmark.md", "---\nname: [\n---\n");
   expect(plans()).toEqual(["CM-537", "CM-537", "ER-34"].map((rule) => [{ rule, message: expect.stringMatching(/^typedmark\.md cannot be used: /u) }]));

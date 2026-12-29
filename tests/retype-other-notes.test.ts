@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
-import { validateCollection } from "../src/folder";
-import { applyRetype, planRetype, type RetypeOptions } from "../src/retype";
+import { applyRetype } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
+import { planRetype, type RetypeOptions } from "../src/retype";
 
 type Data = Record<string, any>;
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -36,7 +37,7 @@ function collection(types: Record<string, Data>, notes: Record<string, Data>, co
   }
   return root;
 }
-const plan = (root: string, path: string, to: string, options?: RetypeOptions) => planRetype(root, schemaDirectory, path, to, options);
+const plan = (root: string, path: string, to: string, options?: RetypeOptions) => planRetype(readingOf(root, schemaDirectory), path, to, options);
 const values = (root: string, path: string) => parse(readFileSync(join(root, path), "utf8").split("---\n")[1]!) as Data;
 const findings = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.map(({ path, rule_id }) => [path, rule_id]);
 

@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { ignoresCase } from "../src/names";
 import { viewInFolder } from "../src/folder-view";
 import { diskFiles } from "../src/disk-files";
 import { validateCollection, schemasIn } from "../src/folder";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
 import { exportCollectionEffectiveSchema } from "../src/effective-schema";
-import { ignoresCase } from "../src/names-on-disk";
 import { renderPresentation } from "../src/present";
 import { reportTranslations } from "../src/translation-report";
 import { lookupTags, readTranslations, translator } from "../src/translations";
@@ -258,7 +258,7 @@ test("a release that drops the declaration leaves it for a file of the user in a
   renameSync(join(root, ".typedmark/tmp"), join(root, ".typedmark/Translations"));
   const plan = planUpdate({ collectionRoot: root, fromRoot: old, toRoot: next, schemaDirectory });
   // A disk that tells the cases apart stops here: that folder is none of the format there.
-  if (!ignoresCase(root)) return;
+  if (!ignoresCase(diskFiles(root))) return;
   expect(plan.unresolved).toEqual([]);
   applyUpdate(root, plan);
   expect(read(root, "typedmark.md")).toContain("typedmark:translations");

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isMap, isScalar, parseDocument, type Document } from "yaml";
+import { diskFiles } from "./disk-files";
 import { readCollectionModel } from "./folder";
 import { addedFindings } from "./added-findings";
 import { parseBodyRegions } from "./body-regions";
@@ -167,7 +168,7 @@ export function planUpgrade(collectionRoot: string, schemaDirectory: string): Up
     unresolved("ER-14", interrupted);
     return plan;
   }
-  plan.state = collectionState(collectionRoot);
+  plan.state = collectionState(diskFiles(collectionRoot));
   return readStableCollection(collectionRoot, (snapshot, { blockedPaths }) => {
     let config: Data = {};
     try {
@@ -220,7 +221,7 @@ export function applyUpgrade(collectionRoot: string, plan: UpgradePlan): void {
     writeFiles(collectionRoot, {
       files: plan.files.map(({ path, content, before }) => ({ path, content, before })),
       removed: [],
-      check: () => refuseChanged(state, collectionState(collectionRoot)),
+      check: () => refuseChanged(state, collectionState(diskFiles(collectionRoot))),
     });
   } catch (error) {
     throw new EditError("ER-14", messageOf(error), { cause: error });

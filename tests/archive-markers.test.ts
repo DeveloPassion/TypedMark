@@ -2,9 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { validateCollection } from "../src/folder";
+import { applyEdit } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
 import { markerArchived } from "../src/archive-markers";
-import { applyEdit, planEdit } from "../src/edits";
+import { planEdit } from "../src/edits";
 import { queryCollection } from "../src/query";
 import { planRetype } from "../src/retype";
 
@@ -106,18 +107,18 @@ test("re-filing keeps a marker-archived note in its archive, and leaving every m
   const root = collection();
   write(root, "Archives/Projects/2026/Rollout.md", note("status: done\ndate_archived: 2026-11-04\n"));
   // An edit to a value the archive storage reads re-files the note under the archive contract.
-  const refile = planEdit(root, schemaDirectory, { path: "Archives/Projects/2026/Rollout.md", set: { date_archived: "2025-12-30" } });
+  const refile = planEdit(readingOf(root, schemaDirectory), { path: "Archives/Projects/2026/Rollout.md", set: { date_archived: "2025-12-30" } });
   expect(refile.unresolved).toEqual([]);
   expect(refile.moves).toEqual([{ from: "Archives/Projects/2026/Rollout.md", to: "Archives/Projects/2025/Rollout.md" }]);
   // Still under a marker: archived is not written.
   expect(refile.files[0]!.content).not.toContain("archived: true");
   // A move out of every marker stores the archived state.
-  const out = planEdit(root, schemaDirectory, { path: "Archives/Projects/2026/Rollout.md", renameTo: "Old/Rollout.md" });
+  const out = planEdit(readingOf(root, schemaDirectory), { path: "Archives/Projects/2026/Rollout.md", renameTo: "Old/Rollout.md" });
   expect(out.unresolved).toEqual([]);
   expect(out.files[0]!.path).toBe("Old/Rollout.md");
   expect(out.files[0]!.content).toContain("archived: true");
   // Asking to unarchive stores the caller's value instead.
-  const unarchive = planEdit(root, schemaDirectory, { path: "Archives/Projects/2026/Rollout.md", set: { archived: false } });
+  const unarchive = planEdit(readingOf(root, schemaDirectory), { path: "Archives/Projects/2026/Rollout.md", set: { archived: false } });
   expect(unarchive.moves).toEqual([{ from: "Archives/Projects/2026/Rollout.md", to: "Projects/Rollout.md" }]);
   expect(unarchive.files[0]!.content).toContain("archived: false");
   applyEdit(root, out);
@@ -127,7 +128,7 @@ test("re-filing keeps a marker-archived note in its archive, and leaving every m
 test("re-typing a marker-archived note files it under the target's archive contract (ARC-11)", () => {
   const root = collection();
   write(root, "Archives/Projects/2026/Rollout.md", note("status: done\ndate_archived: 2026-11-04\n"));
-  const plan = planRetype(root, schemaDirectory, "Archives/Projects/2026/Rollout.md", "task");
+  const plan = planRetype(readingOf(root, schemaDirectory), "Archives/Projects/2026/Rollout.md", "task");
   expect(plan.unresolved).toEqual([]);
   expect(plan.targetPath).toBe("Archives/Tasks/2026/Rollout.md");
 });

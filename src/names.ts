@@ -1,6 +1,6 @@
 import type { CollectionFiles } from "./collection-files";
 import { InputError } from "./errors";
-import { normalize } from "./posix-path";
+import { basename, normalize } from "./posix-path";
 
 type Kind = "file" | "folder";
 
@@ -80,8 +80,92 @@ export function pathsOfSeveralFiles(files: Iterable<string>): string[] {
   return [...shared].sort();
 }
 
-/** The normalized path that a caller means, such as `A.md` for `./A.md`. */
-export const normalizedPath = (path: string): string => normalize(path).normalize("NFC");
+/** Paths of notes that stand for several files. No writer can tell which one a link or an edit means, so each stops. */
+export function sharedPaths(names: NamesOnDisk, documents: ReadonlyArray<{ path: string }>): string[] {
+  return [...new Set(documents.map(({ path }) => path))].flatMap((path) => {
+    const { length } = names.forms(path);
+    return length > 1 ? [severalFiles(path, length)] : [];
+  });
+}
+
+/** The same for a model that was read already, without another look at the files: such a path has several documents. */
+export function sharedNotes(documents: ReadonlyArray<{ path: string }>): string[] {
+  const counts = new Map<string, number>();
+  for (const { path } of documents) counts.set(path, (counts.get(path) ?? 0) + 1);
+  return [...counts].flatMap(([path, count]) => (count > 1 ? [severalFiles(path, count)] : []));
+}
+
+/** The normalized path that a caller means, such as `A.md` for `./A.md`. Windows takes both separators, and elsewhere a backslash is part of a name. */
+export const logicalPath = (path: string, { windows }: { windows: boolean }): string => normalize(windows ? path.replaceAll("\\", "/") : path).normalize("NFC");
+
+/** The folder of a path, which is empty for the root. */
+const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+const caseless = (name: string) => name.normalize("NFC").toLowerCase();
+
+/**
+ * Why a file cannot go to a path: a folder on the way takes it out of the
+ * collection, is no folder, or has another name on a disk that ignores case.
+ * `named` gives the name of each folder on the disk. Each folder is looked at once.
+ */
+export function obstacles(files: CollectionFiles, named = (folder: string) => folder): (path: string) => string | undefined {
+  const known = new Map<string, string | undefined>();
+  const look = (folder: string): string | undefined => {
+    const path = named(folder);
+    const kind = files.kind(path);
+    if (!kind) return undefined;
+    if (kind === "link") return `${folder} is a link to another folder`;
+    if (kind !== "folder") return `${folder} is a file`;
+    if (files.exists(`${path}/typedmark.md`)) return `${folder} is a collection of its own`;
+    // The model has the name of the listing, so no link would reach a note under another spelling. Windows also has short names.
+    const [names, name] = [listed(files, folderOf(path)), basename(path)];
+    if (names.includes(name)) return undefined;
+    return `the name of the folder ${folder} on the disk is ${files.realName?.(path) ?? names.find((other) => caseless(other) === caseless(name))}`;
+  };
+  return (path) => {
+    const segments = path.split("/");
+    for (let length = 1; length < segments.length; length++) {
+      const folder = segments.slice(0, length).join("/");
+      if (!known.has(folder)) known.set(folder, look(folder));
+      if (known.get(folder)) return known.get(folder);
+    }
+    return undefined;
+  };
+}
+
+export interface Recased {
+  from: string;
+  to: string;
+}
+/** From a path in folders that change only their case to the path that they have now. */
+export function beforeRecasing(recased: readonly Recased[]): (path: string) => string {
+  const known = new Map(recased.map(({ from, to }) => [to, from]));
+  return (path) => {
+    for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
+      const from = known.get(path.slice(0, end));
+      if (from !== undefined) return from + path.slice(end);
+    }
+    return path;
+  };
+}
+
+/** The name that a folder lists for the file at a path. On a disk that ignores case, it can differ from the path. */
+export function listedName(files: CollectionFiles, path: string): string | undefined {
+  const [names, name] = [listed(files, folderOf(path)), basename(path)];
+  if (names.includes(name)) return name;
+  const same = names.filter((other) => caseless(other) === caseless(name));
+  return same.length === 1 && files.kind(path) ? same[0] : undefined;
+}
+
+/** The configuration in any case. Without the flag `u`, no letter outside ASCII is equal to one of these. */
+export const CONFIGURATION = /^typedmark\.md$/i;
+
+/** Whether the disk of a collection finds a file under its name in another case. The configuration is the file that is there. */
+export function ignoresCase(files: CollectionFiles): boolean {
+  const names = listed(files, "");
+  const own = names.find((name) => CONFIGURATION.test(name));
+  const other = own === "typedmark.md" ? "TYPEDMARK.MD" : "typedmark.md";
+  return own !== undefined && !names.includes(other) && files.kind(other) !== undefined;
+}
 
 /** What the collection has at a path: nothing for a link and for a folder that is a collection of its own. */
 function kindOf(files: CollectionFiles, path: string): Kind | undefined {

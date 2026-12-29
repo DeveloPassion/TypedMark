@@ -2,7 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { applySuggestions, suggestTypes } from "../src/suggest-types";
+import { applySuggestions } from "../src/folder-writes";
+import { readingOf } from "../src/folder";
+import { suggestTypes, planSuggestions } from "../src/suggest-types";
 import { parseMarkdown } from "../src/frontmatter";
 
 const roots: string[] = [];
@@ -45,7 +47,7 @@ function collection(notes: Record<string, string>) {
   }
   return root;
 }
-const byPath = (root: string) => Object.fromEntries(suggestTypes(root, schemaDirectory).map((suggestion) => [suggestion.path, suggestion]));
+const byPath = (root: string) => Object.fromEntries(suggestTypes(readingOf(root, schemaDirectory)).map((suggestion) => [suggestion.path, suggestion]));
 
 test("a misspelled note_type in the right folder is a high-confidence suggestion", () => {
   const root = collection({ "Projects/Launch.md": "---\nnote_type: projct\nstatus: active\ntags: [type/project]\n---\n" });
@@ -80,7 +82,7 @@ test("weak or conflicting evidence stays low or medium confidence", () => {
 
 test("managed notes are not reported", () => {
   const root = collection({ "People/Ana.md": "---\nnote_type: person\ntitle: Ana\n---\n" });
-  expect(suggestTypes(root, schemaDirectory)).toEqual([]);
+  expect(suggestTypes(readingOf(root, schemaDirectory))).toEqual([]);
 });
 
 test("--write types only high-confidence notes that then validate, keeping the body", () => {
@@ -90,8 +92,8 @@ test("--write types only high-confidence notes that then validate, keeping the b
     "Projects/Broken.md": "---\nnote_type: projct\nstatus: archived\ntags: [type/project]\n---\n",
     "Inbox/Thing.md": "---\nemail: a@example.com\n---\n",
   });
-  const suggestions = suggestTypes(root, schemaDirectory);
-  const { applied, skipped } = applySuggestions(root, schemaDirectory, suggestions);
+  const suggestions = suggestTypes(readingOf(root, schemaDirectory));
+  const { applied, skipped } = applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestions));
   expect(applied.sort()).toEqual(["Meetings/Kickoff.md", "Projects/Launch.md"]);
   expect(readFileSync(join(root, "Projects/Launch.md"), "utf8")).toBe(
     "---\nnote_type: project\nstatus: active # now\ntags: [type/project]\n---\r\n\r\nBody kept.\r\n",
@@ -105,12 +107,14 @@ test("--write types only high-confidence notes that then validate, keeping the b
 
 test("a note without frontmatter gets one when typed", () => {
   const root = collection({ "People/Ana.md": "# Ana\n" });
-  const suggestions = suggestTypes(root, schemaDirectory);
+  const suggestions = suggestTypes(readingOf(root, schemaDirectory));
   expect(suggestions[0]).toMatchObject({ path: "People/Ana.md" });
   expect(suggestions[0]!.candidates[0]!.type).toBe("person");
   // Path alone is not enough for high confidence, so nothing is written.
-  expect(applySuggestions(root, schemaDirectory, suggestions).applied).toEqual([]);
-  expect(applySuggestions(root, schemaDirectory, [{ ...suggestions[0]!, confidence: "high" }]).applied).toEqual(["People/Ana.md"]);
+  expect(applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestions)).applied).toEqual([]);
+  expect(applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), [{ ...suggestions[0]!, confidence: "high" }])).applied).toEqual([
+    "People/Ana.md",
+  ]);
   expect(readFileSync(join(root, "People/Ana.md"), "utf8")).toBe("---\nnote_type: person\n---\n# Ana\n");
 });
 
@@ -122,7 +126,7 @@ test("one write types all notes, without the one that breaks another note", () =
     "People/Zoe.md": "---\nnote_type: person\nid: same\n---\n",
     "People/Ann.md": "---\nnote_type: persn\nid: same\nemail: a@example.com\n---\n",
   });
-  const { applied, skipped } = applySuggestions(root, schemaDirectory, suggestTypes(root, schemaDirectory));
+  const { applied, skipped } = applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestTypes(readingOf(root, schemaDirectory))));
   expect(applied).toEqual(["Meetings/One.md", "Meetings/Two.md"]);
   expect(skipped).toEqual([{ path: "People/Ann.md", type: "person", reason: expect.stringContaining("People/Zoe.md would get an error") }]);
   expect(readFileSync(join(root, "People/Ann.md"), "utf8")).toContain("note_type: persn");
@@ -131,8 +135,8 @@ test("one write types all notes, without the one that breaks another note", () =
 test("a note that is left out only because of one that got no type has a second try", () => {
   const meeting = (extra: string) => `---\nmeeting_date: 2026-10-23\nattendees: [Ana]\nid: same\n${extra}---\n`;
   const root = collection({ "Meetings/A.md": meeting("tags: wrong\n"), "Meetings/B.md": meeting(""), "Meetings/C.md": meeting("") });
-  const suggestions = suggestTypes(root, schemaDirectory).map((suggestion) => ({ ...suggestion, confidence: "high" as const }));
-  const { applied, skipped } = applySuggestions(root, schemaDirectory, suggestions);
+  const suggestions = suggestTypes(readingOf(root, schemaDirectory)).map((suggestion) => ({ ...suggestion, confidence: "high" as const }));
+  const { applied, skipped } = applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestions));
   expect(applied).toEqual(["Meetings/B.md"]);
   expect(skipped.map(({ path }) => path)).toEqual(["Meetings/A.md", "Meetings/C.md"]);
   expect(skipped[1]!.reason).toContain("Meetings/B.md");

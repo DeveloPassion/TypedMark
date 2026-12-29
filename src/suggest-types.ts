@@ -1,15 +1,15 @@
-import { readFileSync } from "node:fs";
-import { join, posix } from "node:path";
-import { severalFiles } from "./names";
-import { readCollectionModel, reusing, type Reuse } from "./folder";
+import { bytesOf, sameBytes, textOf } from "./bytes";
+import type { PlannedWrite } from "./change";
+import { namesOf, severalFiles } from "./names";
+import { basename } from "./posix-path";
+import { modelOf, type Reading } from "./reading";
 import { CORE_FIELDS, noteFieldDefinitions, refuseConfiguration, type CollectionNote } from "./collection-model";
 import { storageAccepts } from "./automation-rules";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
-import { addedFindings } from "./added-findings";
+import { addedFindings, plannedFiles } from "./added-findings";
 import { EditError, setNoteField } from "./edits";
-import { collectionState, refuseChanged } from "./collection-state";
-import { digest, interruption, writeFiles } from "./journal";
-import { namesOnDisk } from "./names-on-disk";
+import { collectionState } from "./collection-state";
+import { digest } from "./digest";
 import { compareUnicodeCodePoints } from "./order";
 
 type Data = Record<string, unknown>;
@@ -38,8 +38,8 @@ const MEDIUM = 0.4;
  * Suggestions are advice, never conformance: the specification stays
  * deterministic through note-type mappings, and nothing is written here.
  */
-export function suggestTypes(collectionRoot: string, schemaDirectory: string, reuse: Reuse = {}): TypeSuggestion[] {
-  const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, reuse);
+export function suggestTypes(reading: Reading): TypeSuggestion[] {
+  const model = modelOf(reading);
   refuseConfiguration(model);
   const managed = new Set(model.notes.map((note) => note.path));
   const timezone = String(model.config.timezone ?? "UTC");
@@ -110,47 +110,57 @@ export interface AppliedSuggestions {
   skipped: Array<{ path: string; type: string; reason: string }>;
 }
 
+/** Which notes get a type, and the write that gives it to them. */
+export interface SuggestionPlan extends AppliedSuggestions {
+  write: PlannedWrite;
+}
+
 /**
- * Store note_type on notes whose suggestion is high-confidence, all in one write. A note keeps the
+ * Plan to store note_type on notes whose suggestion is high-confidence, all in one write. A note keeps the
  * rest of its text, and gets its type only when it then validates without errors and no other note
  * gets a new one.
  */
-export function applySuggestions(collectionRoot: string, schemaDirectory: string, suggestions: TypeSuggestion[], reuse: Reuse = {}): AppliedSuggestions {
-  const interrupted = interruption(collectionRoot);
-  if (interrupted) throw new EditError("ER-14", interrupted);
-  const kept = reusing(schemaDirectory, reuse);
-  const state = collectionState(collectionRoot);
-  const disk = namesOnDisk(collectionRoot);
-  const before = readCollectionModel({ collectionRoot, schemaDirectory }, kept).report.results;
+export function planSuggestions(reading: Reading, suggestions: readonly TypeSuggestion[]): SuggestionPlan {
+  if (reading.interrupted) throw new EditError("ER-14", reading.interrupted);
+  const state = collectionState(reading.files);
+  const names = namesOf(reading.files);
+  const before = modelOf(reading).report.results;
   const skipped: AppliedSuggestions["skipped"] = [];
-  const typed = new Map<string, { type: string; name: string; original: Buffer; content: Buffer }>();
+  const typed = new Map<string, { type: string; read: string; content: string }>();
   const skip = (path: string, type: string, reason: string) => skipped.push({ path, type, reason });
   for (const { path, confidence, candidates } of suggestions) {
     const type = confidence === "high" ? candidates[0]?.type : undefined;
     if (!type) continue;
-    const [name, ...others] = disk.forms(path);
+    const [name, ...others] = names.forms(path);
     // A path that stands for several files does not tell which one gets the type.
     if (others.length) {
       skip(path, type, severalFiles(path, others.length + 1));
       continue;
     }
-    const original = readFileSync(join(collectionRoot, name!));
-    const text = original.toString("utf8");
+    const original = reading.files.read(name!);
+    const text = textOf(original);
     try {
-      if (!Buffer.from(text).equals(original)) throw new EditError("ER-14", "The file is not valid UTF-8");
-      typed.set(path, { type, name: name!, original, content: Buffer.from(setNoteField(text, "note_type", type, ["note_type"])) });
+      if (!sameBytes(bytesOf(text), original)) throw new EditError("ER-14", "The file is not valid UTF-8");
+      typed.set(path, { type, read: digest(original), content: setNoteField(text, "note_type", type, ["note_type"]) });
     } catch (error) {
       if (!(error instanceof EditError)) throw error;
       skip(path, type, error.message);
     }
   }
+  const writing = (paths: readonly string[]): PlannedWrite => ({
+    files: paths.map((path) => ({ path, content: typed.get(path)!.content })),
+    read: new Map(paths.map((path) => [path, typed.get(path)!.read])),
+    moves: [],
+    removed: [],
+    carried: [],
+    state,
+  });
   /** The first error that these types bring, for each note. */
   const errorsWith = (paths: readonly string[]): Map<string, string> => {
-    const content = new Map(paths.map((path) => [path, typed.get(path)!.content]));
-    const planned = { content, removed: new Set<string>(), moved: new Map<string, string>(), folders: [] };
-    const { results } = readCollectionModel({ collectionRoot, schemaDirectory }, { ...kept, planned }).report;
-    const own = results.filter(({ path }) => content.has(path));
-    const others = addedFindings(before, results, []).filter(({ path }) => !content.has(path));
+    const given = new Set(paths);
+    const { results } = modelOf(reading, { planned: plannedFiles(writing(paths)) }).report;
+    const own = results.filter(({ path }) => given.has(path));
+    const others = addedFindings(before, results, []).filter(({ path }) => !given.has(path));
     const errors = [...own, ...others].filter(({ severity }) => severity === "error").reverse();
     return new Map(errors.map(({ path, rule_id, message }) => [path, message.startsWith(rule_id) ? message : `${rule_id}: ${message}`]));
   };
@@ -182,10 +192,10 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
   add([...typed.keys()]);
   // The reason of a note can be another one that has another result now, such as the same unique value or a link to it.
   // So these notes get another try, all together and then one at a time, for as long as one of them gets its type.
-  const names = [...typed.keys()].map((path) => [path, path.slice(0, -".md".length), `[[${posix.basename(path, ".md")}`] as const);
+  const nameable = [...typed.keys()].map((path) => [path, path.slice(0, -".md".length), `[[${basename(path, ".md")}`] as const);
   const again = (): string[] => {
     const open = skipped.filter(
-      ({ path, reason }) => typed.has(path) && names.some(([other, ...forms]) => other !== path && forms.some((form) => reason.includes(form))),
+      ({ path, reason }) => typed.has(path) && nameable.some(([other, ...forms]) => other !== path && forms.some((form) => reason.includes(form))),
     );
     skipped.splice(0, skipped.length, ...skipped.filter((entry) => !open.includes(entry)));
     return open.map(({ path }) => path);
@@ -195,17 +205,11 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
     add(again());
     if (good.length === count) for (const path of again()) add([path]);
   }
-  // Through the journal, so that no other writer starts in the middle, and no text that was saved since is lost.
-  if (good.length)
-    writeFiles(collectionRoot, {
-      files: good.map((path) => {
-        const { name, original, content } = typed.get(path)!;
-        return { path: name, content, before: digest(original) };
-      }),
-      removed: [],
-      check: () => refuseChanged(state, collectionState(collectionRoot)),
-    });
-  return { applied: good.sort(compareUnicodeCodePoints), skipped: skipped.sort((one, other) => compareUnicodeCodePoints(one.path, other.path)) };
+  return {
+    applied: good.sort(compareUnicodeCodePoints),
+    skipped: skipped.sort((one, other) => compareUnicodeCodePoints(one.path, other.path)),
+    write: writing(good),
+  };
 }
 
 // Optimal string alignment distance: insertions, deletions, substitutions and adjacent transpositions.

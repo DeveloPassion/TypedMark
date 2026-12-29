@@ -1,6 +1,7 @@
-import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { type Dirent, existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, join } from "node:path";
 import { byName, type CollectionFiles, type Entry, type EntryKind } from "./collection-files";
+import { retry } from "./work-folder";
 
 const kindOf = (entry: { isSymbolicLink(): boolean; isDirectory(): boolean; isFile(): boolean }): EntryKind =>
   entry.isSymbolicLink() ? "link" : entry.isDirectory() ? "folder" : entry.isFile() ? "file" : "other";
@@ -23,25 +24,29 @@ class DiskEntry implements Entry {
   }
 }
 
+/** What is at a path of the disk itself, without following a link there. */
+export function kindAt(path: string): EntryKind | undefined {
+  try {
+    const entry = lstatSync(path, { throwIfNoEntry: false });
+    return entry && kindOf(entry);
+  } catch (error) {
+    // Below a file there is nothing. Windows says so without an error.
+    if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+    throw error;
+  }
+}
+
 /** The files on the disk, as they are at each question. */
 export function diskFiles(root: string): CollectionFiles {
   const at = (path: string) => (path ? join(root, path) : root);
   return {
     exists: (path) => existsSync(at(path)),
-    kind: (path) => {
-      try {
-        const entry = lstatSync(at(path), { throwIfNoEntry: false });
-        return entry && kindOf(entry);
-      } catch (error) {
-        // Below a file there is nothing. Windows says so without an error.
-        if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
-        throw error;
-      }
-    },
+    kind: (path) => kindAt(at(path)),
     list: (folder) =>
       readdirSync(at(folder), { withFileTypes: true })
         .map((entry) => new DiskEntry(at(folder), entry))
         .sort(byName),
-    read: (path) => readFileSync(at(path)),
+    read: (path, patient) => (patient ? retry(() => readFileSync(at(path))) : readFileSync(at(path))),
+    realName: (path) => basename(realpathSync.native(at(path))),
   };
 }

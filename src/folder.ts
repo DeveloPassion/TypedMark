@@ -1,14 +1,17 @@
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type { CollectionFiles } from "./collection-files";
 import type { CollectionModel } from "./collection-model";
 import { diskFiles } from "./disk-files";
+import { ignoresCase } from "./names";
 import { NoteCache } from "./note-cache";
+import type { Reading } from "./reading";
 import { SchemaRegistry } from "./schema-registry";
 import { stableFiles } from "./snapshot";
 import type { ValidateCollectionInput, ValidationReport } from "./types";
 import { readJson } from "./utf8";
 import { type ModelOptions, readModel, validationMode } from "./validator";
+import { interruption } from "./work-folder";
 
 /*
  * A collection in a folder on the disk, for the command line, the server, and the writers. What is
@@ -55,4 +58,17 @@ export function readCollectionModel(
   { files, registry, ...options }: Reuse & Omit<ModelOptions, "mode" | "referenceEdition" | "supportedExtensions"> & { files?: CollectionFiles } = {},
 ): CollectionModel {
   return readModel(files ?? diskFiles(collectionRoot), registry ?? schemasIn(schemaDirectory), { ...input, ...options });
+}
+
+/** What a planner needs of a folder. Its files are the ones on the disk at each question. */
+export function readingOf(collectionRoot: string, schemaDirectory: string, reuse: Reuse = {}): Reading {
+  const files = diskFiles(collectionRoot);
+  return {
+    files,
+    interrupted: interruption(collectionRoot),
+    ...reusing(schemaDirectory, reuse),
+    ignoresCase: ignoresCase(files),
+    windows: sep === "\\",
+    folder: resolve(collectionRoot),
+  };
 }

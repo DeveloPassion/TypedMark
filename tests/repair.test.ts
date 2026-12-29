@@ -3,11 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { validateCollection, schemasIn } from "../src/folder";
+import { applyRepair } from "../src/folder-writes";
+import { ignoresCase } from "../src/names";
+import { diskFiles } from "../src/disk-files";
+import { validateCollection, schemasIn, readingOf } from "../src/folder";
 import type { CollectionModel } from "../src/collection-model";
 import { planRepairs } from "../src/edits";
-import { ignoresCase } from "../src/names-on-disk";
-import { applyRepair, planRepair, type RepairScope } from "../src/repair";
+import { planRepair, type RepairScope } from "../src/repair";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const registry = schemasIn(schemaDirectory);
@@ -54,7 +56,7 @@ function put(root: string, path: string, text: string) {
   writeFileSync(join(root, path), text);
 }
 const project = (title: string, body = "", more: Data = {}) => fm({ note_type: "project", title, tags: ["project", "work"], ...more }, body);
-const plan = (root: string, scope: RepairScope = {}) => planRepair(root, schemaDirectory, scope, { registry });
+const plan = (root: string, scope: RepairScope = {}) => planRepair(readingOf(root, schemaDirectory, { registry }), scope);
 const text = (root: string, path: string) => readFileSync(join(root, path), "utf8");
 const findings = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.map(({ path, rule_id }) => `${rule_id} ${path}`);
 /** The files with their bytes, as the disk names them. */
@@ -191,7 +193,7 @@ test("two folders that differ only in their case are one on a disk that ignores 
   const { skipped, edit } = repaired(root);
   const kept = { from: "Inbox/B.md", to: "Tasks/sun/B.md" };
   const moved = ["A", "C"].map((name) => ({ from: `Inbox/${name}.md`, to: `Tasks/Sun/${name}.md` }));
-  if (ignoresCase(root)) {
+  if (ignoresCase(diskFiles(root))) {
     expect(edit.moves).toEqual(moved);
     expect(skipped.map(({ path, reason }) => [path, reason])).toEqual([
       [kept.from, "Tasks/sun/B.md cannot be used: Tasks/Sun/A.md is in the same folder on this disk, which has one name"],
@@ -430,7 +432,7 @@ test("a chain of notes that all stay needs two plans, and one complete reading",
     "Projects/N60.md": "A file.\n",
   });
   const moves = ({ notes }: CollectionModel) => new Map(notes.map(({ path }) => [path, { set: {}, refile: true, complete: false }]));
-  const { held, plans } = planRepairs(root, schemaDirectory, moves, { registry });
+  const { held, plans } = planRepairs(readingOf(root, schemaDirectory, { registry }), moves);
   expect([held.size, plans]).toEqual([60, { all: 2, complete: 1 }]);
 });
 

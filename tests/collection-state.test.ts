@@ -1,14 +1,17 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { join, resolve } from "node:path";
-import { validateCollection } from "../src/folder";
+import type { Reading } from "../src/reading";
+import { applyCreate, applyEdit, applyRetype, applySuggestions } from "../src/folder-writes";
+import { diskFiles } from "../src/disk-files";
+import { validateCollection, readingOf } from "../src/folder";
 import { planAddition } from "../src/add-system";
 import { collectionState, differences } from "../src/collection-state";
-import { applyCreate, planCreate } from "../src/create";
-import { applyEdit, planEdit } from "../src/edits";
+import { planCreate } from "../src/create";
+import { planEdit } from "../src/edits";
 import { interruption, recoverFiles, WORK, writeFiles } from "../src/journal";
-import { applyRetype, planRetype } from "../src/retype";
-import { applySuggestions, suggestTypes } from "../src/suggest-types";
+import { planRetype } from "../src/retype";
+import { suggestTypes, planSuggestions } from "../src/suggest-types";
 import { applyUpdate } from "../src/update";
 import { applyUpgrade, planUpgrade } from "../src/upgrade";
 import { collection, plan as planUpdate, read, schema, schemaDirectory, second, snapshot, system, write } from "./update-fixture";
@@ -24,9 +27,9 @@ const errors = (root: string) =>
   validateCollection({ collectionRoot: root, schemaDirectory }).results.filter(({ severity }) => severity === "error" || severity === "warn");
 const person = (title: string, extra = "") => `---\nnote_type: person\ntitle: ${title}\n${extra}---\n`;
 const task = (title: string, body = "") => `---\nnote_type: task\ntitle: ${title}\n---\n${body}`;
-const create = (root: string, noteType: string, values: Record<string, unknown>) => planCreate(root, schemaDirectory, { noteType, values });
-const edit = (root: string, path: string, set: Record<string, unknown>) => planEdit(root, schemaDirectory, { path, set });
-const rename = (root: string, path: string, renameTo: string) => planEdit(root, schemaDirectory, { path, renameTo });
+const create = (root: string, noteType: string, values: Record<string, unknown>) => planCreate(readingOf(root, schemaDirectory), { noteType, values });
+const edit = (root: string, path: string, set: Record<string, unknown>) => planEdit(readingOf(root, schemaDirectory), { path, set });
+const rename = (root: string, path: string, renameTo: string) => planEdit(readingOf(root, schemaDirectory), { path, renameTo });
 
 describe("two plans that were made at the same time", () => {
   test("do not take the same number of a sequence", async () => {
@@ -55,7 +58,9 @@ describe("two plans that were made at the same time", () => {
     expect(() => applyCreate(root, linking)).toThrow("People/Nick.md");
     // The next plan sees the note, so the caller learns whom the name reaches.
     applyCreate(root, create(root, "task", { title: "T", owner: "[[Nick]]" }));
-    expect(planEdit(root, schemaDirectory, { path: "People/Nick.md", renameTo: "People/Nic.md" }).rewrites).toEqual([{ path: "Tasks/T.md", links: 1 }]);
+    expect(planEdit(readingOf(root, schemaDirectory), { path: "People/Nick.md", renameTo: "People/Nic.md" }).rewrites).toEqual([
+      { path: "Tasks/T.md", links: 1 },
+    ]);
   });
 
   test("do not leave a new link to a note that moved", async () => {
@@ -106,7 +111,7 @@ const writers: Record<string, (root: string) => () => void> = {
   edit: (root) => prepared(edit(root, "Tasks/Call.md", { effort: 3 }), (plan) => applyEdit(root, plan)),
   rename: (root) => prepared(rename(root, "Tasks/Call.md", "Tasks/Other.md"), (plan) => applyEdit(root, plan)),
   create: (root) => prepared(create(root, "task", { title: "New" }), (plan) => applyCreate(root, plan)),
-  retype: (root) => prepared(planRetype(root, schemaDirectory, "Tasks/Call.md", "person"), (plan) => applyRetype(root, plan)),
+  retype: (root) => prepared(planRetype(readingOf(root, schemaDirectory), "Tasks/Call.md", "person"), (plan) => applyRetype(root, plan)),
   update: (root) => prepared(planUpdate(root, system(), second(), { drop: ["person.email"] }), (plan) => applyUpdate(root, plan)),
   add: (root) => {
     const other = system({ config: "" });
@@ -207,39 +212,50 @@ test("a change while the plan is made stops the write, or already the plan", asy
   }
 });
 
-test("a plan of retype stops when its copy is not what the model read", async () => {
+type Moments = Record<number, () => void>;
+/** A reading of the disk on which something happens before or after a note is read for the given time. */
+function interfering(root: string, path: string, { before = {}, after = {} }: { before?: Moments; after?: Moments }): Reading {
+  const reading = readingOf(root, schemaDirectory);
+  let count = 0;
+  const read: Reading["files"]["read"] = (name, patient) => {
+    if (name !== path) return reading.files.read(name, patient);
+    before[++count]?.();
+    const content = reading.files.read(name, patient);
+    after[count]?.();
+    return content;
+  };
+  return { ...reading, files: { ...reading.files, read } };
+}
+
+test("a plan of retype stops when its second look is not what the model read", async () => {
   const root = await collection(system(), BASE);
-  const real = fs.cpSync;
-  const spy = spyOn(fs, "cpSync").mockImplementation(((from: string, to: string, options: fs.CopySyncOptions) => {
-    write(root, "People/Bob.md", person("Bob", "email: b\n"));
-    return real(from, to, options);
-  }) as typeof fs.cpSync);
-  try {
-    expect(planRetype(root, schemaDirectory, "Tasks/Call.md", "person").unresolved).toEqual([
-      { rule: "ER-14", message: "The collection changed after the plan: People/Bob.md. Make the plan again; nothing was written" },
-    ]);
-  } finally {
-    spy.mockRestore();
-  }
+  const change = () => write(root, "People/Bob.md", person("Bob", "email: b\n"));
+  expect(planRetype(interfering(root, "People/Bob.md", { after: { 1: change } }), "Tasks/Call.md", "person").unresolved).toEqual([
+    { rule: "ER-14", message: "The collection changed after the plan: People/Bob.md. Make the plan again; nothing was written" },
+  ]);
 });
 
-test("a plan of retype stops when its copy has a text that another write took back", async () => {
+test("a plan of retype stops when a later look has a text that another write took back", async () => {
   const root = await collection(system(), BASE);
-  const real = fs.cpSync;
-  const spy = spyOn(fs, "cpSync").mockImplementation(((from: string, to: string, options: fs.CopySyncOptions) => {
-    write(root, "Tasks/Late.md", task("Late"));
-    const old = read(root, "People/Bob.md");
+  const old = read(root, "People/Bob.md");
+  const change = () => {
+    write(root, "People/Abe.md", person("Abe"));
     write(root, "People/Bob.md", person("Bob", "email: b\n"));
-    real(from, to, options);
+  };
+  const back = () => {
     write(root, "People/Bob.md", old);
-    rmSync(join(root, "Tasks/Late.md"));
-  }) as typeof fs.cpSync);
-  try {
-    expect(planRetype(root, schemaDirectory, "Tasks/Call.md", "person").unresolved.map(({ message }) => message)).toEqual([
-      "The collection changed after the plan: People/Bob.md, Tasks/Late.md. Make the plan again; nothing was written",
+    rmSync(join(root, "People/Abe.md"));
+  };
+  // The planner reads the text itself after its model, and the last look is the one that judges the result.
+  for (const [changed, restored] of [
+    [1, 3],
+    [3, 5],
+  ] as const) {
+    const plan = planRetype(interfering(root, "People/Bob.md", { after: { [changed]: change }, before: { [restored]: back } }), "Tasks/Call.md", "person");
+    expect(plan.unresolved.map(({ message }) => message)).toEqual([
+      "The collection changed after the plan: People/Abe.md, People/Bob.md. Make the plan again; nothing was written",
     ]);
-  } finally {
-    spy.mockRestore();
+    if (fs.existsSync(join(root, "People/Abe.md"))) back();
   }
 });
 
@@ -263,19 +279,19 @@ test("the comparison runs with the lock, before anything changes", async () => {
 
 test("a state names each file by its normalized path, and two files with one path by both contents", async () => {
   const root = await collection(system(), BASE);
-  const state = collectionState(root);
+  const state = collectionState(diskFiles(root));
   expect(state.get("Files/one.png")).toBe("a file");
   expect(state.get("People/Ann.md")).toMatch(/^[0-9a-f]{64}$/u);
   expect(state.has(".typedmark/templates/task.md")).toBe(true);
   write(root, "Cafe\u0301.md", "one");
-  expect(differences(state, collectionState(root))).toEqual(["Caf\u00e9.md"]);
+  expect(differences(state, collectionState(diskFiles(root)))).toEqual(["Caf\u00e9.md"]);
 });
 
 describe("suggest-types --write", () => {
   const loose = { "Tasks/Loose.md": "---\ntitle: Loose\neffort: 1\ndue: 2026-12-24\n---\nText\n" };
   const suggested = async (type: string) => {
     const root = await collection(system(), { ...BASE, ...loose });
-    const [suggestion] = suggestTypes(root, schemaDirectory);
+    const [suggestion] = suggestTypes(readingOf(root, schemaDirectory));
     expect(suggestion?.candidates[0]?.type).toBe("task");
     return { root, suggestions: [{ ...suggestion!, confidence: "high" as const, candidates: [{ ...suggestion!.candidates[0]!, type }] }] };
   };
@@ -289,7 +305,7 @@ describe("suggest-types --write", () => {
       return real(path, ...rest);
     }) as typeof fs.readFileSync);
     try {
-      expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow(
+      expect(() => applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestions))).toThrow(
         "The collection changed after the plan: Tasks/Loose.md. Make the plan again; nothing was written",
       );
     } finally {
@@ -301,10 +317,10 @@ describe("suggest-types --write", () => {
     const { root, suggestions } = await suggested("person");
     fs.mkdirSync(join(root, WORK));
     write(root, `${WORK}/writer`, "{}");
-    expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow("interrupted");
+    expect(() => applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestions))).toThrow("interrupted");
     rmSync(join(root, WORK), { recursive: true });
     write(root, ".typedmark/schemas/person.md", schema("person", '{folder_pattern: People, note_name_pattern: "{title}"}', ["title: {type: text}"]));
-    expect(applySuggestions(root, schemaDirectory, suggestions).applied).toEqual([]);
+    expect(applySuggestions(root, planSuggestions(readingOf(root, schemaDirectory), suggestions)).applied).toEqual([]);
     expect(read(root, "Tasks/Loose.md")).toBe(loose["Tasks/Loose.md"]);
   });
 });

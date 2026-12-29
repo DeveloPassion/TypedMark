@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { validateCollection } from "../src/folder";
-import { applyCreate, planCreate, type CreateRequest } from "../src/create";
+import { applyCreate } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
+import { planCreate, type CreateRequest } from "../src/create";
 import { instantiateSystem } from "../src/system";
 import { regionDigest } from "../src/template-drift";
 
@@ -62,7 +63,7 @@ function collection(notes: Record<string, string | Data>, { config = {}, types =
 }
 const runtime = { instant: () => "2027-01-02T10:00:00Z", uuid: () => "00000000-0000-4000-8000-000000000000" };
 const plan = (root: string, noteType: string, values: Data = {}, extra: Partial<CreateRequest> = {}) =>
-  planCreate(root, schemaDirectory, { noteType, values, runtime, ...extra });
+  planCreate(readingOf(root, schemaDirectory), { noteType, values, runtime, ...extra });
 function create(root: string, noteType: string, values: Data = {}, extra: Partial<CreateRequest> = {}) {
   const planned = plan(root, noteType, values, extra);
   expect(planned.unresolved).toEqual([]);

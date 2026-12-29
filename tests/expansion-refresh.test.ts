@@ -3,11 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { validateCollection } from "../src/folder";
-import { applyEdit, planEdit, type EditRequest } from "../src/edits";
+import { applyEdit, applyRetype } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
+import { planEdit, type EditRequest } from "../src/edits";
 import type { CollectionModel, ExpansionState } from "../src/collection-model";
 import { refreshExpansions, withRegion } from "../src/expansion-refresh";
-import { applyRetype, planRetype } from "../src/retype";
+import { planRetype } from "../src/retype";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];
@@ -78,7 +79,7 @@ function collection(notes: Record<string, [Data, string?]>, config: Data = {}) {
 const note = (title: string, extra: Data = {}) => ({ note_type: "note", title, ...extra });
 const results = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.map(({ code, path }) => `${code}:${path}`);
 const plan = (root: string, request: EditRequest) =>
-  planEdit(root, schemaDirectory, { runtime: { instant: () => "2027-01-01T00:00:00Z", uuid: () => "" }, ...request });
+  planEdit(readingOf(root, schemaDirectory), { runtime: { instant: () => "2027-01-01T00:00:00Z", uuid: () => "" }, ...request });
 function edit(root: string, request: EditRequest) {
   const planned = plan(root, request);
   expect(planned.unresolved).toEqual([]);
@@ -239,7 +240,7 @@ test("a source that breaks a rule is reported when the change breaks it, and not
     "N.md": [note("N"), own.replace("[[T]]", "[[Nobody]]")],
   });
   expect(plan(root, { path: "A.md", set: { summary: "x" } }).notEvaluated).toEqual([]);
-  const typed = planRetype(root, schemaDirectory, "Tasks/T.md", "note", { accept: ["A.md"] });
+  const typed = planRetype(readingOf(root, schemaDirectory), "Tasks/T.md", "note", { accept: ["A.md"] });
   expect(typed.notEvaluated).toEqual([{ path: "A.md", expansion: "own", reason: "Undeclared source field project" }]);
 });
 
@@ -255,7 +256,7 @@ test("a re-typing refreshes the note itself and the other notes", () => {
     ],
   });
   expect(results(root)).toEqual([]);
-  const typed = planRetype(root, schemaDirectory, "Tasks/T.md", "note");
+  const typed = planRetype(readingOf(root, schemaDirectory), "Tasks/T.md", "note");
   expect(typed.unresolved).toEqual([]);
   expect(typed.affected).toEqual([]);
   expect(typed.refreshed.map(({ path }) => path)).toEqual(["A.md", "T.md"]);
@@ -273,7 +274,7 @@ test("a re-typing without a move refreshes what reads the type", () => {
     storage: { folder_pattern: "", note_name_pattern: "{title}" },
     frontmatter: { summary: { type: "integer", nullable: true } },
   });
-  const typed = planRetype(root, schemaDirectory, "A.md", "plain");
+  const typed = planRetype(readingOf(root, schemaDirectory), "A.md", "plain");
   expect(typed.unresolved).toEqual([]);
   expect(typed.refreshed).toEqual([{ path: "A.md", expansions: ["own"] }]);
   applyRetype(root, typed);
@@ -408,7 +409,7 @@ test("a note_field link that reaches another note after the change is named, and
   expect(read(root, "Names.md")).toContain('"note":"[[S]]"');
   // The note itself can move, and its link goes with it.
   expect(plan(root, { path: "Q.md", set: { summary: "z" } }).retargeted).toEqual([]);
-  const typed = planRetype(root, schemaDirectory, "Q.md", "task");
+  const typed = planRetype(readingOf(root, schemaDirectory), "Q.md", "task");
   expect(typed.unresolved).toEqual([]);
   expect(typed.retargeted).toEqual([]);
 });

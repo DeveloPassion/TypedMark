@@ -1,16 +1,15 @@
-import { readFileSync } from "node:fs";
-import { join, posix } from "node:path";
-import { severalFiles } from "./names";
-import { readCollectionModel, type Reuse } from "./folder";
+import { bytesOf, sameBytes, textOf } from "./bytes";
+import { digest } from "./digest";
+import { namesOf, severalFiles } from "./names";
+import { basename } from "./posix-path";
 import { affectedNotes, notAccepted } from "./affected-notes";
 import { noteFieldDefinitions, type CollectionModel, type ManagedNote, type PlannedFiles } from "./collection-model";
 import type { CollectionState } from "./collection-state";
 import { plannedFiles } from "./added-findings";
 import { bodyStart, editFrontmatter, EditError, mandatoryTags, planEdit, renameFrontmatterKeys, setNoteField, type EditIssue } from "./edits";
 import { explained } from "./field-needs";
-import { digest } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
-import { namesOnDisk } from "./names-on-disk";
+import { modelOf, type Reading } from "./reading";
 import { noteRepair, refusal } from "./repair";
 import type { RetypeOptions, RetypePlan } from "./retype";
 import { eolOf, withHeadings } from "./starter-body";
@@ -18,13 +17,10 @@ import type { FixAction, ValidationResult } from "./types";
 import { givenValues, isDerived, nestedValue, cycleIssues, unclearIssues } from "./writer-values";
 
 type Data = Record<string, unknown>;
-interface Reading {
-  collectionRoot: string;
-  schemaDirectory: string;
-  /** The collection as it is. */
+/** The collection as it is. */
+interface Known {
   before: CollectionModel;
   state: CollectionState;
-  reuse: Reuse;
 }
 export const BLOCK_INFO = "typedmark-preserved";
 
@@ -35,7 +31,7 @@ export const BLOCK_INFO = "typedmark-preserved";
  * The plan adds what the type asks for and what has one answer, and stops when the note would not conform.
  * With a first type, it never puts a value in the place of another one that the note has: `--set` does that.
  */
-export function planOwnType({ collectionRoot, schemaDirectory, before, state, reuse }: Reading, plan: RetypePlan, options: RetypeOptions): RetypePlan {
+export function planOwnType(reading: Reading, { before, state }: Known, plan: RetypePlan, options: RetypeOptions): RetypePlan {
   const { path, to } = plan;
   const refuse = (...issues: EditIssue[]) => {
     plan.unresolved.push(...issues);
@@ -46,16 +42,16 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
   const own = before.notes.find((candidate) => candidate.path === path);
   const first = own === undefined;
   if (document.frontmatterValid === false) return refuse({ rule: "ER-1", message: `The frontmatter of ${path} cannot be read. Correct it in the file first` });
-  const forms = namesOnDisk(collectionRoot).forms(path);
+  const forms = namesOf(reading.files).forms(path);
   if (forms.length > 1) return refuse({ rule: "ER-14", message: severalFiles(path, forms.length) });
-  const bytes = readFileSync(join(collectionRoot, forms[0]!));
-  const original = bytes.toString("utf8");
+  const bytes = reading.files.read(forms[0]!);
+  const original = textOf(bytes);
   const failed = (error: unknown) => {
     if (!(error instanceof EditError)) throw error;
     return refuse({ rule: error.rule_id, message: `${path}: ${error.message.slice(error.rule_id.length + 2)}` });
   };
   if (digest(bytes) !== document.digest) return refuse({ rule: "ER-14", message: `${path} changed while the plan was made; make the plan again` });
-  if (!Buffer.from(original).equals(bytes)) return refuse({ rule: "ER-14", message: `${path} is not valid UTF-8, so its text cannot be written again` });
+  if (!sameBytes(bytesOf(original), bytes)) return refuse({ rule: "ER-14", message: `${path} is not valid UTF-8, so its text cannot be written again` });
 
   const schema = before.schemas.get(to)!;
   const fields = noteFieldDefinitions(schema) as ManagedNote["fields"];
@@ -85,8 +81,8 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
   for (const name of names.values()) if (fields[name]!.inverse !== undefined && !Object.hasOwn(asked, name)) asked[name] = stored[name];
 
   const read = (content: string) => {
-    const planned: PlannedFiles = { content: new Map([[path, Buffer.from(content)]]), removed: new Set(), moved: new Map(), folders: [] };
-    return readCollectionModel({ collectionRoot, schemaDirectory }, { ...reuse, planned });
+    const planned: PlannedFiles = { content: new Map([[path, bytesOf(content)]]), removed: new Set(), moved: new Map(), folders: [] };
+    return modelOf(reading, { planned });
   };
   const typeAt = (model: CollectionModel, place: string) => model.notes.find((candidate) => candidate.path === place)?.noteType;
 
@@ -136,12 +132,9 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
     }
     const typed = { content: text, read: document.digest!, changed: text !== original, stale, first, before, state, model };
     const planned = (values: Data) => {
-      const edit = planEdit(collectionRoot, schemaDirectory, { path, set: { ...values, ...asked }, typed, runtime: options.runtime }, reuse);
+      const edit = planEdit(reading, { path, set: { ...values, ...asked }, typed, runtime: options.runtime });
       const target = edit.moves.find(({ from }) => from === path)?.to ?? path;
-      const after =
-        edit.unresolved.length || !edit.files.length
-          ? before
-          : readCollectionModel({ collectionRoot, schemaDirectory }, { ...reuse, planned: plannedFiles(edit) });
+      const after = edit.unresolved.length || !edit.files.length ? before : modelOf(reading, { planned: plannedFiles(edit) });
       return { edit, target, after };
     };
     let result = planned(fixed);
@@ -151,14 +144,14 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
       if (result.edit.unresolved.length || (next && next.values.title !== title)) {
         const titled = planned({ ...fixed, title });
         // `2026-11-02 - Kickoff.md` has the date of its new name already, so the title is only the rest.
-        const [old, now] = [path, titled.target].map((place) => posix.basename(place, ".md"));
+        const [old, now] = [path, titled.target].map((place) => basename(place, ".md"));
         const at = now!.lastIndexOf(title);
         const [front, back] = at < 0 ? ["", ""] : [now!.slice(0, at), now!.slice(at + title.length)];
         const start = shared(front, (part) => old!.startsWith(part));
         const end = shared([...back].reverse().join(""), (part) => old!.endsWith([...part].reverse().join("")));
         const rest = old!.slice(start, old!.length - end).trim();
         if (rest && start + end) {
-          const retitled = planOwnType({ collectionRoot, schemaDirectory, before, state, reuse }, plan, { ...options, values: { ...given, title: rest } });
+          const retitled = planOwnType(reading, { before, state }, plan, { ...options, values: { ...given, title: rest } });
           retitled.completed = [...new Set([...retitled.completed, "title"])].sort();
           return retitled;
         }

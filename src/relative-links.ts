@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { normalize } from "./posix-path";
 import type { ParsedNoteLink } from "./note-links";
 
 /** Whether what a link reaches depends on the folder of its note. */
@@ -10,7 +10,7 @@ export const isRelative = ({ form, target }: ParsedNoteLink): boolean => (form =
  */
 export function startsOf(links: readonly ParsedNoteLink[], paths: readonly string[], name: string): string[] {
   const starts = links.filter(isRelative).flatMap(({ target }) => {
-    const [, up, tail] = /^((?:\.\.\/)*)(.*)$/su.exec(posix.normalize(target.normalize("NFC")))!;
+    const [, up, tail] = /^((?:\.\.\/)*)(.*)$/su.exec(normalize(target.normalize("NFC")))!;
     const end = `/${tail!.replace(/\.md$/u, "")}.md`;
     return paths
       .filter((path) => `/${path}`.endsWith(end))

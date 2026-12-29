@@ -1,26 +1,23 @@
-import { chmodSync, cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
 import { parseDocument, stringify } from "yaml";
-import { severalFiles } from "./names";
-import { readCollectionModel, reusing, validatedModel, type Reuse } from "./folder";
-import { isWork } from "./paths";
-import { InputError, messageOf } from "./errors";
+import { plannedFiles } from "./added-findings";
+import { bytesOf, textOf } from "./bytes";
+import { MemoryFiles, withFiles } from "./collection-files";
+import { logicalPath, namesOf, severalFiles } from "./names";
+import { messageOf } from "./errors";
 import { affectedNotes, notAccepted, type AffectedNote } from "./affected-notes";
 import { noteFieldDefinitions, type CollectionModel, configurationIssues } from "./collection-model";
 import { holdsItself } from "./cycles";
 import { markerArchived } from "./archive-markers";
-import { collectionState, copyDifferences, refuse, withNotesOf, type CollectionState } from "./collection-state";
-import { applyEdit, blockedTargets, frontmatterDocument, planEdit, type EditPlan } from "./edits";
+import { collectionState, differences, refuse, withNotesOf, type CollectionState } from "./collection-state";
+import { frontmatterDocument, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { inexactDecimal } from "./exact-integers";
 import { exactData } from "./exact-reading";
 import { BLOCK_INFO, mappingMessage, planOwnType } from "./first-type";
-import { digest, interruption } from "./journal";
 import { locateBodyBlocks } from "./markdown-headings";
-import { logicalPath, namesOnDisk } from "./names-on-disk";
 import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
 import { deepYaml } from "./nesting";
+import { modelOf, type Reading } from "./reading";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./storage";
 import { sameData } from "./canonical";
@@ -114,24 +111,13 @@ export interface RetypePlan {
 /**
  * Plan converting one managed note to another concrete type without losing
  * information (Note Re-typing, RT-1..RT-20). A note without a type gets its first one, and
- * a note that has the type already gets what is missing: see `planOwnType`. The plan is validated on a staged
- * copy of the collection; nothing is written here.
+ * a note that has the type already gets what is missing: see `planOwnType`. The plan is validated on the
+ * collection as the write leaves it; nothing is written here.
  */
-export function planRetype(
-  collectionRoot: string,
-  schemaDirectory: string,
-  notePath: string,
-  to: string,
-  options: RetypeOptions = {},
-  reuse: Reuse = {},
-): RetypePlan {
-  const path = logicalPath(notePath);
-  const interrupted = interruption(collectionRoot);
-  // Taken before the note is read, so that each later change of the note stops the write.
-  const read = digestAt(collectionRoot, path);
-  const seen = collectionState(collectionRoot, { notes: false });
-  const shared = reusing(schemaDirectory, reuse);
-  const model = readCollectionModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, shared);
+export function planRetype(reading: Reading, notePath: string, to: string, options: RetypeOptions = {}): RetypePlan {
+  const path = logicalPath(notePath, reading);
+  const seen = collectionState(reading.files, { notes: false });
+  const model = modelOf(reading);
   const note = model.notes.find((candidate) => candidate.path.normalize("NFC") === path);
   const plan: RetypePlan = {
     path,
@@ -161,9 +147,8 @@ export function planRetype(
     affected: [],
   };
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
-  // The copy that the plan works on does not have the work folder.
-  if (interrupted) {
-    unresolved("ER-14", interrupted);
+  if (reading.interrupted) {
+    unresolved("ER-14", reading.interrupted);
     return plan;
   }
   plan.unresolved.push(...configurationIssues(model, "RT-1"));
@@ -171,7 +156,7 @@ export function planRetype(
   const target = model.schemas.get(to);
   const typable = target && !target.abstract && !model.schemaIssues?.has(to);
   if (typable && (note ? note.noteType === to : model.documents.some((document) => document.path === path)))
-    return planOwnType({ collectionRoot, schemaDirectory, before: model, state: withNotesOf(seen, model), reuse: shared }, plan, options);
+    return planOwnType(reading, { before: model, state: withNotesOf(seen, model) }, plan, options);
   const { values: given, unclear } = givenValues(options.values, target && noteFieldDefinitions(target));
   plan.unresolved.push(...cycleIssues(given), ...unclearIssues(unclear, model, to));
   if (!model.documents.some((document) => document.path === path)) unresolved("RT-1", `${notePath} is not a note of the collection`);
@@ -187,12 +172,12 @@ export function planRetype(
     !validateFieldValue(value, definition, timezone, vocabularies);
 
   // The whole frontmatter is written again, so each number needs all of its digits (RT-3).
-  const forms = namesOnDisk(collectionRoot).forms(path);
+  const forms = namesOf(reading.files).forms(path);
   if (forms.length > 1) {
     unresolved("ER-14", severalFiles(path, forms.length));
     return plan;
   }
-  const document = frontmatterDocument(readFileSync(join(collectionRoot, forms[0]!), "utf8"));
+  const document = frontmatterDocument(textOf(reading.files.read(forms[0]!)));
   const decimal = inexactDecimal(document);
   if (decimal !== undefined) unresolved("RT-3", `The frontmatter must be written again, and the number ${decimal} would lose digits`);
   for (const [field, value] of Object.entries(note.stored))
@@ -383,22 +368,9 @@ export function planRetype(
   if (remaining.length) body = `${body.replace(/\n+$/u, "")}\n\n${preservationBlock(remaining)}`;
 
   plan.content = `---\n${stringify(frontmatter, { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
-  if (!plan.unresolved.length) stageAndValidate(collectionRoot, schemaDirectory, plan, model, withNotesOf(seen, model), read, options, unresolved, shared);
+  if (!plan.unresolved.length) planWrite(reading, forms[0]!, plan, model, withNotesOf(seen, model), options, unresolved);
   if (plan.unresolved.length) delete plan.content;
   return plan;
-}
-
-/** Apply a plan with no unresolved requirements, all or nothing (RT-12). */
-export function applyRetype(collectionRoot: string, plan: RetypePlan): void {
-  if (plan.unresolved.length || !plan.edit) throw new InputError("The re-typing plan has unresolved requirements");
-  applyEdit(collectionRoot, plan.edit);
-}
-
-/** The digest of the one file that a path stands for. */
-function digestAt(root: string, path: string): string | undefined {
-  const [name, ...others] = namesOnDisk(root).forms(path);
-  const file = join(root, name!);
-  return !others.length && lstatSync(file, { throwIfNoEntry: false })?.isFile() ? digest(readFileSync(file)) : undefined;
 }
 
 function preservationBlock(entries: PreservedEntry[]): string {
@@ -408,67 +380,54 @@ function preservationBlock(entries: PreservedEntry[]): string {
   return `${fence}${BLOCK_INFO}\n${yaml}${fence}\n`;
 }
 
-function stageAndValidate(
-  root: string,
-  schemaDirectory: string,
+/** Plan the write of the converted note with everything that follows from it, and judge the collection as it is after that. */
+function planWrite(
+  reading: Reading,
+  name: string,
   plan: RetypePlan,
   before: CollectionModel,
   state: CollectionState,
-  read: string | undefined,
   { accept = [], runtime }: RetypeOptions,
   unresolved: (rule: string, message: string) => void,
-  reuse: Reuse,
 ) {
-  const stage = mkdtempSync(join(tmpdir(), "typedmark-retype-"));
-  try {
-    // The model reads no links (CM-547), and Windows asks for a privilege to create one.
-    const real = realpathSync(root);
-    const filter = (source: string) => !source.split(/[\\/]/u).includes(".git") && !lstatSync(source).isSymbolicLink() && !isWork(relative(real, source));
-    cpSync(real, stage, { recursive: true, filter });
+  const converted = { ...reading, files: withFiles(reading.files, new MemoryFiles([[name, bytesOf(plan.content!)]])) };
+  // A path change is an edit-planner rename of the re-typed note: dependents move and links are rewritten (RT-9, ER-7 to ER-14).
+  // Without one, a link of another note can still need its full path, because the note has another type now (ER-10).
+  const edit = planEdit(converted, { path: plan.path, renameTo: plan.targetPath, before, runtime });
+  // The new text comes from the first look at the files, and the rest of the plan from later ones, so each must see the same collection.
+  const unchanged = (now: CollectionState) => {
     try {
-      // The new text comes from the model, and the rest of the plan from this copy, so both must be the same collection.
-      refuse(copyDifferences(state, stage, root));
+      refuse(differences(state, now).filter((path) => path !== plan.path));
+      return true;
     } catch (error) {
-      return unresolved("ER-14", messageOf(error));
+      unresolved("ER-14", messageOf(error));
+      return false;
     }
-    const name = join(stage, namesOnDisk(stage).of(plan.path));
-    // The copy of a read-only note is read-only too.
-    chmodSync(name, 0o600);
-    writeFileSync(name, plan.content!);
-    // A path change is an edit-planner rename of the re-typed note: dependents move and links are rewritten (RT-9, ER-7 to ER-14).
-    // Without one, a link of another note can still need its full path, because the note has another type now (ER-10).
-    const edit = planEdit(stage, schemaDirectory, { path: plan.path, renameTo: plan.targetPath, before, runtime }, reuse);
-    for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
-    // The copy has no links, so the collection itself shows what is at a target.
-    const leaving = new Set([...edit.moves, ...edit.carried].map(({ from }) => from));
-    if (!edit.unresolved.length)
-      for (const issue of blockedTargets(root, namesOnDisk(root), [...edit.moves, ...edit.carried], (path) => leaving.has(path), edit.recased))
-        unresolved("ER-14", issue);
-    if (plan.unresolved.length) return;
-    const written = edit.files.find((file) => file.path === plan.targetPath);
-    if (written) plan.content = written.content;
-    else edit.files.push({ path: plan.targetPath, content: plan.content! });
-    edit.read.set(plan.path, digestAt(stage, plan.path)!);
-    applyEdit(stage, edit);
-    // The copy had the converted note already; the collection still has the note as it was.
-    edit.read.set(plan.path, read!);
-    edit.state = state;
-    const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, notCompleted, carried: carriedFiles } = edit;
-    Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, notCompleted, carriedFiles });
-    const validate = (collectionRoot: string) => validatedModel({ collectionRoot, schemaDirectory, mode: "instantiated_collection" }, reuse);
-    const after = validate(stage);
-    const type = after.notes.find(({ path }) => path === plan.targetPath)?.noteType;
-    // Without this look, a note could lose its type when the mappings of the collection do not read `note_type`.
-    if (type !== plan.to && !after.associationIssue) unresolved(type ? "CM-73" : "CM-72", mappingMessage(plan.targetPath, plan.to, type));
-    const { results } = after.report;
-    for (const { path, severity, rule_id, code, message } of results)
-      if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);
-    plan.affected = affectedNotes(() => validate(root).report.results, results, plan.targetPath, plan.moves);
-    plan.affected.push(...lostLinks(before, plan));
-    for (const { rule, message } of notAccepted(plan.affected, accept)) unresolved(rule, message);
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
-  }
+  };
+  if (!unchanged(edit.state)) return;
+  for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
+  if (plan.unresolved.length) return;
+  const written = edit.files.find((file) => file.path === plan.targetPath);
+  if (written) plan.content = written.content;
+  else edit.files.push({ path: plan.targetPath, content: plan.content! });
+  const after = modelOf(converted, { planned: plannedFiles(edit) });
+  const places = new Set(edit.files.map(({ path }) => path));
+  const others = { documents: after.documents.filter(({ path }) => !places.has(path)) };
+  if (!unchanged(withNotesOf(edit.state, others))) return;
+  // The planner saw the converted note; the collection still has the note as it was.
+  edit.read.set(plan.path, before.documents.find(({ path }) => path === plan.path)!.digest!);
+  edit.state = state;
+  const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, notCompleted, carried: carriedFiles } = edit;
+  Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, notCompleted, carriedFiles });
+  const type = after.notes.find(({ path }) => path === plan.targetPath)?.noteType;
+  // Without this look, a note could lose its type when the mappings of the collection do not read `note_type`.
+  if (type !== plan.to && !after.associationIssue) unresolved(type ? "CM-73" : "CM-72", mappingMessage(plan.targetPath, plan.to, type));
+  const { results } = after.report;
+  for (const { path, severity, rule_id, code, message } of results)
+    if (path === plan.targetPath && severity === "error") unresolved(rule_id, `${code}: ${message}`);
+  plan.affected = affectedNotes(() => before.report.results, results, plan.targetPath, plan.moves);
+  plan.affected.push(...lostLinks(before, plan));
+  for (const { rule, message } of notAccepted(plan.affected, accept)) unresolved(rule, message);
 }
 
 /** Names in other notes that reach the note now, in fields that do not admit its new type (FDR-163). A path still reaches it. */

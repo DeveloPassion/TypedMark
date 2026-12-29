@@ -3,17 +3,18 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { inspect } from "node:util";
+import { ignoresCase } from "../src/names";
+import { applyEdit } from "../src/folder-writes";
 import { viewInFolder } from "../src/folder-view";
 import { stableFiles } from "../src/snapshot";
 import { diskFiles } from "../src/disk-files";
-import { readCollectionModel, validatedModel, schemasIn } from "../src/folder";
+import { readCollectionModel, validatedModel, schemasIn, readingOf } from "../src/folder";
 import { findingsOfEdit } from "../src/added-findings";
 import { MemoryFiles } from "../src/collection-files";
 import type { CollectionModel } from "../src/collection-model";
 import { planCreate } from "../src/create";
-import { applyEdit, planEdit } from "../src/edits";
+import { planEdit } from "../src/edits";
 import { reasonOf } from "../src/errors";
-import { ignoresCase } from "../src/names-on-disk";
 import { OpenCollection } from "../src/open-collection";
 import { readNote } from "../src/read";
 import { planRetype } from "../src/retype";
@@ -228,14 +229,14 @@ test("each planner gives the same plan with what a server keeps, and changes not
   const root = collection();
   const open = new OpenCollection(registry);
   const asked: Array<(reuse?: OpenCollection["reuse"]) => unknown> = [
-    (reuse) => planEdit(root, schemaDirectory, { path: "Projects/P.md", renameTo: "Projects/Z.md" }, reuse),
+    (reuse) => planEdit(readingOf(root, schemaDirectory, reuse), { path: "Projects/P.md", renameTo: "Projects/Z.md" }),
     (reuse) => {
-      const plan = planEdit(root, schemaDirectory, { path: "Tasks/B.md", set: { parent: "[[P]]", status: "bad" } }, reuse);
-      return [plan, findingsOfEdit(root, schemaDirectory, "Tasks/B.md", plan, ["status"], false, reuse)];
+      const plan = planEdit(readingOf(root, schemaDirectory, reuse), { path: "Tasks/B.md", set: { parent: "[[P]]", status: "bad" } });
+      return [plan, findingsOfEdit(readingOf(root, schemaDirectory, reuse), "Tasks/B.md", plan, ["status"])];
     },
-    (reuse) => planRetype(root, schemaDirectory, "Tasks/B.md", "project", {}, reuse),
+    (reuse) => planRetype(readingOf(root, schemaDirectory, reuse), "Tasks/B.md", "project"),
     (reuse) => viewInFolder(root, schemaDirectory, "all", undefined, () => {}, reuse),
-    (reuse) => suggestTypes(root, schemaDirectory, reuse),
+    (reuse) => suggestTypes(readingOf(root, schemaDirectory, reuse)),
   ];
   for (let round = 0; round < 2; round++)
     for (const ask of asked) {
@@ -243,7 +244,7 @@ test("each planner gives the same plan with what a server keeps, and changes not
       freeze(parts(readCollectionModel({ collectionRoot: root, schemaDirectory }, open.reuse)));
       expect(all(ask(open.reuse))).toBe(all(ask()));
     }
-  const created = planCreate(root, schemaDirectory, { noteType: "task", values: { title: "New" } }, open.reuse);
+  const created = planCreate(readingOf(root, schemaDirectory, open.reuse), { noteType: "task", values: { title: "New" } });
   expect(created.unresolved).toEqual([]);
   expect(readNote(open.load(stableFiles(root)).model(), "Tasks/A.md").effective).toMatchObject({ status: "todo" });
 });
@@ -259,7 +260,7 @@ test("a plan with kept work still stops at each change of the collection since (
     const root = collection();
     const open = new OpenCollection(registry);
     open.load(stableFiles(root)).model();
-    const plan = planEdit(root, schemaDirectory, { path: "Tasks/B.md", set: { status: "done" } }, open.reuse);
+    const plan = planEdit(readingOf(root, schemaDirectory, open.reuse), { path: "Tasks/B.md", set: { status: "done" } });
     expect(plan.unresolved).toEqual([]);
     write(root, path, content);
     expect(() => applyEdit(root, plan)).toThrow("The collection changed after the plan");
@@ -336,7 +337,7 @@ test("a disk that lists the configuration in another case gives the same collect
     const { "typedmark.md": config, ...rest } = START;
     const root = collection({ [name]: config!, ...rest });
     if (!existsSync(join(root, "typedmark.md"))) return; // The disk does not ignore case.
-    expect(ignoresCase(root)).toBe(true);
+    expect(ignoresCase(diskFiles(root))).toBe(true);
     expect(all(validatedModel({ collectionRoot: root, schemaDirectory }))).toBe(all(wanted));
   }
 });

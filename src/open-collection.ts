@@ -1,11 +1,12 @@
+import { sameBytes } from "./bytes";
 import { type FolderState, MemoryFiles } from "./collection-files";
 import type { CollectionModel } from "./collection-model";
+import { ignoresCase } from "./names";
 import { NoteCache } from "./note-cache";
+import type { Reading } from "./reading";
 import type { SchemaRegistry } from "./schema-registry";
 import { type Presentation, presentView } from "./present";
 import { readModel } from "./validator";
-
-const same = (left: Uint8Array, right: Uint8Array) => left.length === right.length && left.every((byte, index) => byte === right[index]);
 
 /**
  * A collection that stays open, for a server or an editor that asks about it again and again. It
@@ -45,13 +46,23 @@ export class OpenCollection {
   /** A file that is new or that changed, by its path as the folders list it. The content of a file that is no Markdown can be left out. */
   set(path: string, content: Uint8Array = new Uint8Array()): void {
     this.#refuseLoaded();
-    if (this.#files.has(path) && same(this.#files.read(path), content)) return;
+    if (this.#files.has(path) && sameBytes(this.#files.read(path), content)) return;
     // A copy, because the caller can use its bytes again. `slice` of a Buffer is no copy.
     this.#files.set(path, new Uint8Array(content));
     this.#model = undefined;
   }
 
-  /** A file that is gone, or a folder with everything in it. */
+  /**
+   * What is at a path that has no file here, for a plan: a folder, one of which nobody gives the content,
+   * such as an excluded one, or a link. A folder that is only the way to a file needs no call.
+   */
+  mark(path: string, kind: "folder" | "unlisted" | "link"): void {
+    this.#refuseLoaded();
+    this.#files.mark(path, kind);
+    this.#model = undefined;
+  }
+
+  /** A file or a link that is gone, or a folder with everything in it. */
   delete(path: string): void {
     this.#refuseLoaded();
     if (this.#files.delete(path)) this.#model = undefined;
@@ -60,6 +71,16 @@ export class OpenCollection {
   model(): CollectionModel {
     const { registry, notes } = this.reuse;
     return (this.#model ??= readModel(this.#files, registry, { notes, blockedPaths: this.#blockedPaths }));
+  }
+
+  /**
+   * What a planner needs, for the files as they are now. A caller that walks a folder says what it knows of it:
+   * whether Windows has it, its path, and why no write can start.
+   */
+  reading({ windows = false, folder = "", interrupted }: Partial<Pick<Reading, "windows" | "folder" | "interrupted">> = {}): Reading {
+    // `load` leaves out excluded files, links, and empty folders, and a plan must see that a place is taken.
+    this.#refuseLoaded();
+    return { files: this.#files, ...this.reuse, ignoresCase: ignoresCase(this.#files), windows, folder, interrupted };
   }
 
   /** One saved view of the collection as it is now. */

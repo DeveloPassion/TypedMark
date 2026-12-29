@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { applyCreate, applyEdit, applyRetype } from "../src/folder-writes";
 import { viewInFolder } from "../src/folder-view";
-import { validateCollection, validatedModel, schemasIn } from "../src/folder";
-import { applyCreate, planCreate } from "../src/create";
-import { applyEdit, editFrontmatter, planEdit } from "../src/edits";
+import { validateCollection, validatedModel, schemasIn, readingOf } from "../src/folder";
+import { planCreate } from "../src/create";
+import { editFrontmatter, planEdit } from "../src/edits";
 import { answerJson, columnsAsText } from "../src/exact-integers";
 import { exactJson, integerOf, parseJson, type Integer } from "../src/exact-reading";
 import { expansionValues } from "../src/expansion-sources";
@@ -15,7 +16,7 @@ import { renderPresentation, viewAnswer } from "../src/present";
 import { queryCollection } from "../src/query";
 import { evaluateQuery, parseQuery } from "../src/query-engine";
 import { runQueryCases } from "../src/query-vectors";
-import { applyRetype, planRetype } from "../src/retype";
+import { planRetype } from "../src/retype";
 import { rollUp } from "../src/tree-views";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -281,23 +282,18 @@ describe.each([1, 2, 3, 4])("random integers, seed %i", (seed) => {
     const root = collection({ one: { frontmatter: fields, storage }, two: { frontmatter: fields }, three: { frontmatter: "{title: {type: text}}" } }, {});
     for (let round = 0; round < 2; round++) {
       const [size, inner] = [integer(), integer()];
-      const created = planCreate(
-        root,
-        schemaDirectory,
-        {
-          noteType: "one",
-          values: { title: `T${round}`, size: integerOf(size), deep: { x: [integerOf(inner)] } },
-        },
-        { registry },
-      );
+      const created = planCreate(readingOf(root, schemaDirectory, { registry }), {
+        noteType: "one",
+        values: { title: `T${round}`, size: integerOf(size), deep: { x: [integerOf(inner)] } },
+      });
       expect([created.unresolved, created.path]).toEqual([[], `P/${size} T${round}.md`]);
       applyCreate(root, created);
-      const edited = planEdit(root, schemaDirectory, { path: created.path!, set: { size: integerOf(size + 1n) } }, { registry });
+      const edited = planEdit(readingOf(root, schemaDirectory, { registry }), { path: created.path!, set: { size: integerOf(size + 1n) } });
       expect([edited.unresolved, edited.moves.map(({ to }) => to)]).toEqual([[], [`P/${size + 1n} T${round}.md`]]);
       applyEdit(root, edited);
       let path = `P/${size + 1n} T${round}.md`;
       for (const type of ["two", "three", "two"]) {
-        const retyped = planRetype(root, schemaDirectory, path, type, {}, { registry });
+        const retyped = planRetype(readingOf(root, schemaDirectory, { registry }), path, type);
         expect([type, retyped.unresolved]).toEqual([type, []]);
         applyRetype(root, retyped);
         path = retyped.edit!.moves[0]?.to ?? path;
@@ -368,7 +364,7 @@ describe("an integer beside a decimal", () => {
         { item: { frontmatter: "{n: {type: integer, generated: {sequence: {}}, unique: true}}" } },
         { "N/A.md": `---\nnote_type: item\nn: ${stored}\n---\n` },
       );
-      const plan = planCreate(root, schemaDirectory, { noteType: "item", name: "B" });
+      const plan = planCreate(readingOf(root, schemaDirectory), { noteType: "item", name: "B" });
       expect(plan.unresolved).toEqual([]);
       applyCreate(root, plan);
       expect(text(root, "N/B.md")).toContain(`n: ${next}\n`);
@@ -378,7 +374,7 @@ describe("an integer beside a decimal", () => {
 
   test("an immutable field accepts the same number in another form, and no other one", () => {
     const root = collection({ item: { frontmatter: "{n: {type: number, immutable: true}}" } }, { "N/A.md": "---\nnote_type: item\nn: 1e21\n---\n" });
-    const rules = (n: unknown) => planEdit(root, schemaDirectory, { path: "N/A.md", set: { n } }).unresolved.map(({ rule }) => rule);
+    const rules = (n: unknown) => planEdit(readingOf(root, schemaDirectory), { path: "N/A.md", set: { n } }).unresolved.map(({ rule }) => rule);
     expect(rules(10n ** 21n)).toEqual([]);
     expect(rules(10n ** 21n + 1n)).toEqual(["FDR-98"]);
   });

@@ -1,11 +1,11 @@
-import type { Reuse } from "./folder";
 import type { CollectionModel, ManagedNote } from "./collection-model";
-import { applyEdit, exactFrontmatter, planRepairs, type EditPlan, type NoteRepair } from "./edits";
+import { exactFrontmatter, planRepairs, type EditPlan, type NoteRepair } from "./edits";
 import { InputError } from "./errors";
 import { integerOf } from "./exact-reading";
-import { logicalPath } from "./names-on-disk";
+import { logicalPath } from "./names";
 import { compareUnicodeCodePoints } from "./order";
 import { noteOf } from "./read";
+import type { Reading } from "./reading";
 import { matchesNoteType } from "./reuse";
 import type { FixAction, ValidationResult } from "./types";
 import { isDerived } from "./writer-values";
@@ -50,14 +50,14 @@ const repairOf = ({ path, rule_id, field, fix }: Fixable): Repair => ({ path, ru
  * repairs, completes the derived values, and keeps the links. A fix that would bring a problem, such as a
  * new error on any note, is left out with the reason, and the other ones are done.
  */
-export function planRepair(collectionRoot: string, schemaDirectory: string, scope: RepairScope = {}, reuse: Reuse = {}): RepairPlan {
+export function planRepair(reading: Reading, scope: RepairScope = {}): RepairPlan {
   let chosen: Fixable[] = [];
   const skipped: RepairPlan["skipped"] = [];
   let inScope = (_path: string) => true;
   const derived = new Set<string>();
   const keyOf = (path: string, field: string) => JSON.stringify([path, field]);
   const repairsOf = (model: CollectionModel): Map<string, NoteRepair> => {
-    inScope = scopeOf(model, scope);
+    inScope = scopeOf(reading, model, scope);
     const rules = new Set(scope.rules);
     const notes = new Map(model.notes.map((note) => [note.path, note]));
     const bare = new Set(model.documents.flatMap(({ path, hasFrontmatter }) => (hasFrontmatter ? [] : [path])));
@@ -73,7 +73,7 @@ export function planRepair(collectionRoot: string, schemaDirectory: string, scop
     chosen = [...fixes.values()].flat();
     return new Map([...fixes].map(([path, results]) => [path, noteRepair(model, notes.get(path)!, results)]));
   };
-  const { plan: edit, held } = planRepairs(collectionRoot, schemaDirectory, repairsOf, reuse);
+  const { plan: edit, held } = planRepairs(reading, repairsOf);
   const targets = new Map(edit.moves.map(({ from, to }) => [from, to]));
   const origins = new Map(edit.moves.map(({ from, to }) => [to, from]));
   const contents = new Map(edit.files.map(({ path, content }) => [path, content]));
@@ -119,18 +119,13 @@ export function planRepair(collectionRoot: string, schemaDirectory: string, scop
   };
 }
 
-/** Write a repair with nothing unresolved, all or nothing (ER-14). */
-export function applyRepair(collectionRoot: string, { edit }: RepairPlan): void {
-  applyEdit(collectionRoot, edit);
-}
-
 /** Whether a note is one to repair. A name that the collection does not have is an error, and no empty answer. */
-function scopeOf(model: CollectionModel, { note, type, rules = [], skip = [] }: RepairScope): (path: string) => boolean {
+function scopeOf(reading: Reading, model: CollectionModel, { note, type, rules = [], skip = [] }: RepairScope): (path: string) => boolean {
   for (const rule of rules) if (!/^[A-Z]{2,3}-[1-9][0-9]*$/u.test(rule)) throw new InputError(`${JSON.stringify(rule)} is no rule, such as MN-128`);
   if (type !== undefined && !model.schemas.has(type)) throw new InputError(`The collection has no type ${type}`);
   const only = note === undefined ? undefined : noteOf(model, note).path;
   const known = new Set(model.documents.map(({ path }) => path));
-  const left = new Set(skip.map(logicalPath));
+  const left = new Set(skip.map((path) => logicalPath(path, reading)));
   for (const path of left) if (!known.has(path)) throw new InputError(`The collection has no note ${path}, so it cannot be skipped`);
   const typed = type === undefined ? undefined : new Set(model.notes.flatMap((own) => (matchesNoteType(model.schemas, own.noteType, type) ? [own.path] : [])));
   return (path) => (only === undefined || path === only) && (!typed || typed.has(path)) && !left.has(path);

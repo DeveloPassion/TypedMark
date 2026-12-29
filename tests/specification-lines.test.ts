@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { applyEdit } from "../src/folder-writes";
 import { viewInFolder } from "../src/folder-view";
-import { validateCollection } from "../src/folder";
-import { applyEdit, planEdit } from "../src/edits";
+import { validateCollection, readingOf } from "../src/folder";
+import { planEdit } from "../src/edits";
 import { type PresentedTreeNode } from "../src/present";
 import { evaluatedVersion, isBestEffortVersion, isImplementedVersion, specificationLine } from "../src/specification-lines";
 import { arrangeTree, type TreeNode } from "../src/tree-views";
@@ -260,7 +261,7 @@ test("a link from or to a deleted note is no part of a cycle (RHT-305)", () => {
 test("an edit whose other side would close a cycle is refused in line 0.2 (RHT-304, ER-26)", () => {
   const notes = { Top: { children: ["[[Middle]]"] }, Middle: { parent: "[[Top]]", children: ["[[Low]]"] }, Low: { parent: "[[Middle]]" } };
   const plan = (task: string) =>
-    planEdit(parts({ typedmark: task, task, legacy: task }, notes, true), schemaDirectory, { path: "Top.md", set: { parent: "[[Low]]" } });
+    planEdit(readingOf(parts({ typedmark: task, task, legacy: task }, notes, true), schemaDirectory), { path: "Top.md", set: { parent: "[[Low]]" } });
   expect(plan("0.2.0")).toMatchObject({ unresolved: [{ rule: "RHT-304", message: expect.stringContaining("Low.md") }], files: [] });
   expect(plan("0.1.0").unresolved).toEqual([]);
 });
@@ -310,7 +311,7 @@ test.skipIf(!keepsForms)("a path that several files have is one error of a colle
 test.each(["0.1.0", "0.2.0"])("an edit keeps both sides of an inverse field in step in line %s (ER-19 to ER-27)", (line) => {
   const lines = { typedmark: line, task: line, legacy: line };
   const setup = (notes: Record<string, Data>, extra: Data = {}) => parts(lines, notes, true, extra);
-  const planned = (root: string, path: string, set: Data) => planEdit(root, schemaDirectory, { path, set });
+  const planned = (root: string, path: string, set: Data) => planEdit(readingOf(root, schemaDirectory), { path, set });
   const run = (root: string, path: string, set: Data) => {
     const plan = planned(root, path, set);
     expect(plan.unresolved).toEqual([]);

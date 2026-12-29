@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { validateCollection } from "../src/folder";
+import { validateCollection, readingOf } from "../src/folder";
 import { storageAccepts } from "../src/automation-rules";
 import { planEdit } from "../src/edits";
 import { computedFailures } from "../src/expressions";
@@ -99,14 +99,14 @@ test("an edit of the title files the note under its new safe name, and its links
   );
   write("Topics/Dune.md", "---\nnote_type: topic\ntitle: Dune\n---\n");
   write("Topics/Arrakis.md", "---\nnote_type: topic\n---\nSee [[Dune]].\n");
-  const plan = planEdit(root, resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema"), {
+  const plan = planEdit(readingOf(root, resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema")), {
     path: "Topics/Dune.md",
     set: { title: "Dune: Part Two?" },
   });
   expect(plan.unresolved).toEqual([]);
   expect(plan.moves).toMatchObject([{ from: "Topics/Dune.md", to: "Topics/Dune - Part Two.md" }]);
   expect(plan.files.map(({ content }) => content).join()).toContain("[[Dune - Part Two]]");
-  const nothing = planEdit(root, resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema"), {
+  const nothing = planEdit(readingOf(root, resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema")), {
     path: "Topics/Dune.md",
     set: { title: "???" },
   });
@@ -128,7 +128,7 @@ test("an edit does not use the format in a type of an older line, also when it i
   write(".typedmark/schemas/base.md", `---\nspecification_version: 0.4.0\nabstract: true\ndescription: Base.\n${storage}---\n`);
   write(".typedmark/schemas/child.md", "---\nspecification_version: 0.3.0\ndescription: Child.\nextends: base\n---\n");
   for (const type of ["older", "newer", "child"]) write(`Topics/${type}.md`, `---\nnote_type: ${type}\ntitle: ${type}\n---\n`);
-  const moves = (type: string) => planEdit(old, schemas, { path: `Topics/${type}.md`, set: { title: "a/b" } }).moves.map(({ to }) => to);
+  const moves = (type: string) => planEdit(readingOf(old, schemas), { path: `Topics/${type}.md`, set: { title: "a/b" } }).moves.map(({ to }) => to);
   expect(moves("newer")).toEqual(["Topics/a-b.md"]);
   expect(moves("older")).toEqual([]);
   expect(moves("child")).toEqual([]);

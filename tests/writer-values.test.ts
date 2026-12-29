@@ -2,9 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { validateCollection } from "../src/folder";
-import { applyEdit, planEdit, type EditRequest } from "../src/edits";
-import { applyRetype, planRetype } from "../src/retype";
+import { applyEdit, applyRetype } from "../src/folder-writes";
+import { validateCollection, readingOf } from "../src/folder";
+import { planEdit, type EditRequest } from "../src/edits";
+import { planRetype } from "../src/retype";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const runtime = { instant: () => "2026-12-27T10:00:00Z", uuid: () => "00000000-0000-4000-8000-000000000000" };
@@ -76,7 +77,7 @@ const note = (type: string, ...lines: string[]) => `---\n${[`note_type: ${type}`
 const read = (root: string, path: string) => readFileSync(join(root, path), "utf8");
 const errors = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.map(({ rule_id, path }) => `${rule_id} ${path}`);
 function edit(root: string, request: EditRequest) {
-  const plan = planEdit(root, schemaDirectory, { runtime, ...request });
+  const plan = planEdit(readingOf(root, schemaDirectory), { runtime, ...request });
   if (!plan.unresolved.length) applyEdit(root, plan);
   return plan;
 }
@@ -227,7 +228,7 @@ test("the plan names the canvases and bases that still have the old place of a n
     },
     { free: schema("Free.", 'storage: {folder_pattern: "{area}"}\nfrontmatter:\n  area: {type: text, default_value: Free, nullable: false}\n') },
   );
-  const plan = planEdit(root, schemaDirectory, { path: "Free/One.md", renameTo: "Free/Dos.md" });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "Free/One.md", renameTo: "Free/Dos.md" });
   expect(plan.unresolved).toEqual([]);
   expect(plan.notRewritten).toEqual([
     "Boards/bare.base",
@@ -240,7 +241,7 @@ test("the plan names the canvases and bases that still have the old place of a n
     "Boards/vault.canvas",
   ]);
   // A name still reaches the note in its new folder.
-  expect(planEdit(root, schemaDirectory, { path: "Free/One.md", renameTo: "New/One.md" }).notRewritten).toEqual([
+  expect(planEdit(readingOf(root, schemaDirectory), { path: "Free/One.md", renameTo: "New/One.md" }).notRewritten).toEqual([
     "Boards/bare.base",
     "Boards/escaped.canvas",
     "Boards/file.canvas",
@@ -248,14 +249,16 @@ test("the plan names the canvases and bases that still have the old place of a n
     "Boards/markdown.canvas",
     "Boards/vault.canvas",
   ]);
-  expect(planEdit(root, schemaDirectory, { path: "Free/One.md", set: { description: "b" } }).notRewritten).toEqual([]);
+  expect(planEdit(readingOf(root, schemaDirectory), { path: "Free/One.md", set: { description: "b" } }).notRewritten).toEqual([]);
 });
 
 test("a re-typing completes the same values and keeps an immutable one (MN-303, FDR-98, FDR-233)", () => {
   const other = schema("Free.", "storage: {folder_pattern: Free}\nfrontmatter:\n  due: {type: date, nullable: true}\n  first: {type: text}\n");
   const root = collection({ "Free/One.md": note("free", "due: 2026-05-01", "first: a", "id: one", "updated_at: 2026-01-01T00:00:00Z") }, { free: other });
-  expect(planRetype(root, schemaDirectory, "Free/One.md", "event", { runtime, values: { id: "two" } }).unresolved.map(({ rule }) => rule)).toEqual(["FDR-102"]);
-  const plan = planRetype(root, schemaDirectory, "Free/One.md", "event", { runtime });
+  expect(planRetype(readingOf(root, schemaDirectory), "Free/One.md", "event", { runtime, values: { id: "two" } }).unresolved.map(({ rule }) => rule)).toEqual([
+    "FDR-102",
+  ]);
+  const plan = planRetype(readingOf(root, schemaDirectory), "Free/One.md", "event", { runtime });
   expect(plan.unresolved).toEqual([]);
   applyRetype(root, plan);
   const text = read(root, "Events/One.md");
@@ -347,7 +350,12 @@ test("moves for a new release complete no note", () => {
     `storage: {folder_pattern: Named}\nfrontmatter:\n  title: {type: text, nullable: true}\n  loud: {type: text, computed: "\${uppercase(title)}"}\n`,
   );
   const root = collection({ "Named/a.md": note("named", "loud: A"), "Named/b.md": note("named", "loud: B") }, { named });
-  const plan = planEdit(root, schemaDirectory, { path: "Named/a.md", renameTo: "Named/c.md", alsoRename: [{ from: "Named/b.md", to: "Named/d.md" }], runtime });
+  const plan = planEdit(readingOf(root, schemaDirectory), {
+    path: "Named/a.md",
+    renameTo: "Named/c.md",
+    alsoRename: [{ from: "Named/b.md", to: "Named/d.md" }],
+    runtime,
+  });
   expect(plan.completed).toEqual([]);
   expect(plan.files.map(({ content }) => content)).toEqual([note("named", "loud: A"), note("named", "loud: B")]);
 });
@@ -365,7 +373,7 @@ test("a re-typing preserves a value that the new type derives, and keeps mapped 
     },
     { free },
   );
-  const plan = (path: string, to: string, options = {}) => planRetype(root, schemaDirectory, path, to, { runtime, ...options });
+  const plan = (path: string, to: string, options = {}) => planRetype(readingOf(root, schemaDirectory), path, to, { runtime, ...options });
   const lost = plan("Free/One.md", "event");
   expect([lost.carried.includes("due_year"), lost.preservedFields]).toEqual([false, ["due_year"]]);
   expect(lost.content).toContain("    due_year: 1999\n");
@@ -420,7 +428,7 @@ test("an assigned derived value is judged with the final name, and the place fol
   );
   const root = collection({ "Named/a.md": note("named", "slug: a"), "C/a/A.md": note("coded", "code: A", "slug: a") }, { named, coded });
   expect(errors(root)).toEqual([]);
-  expect(rules(planEdit(root, schemaDirectory, { path: "Named/a.md", renameTo: "Named/b.md", set: { slug: "x" } }))).toEqual(["FDR-233"]);
+  expect(rules(planEdit(readingOf(root, schemaDirectory), { path: "Named/a.md", renameTo: "Named/b.md", set: { slug: "x" } }))).toEqual(["FDR-233"]);
   expect(rules(edit(root, { path: "Named/a.md", renameTo: "Named/b.md", set: { slug: "b" } }))).toEqual([]);
   expect(edit(root, { path: "C/a/A.md", set: { code: "B" } }).moves).toEqual([{ from: "C/a/A.md", to: "C/b/B.md" }]);
   expect(read(root, "C/b/B.md")).toBe(note("coded", "code: B", "slug: b"));
@@ -440,7 +448,7 @@ test("a re-typing reads the title of the new name, and a round trip leaves no bl
     ["free", "Free/One.md"],
     ["child", "Child/p0 One.md"],
   ] as const) {
-    const plan = planRetype(root, schemaDirectory, path, to, { runtime });
+    const plan = planRetype(readingOf(root, schemaDirectory), path, to, { runtime });
     expect(plan.unresolved).toEqual([]);
     expect(plan.targetPath).toBe(place);
     applyRetype(root, plan);
@@ -456,7 +464,7 @@ test("an expression value comes back without a block (RT-4)", () => {
     ["Events/One.md", "plain"],
     ["Plain/One.md", "event"],
   ] as const)
-    applyRetype(root, planRetype(root, schemaDirectory, path, to, { runtime }));
+    applyRetype(root, planRetype(readingOf(root, schemaDirectory), path, to, { runtime }));
   expect(read(root, "Events/One.md")).toContain("loud: A!\n");
   expect(read(root, "Events/One.md")).not.toContain("loud: A!\n```");
 });
@@ -470,7 +478,7 @@ test("a re-typing completes a note that follows the re-typed one (FDR-233, RT-9)
   );
   const root = collection({ "A/p.md": note("area"), "Child/p one.md": note("child", 'up: "[[p]]"', "slug: p one") }, { area, region, child });
   expect(errors(root)).toEqual([]);
-  const plan = planRetype(root, schemaDirectory, "A/p.md", "region", { runtime });
+  const plan = planRetype(readingOf(root, schemaDirectory), "A/p.md", "region", { runtime });
   expect(plan.unresolved).toEqual([]);
   applyRetype(root, plan);
   expect(read(root, "Child/p (R) one.md")).toBe(note("child", 'up: "[[p (R)]]"', "slug: p (r) one"));

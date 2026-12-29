@@ -1,4 +1,4 @@
-import { isMap, parseDocument, type Document } from "yaml";
+import { isMap, parseDocument, stringify, type Document } from "yaml";
 import { InputError } from "./errors";
 import { dataOf } from "./exact-reading";
 import { deepYaml } from "./nesting";
@@ -99,4 +99,10 @@ export function parseMarkdownWithNodes(
     hasFrontmatter: true,
     frontmatter: document,
   };
+}
+
+export function serializeMarkdown(frontmatter: Record<string, unknown>, body: string): string {
+  // Keep all content; quoted multiline strings also preserve all-space lines
+  // that the library's block-scalar serializer otherwise drops.
+  return `---\n${stringify(frontmatter, { lineWidth: 0, blockQuote: false })}---\n${body}`;
 }

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { readingOf } from "../src/folder";
 import { planEdit } from "../src/edits";
 import { InputError } from "../src/errors";
 import { parseUntyped, parseValue } from "../src/exact-integers";
@@ -73,9 +74,9 @@ test("a field for text or a link takes the characters as they are (#107)", () =>
 
 test("edit and retype write each digit of a given integer (#101)", () => {
   const n = 9007199254740993n;
-  const edited = planEdit(root, schemaDirectory, { path: "N/A.md", set: { n } });
+  const edited = planEdit(readingOf(root, schemaDirectory), { path: "N/A.md", set: { n } });
   expect([edited.unresolved, edited.files[0]!.content]).toEqual([[], `---\nnote_type: one\nn: ${n}\n---\n`]);
-  const retyped = planRetype(root, schemaDirectory, "N/A.md", "two", { values: { n } });
+  const retyped = planRetype(readingOf(root, schemaDirectory), "N/A.md", "two", { values: { n } });
   expect([retyped.unresolved, retyped.content]).toEqual([[], expect.stringContaining(`n: ${n}\n`)]);
 });
 

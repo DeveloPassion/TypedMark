@@ -3,9 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
-import { applyCreate, planCreate } from "../src/create";
-import { applyEdit, planEdit, type EditRequest } from "../src/edits";
-import { applyRetype, planRetype, type RetypeOptions } from "../src/retype";
+import { applyCreate, applyEdit, applyRetype } from "../src/folder-writes";
+import { readingOf } from "../src/folder";
+import { planCreate } from "../src/create";
+import { planEdit, type EditRequest } from "../src/edits";
+import { planRetype, type RetypeOptions } from "../src/retype";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];
@@ -60,12 +62,13 @@ function collection(notes: Record<string, string>) {
 }
 const read = (root: string, path: string) => readFileSync(join(root, path), "utf8");
 const edit = (root: string, request: EditRequest) => {
-  const plan = planEdit(root, schemaDirectory, { runtime, ...request });
+  const plan = planEdit(readingOf(root, schemaDirectory), { runtime, ...request });
   expect(plan.unresolved).toEqual([]);
   applyEdit(root, plan);
   return plan;
 };
-const retype = (root: string, path: string, to: string, options: RetypeOptions = {}) => planRetype(root, schemaDirectory, path, to, { runtime, ...options });
+const retype = (root: string, path: string, to: string, options: RetypeOptions = {}) =>
+  planRetype(readingOf(root, schemaDirectory), path, to, { runtime, ...options });
 const name = (path: string, values: Data = {}) => ({ noteType: "one", name: path, values, runtime });
 
 const holders: Array<[string, (link: string) => string]> = [
@@ -78,7 +81,7 @@ test.each(holders)("a new link in %s keeps the integers beside it, for each writ
   edit(renamed, { path: "M/X.md", renameTo: "M/Y.md" });
   expect(read(renamed, "N/A.md").replaceAll("0x20000000000001", big)).toBe(`---\nnote_type: one\n${value("[[Y]]").replace("0x20000000000001", big)}---\n`);
   const created = collection(notes);
-  applyCreate(created, planCreate(created, schemaDirectory, name("X")));
+  applyCreate(created, planCreate(readingOf(created, schemaDirectory), name("X")));
   expect(read(created, "N/A.md")).toContain('"[[M/X]]"');
   for (const digits of [big, ...(value("").includes(huge) ? [huge] : [])]) expect(read(created, "N/A.md")).toContain(digits);
 });
@@ -109,7 +112,7 @@ test("a decimal that this tool cannot write again stops the plan (ER-1)", () => 
     "M/X.md": "---\nnote_type: plain\n---\n",
     "N/A.md": '---\nnote_type: one\nv:\n  ref: "[[X]]"\n  part: 0.12345678901234567891\n---\n',
   });
-  const plan = planEdit(root, schemaDirectory, { path: "M/X.md", renameTo: "M/Y.md", runtime });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "M/X.md", renameTo: "M/Y.md", runtime });
   expect(plan.unresolved).toEqual([{ rule: "ER-1", message: "N/A.md: v must be written again, and the number 0.12345678901234567891 would lose digits" }]);
   expect(retype(root, "N/A.md", "two").unresolved).toEqual([
     { rule: "RT-3", message: "The frontmatter must be written again, and the number 0.12345678901234567891 would lose digits" },
@@ -118,7 +121,7 @@ test("a decimal that this tool cannot write again stops the plan (ER-1)", () => 
 
 test("a given link that must change is shown with each digit beside it (ER-10)", () => {
   const root = collection({ "M/X.md": "---\nnote_type: plain\n---\n" });
-  const { unresolved } = planCreate(root, schemaDirectory, name("X", { v: { ref: "[[X]]", id: BigInt(big) } }));
+  const { unresolved } = planCreate(readingOf(root, schemaDirectory), name("X", { v: { ref: "[[X]]", id: BigInt(big) } }));
   expect(unresolved.map(({ message }) => message)).toEqual([
     `N/X.md: a link in v would not reach the same note any more. Give {"ref":"[[M/X]]","id":${big}} instead`,
   ]);
@@ -153,7 +156,7 @@ test.each([big, huge, "1000000000000000000001"])("an expansion shows each digit 
     "N/E.md": `---\nnote_type: one\ns: old\n---\n${region({ kind: "note_field", note: "[[P]]", field: "i" })}`,
     "N/Q.md": `---\nnote_type: one\ni: ${integer}\n---\n`,
   });
-  const plan = planCreate(root, schemaDirectory, name("A", { i: BigInt(integer) }));
+  const plan = planCreate(readingOf(root, schemaDirectory), name("A", { i: BigInt(integer) }));
   expect(plan.unresolved).toEqual([]);
   applyCreate(root, plan);
   expect(read(root, "N/D.md")).toContain(`-->\n${integer}\n<!--`);

@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { ignoresCase } from "../src/names";
+import { diskFiles } from "../src/disk-files";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
-import { formatPaths, ignoresCase } from "../src/names-on-disk";
+import { formatPaths } from "../src/names-on-disk";
 import { instantiateSystem } from "../src/system";
 import { applyUpdate, planUpdate } from "../src/update";
 import { folder } from "./compose-fixture";
@@ -12,7 +14,7 @@ import { read, schemaDirectory, write } from "./update-fixture";
 const probe = folder();
 write(probe, "typedmark.md", "");
 /** On a disk that keeps names of two cases apart, a folder `Views` is not the one of the views. */
-const onThisDisk = test.skipIf(!ignoresCase(probe));
+const onThisDisk = test.skipIf(!ignoresCase(diskFiles(probe)));
 
 const VERSION = "specification_version: 0.3.0\n";
 const EXTENSIONS = ["systems", "reuse", "automation", "queries", "views", "translations"].map((name) => `"typedmark:${name}": 0.1.0`).join(", ");

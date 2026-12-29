@@ -3,10 +3,11 @@ import Ajv2020 from "ajv/dist/2020";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { schemasIn } from "../src/folder";
+import { applyEdit } from "../src/folder-writes";
+import { schemasIn, readingOf } from "../src/folder";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
-import { applyEdit, planEdit } from "../src/edits";
+import { planEdit } from "../src/edits";
 import { InputError, JsonError, messageOf, reasonOf } from "../src/errors";
 import { recoverFiles, WORK, writeFiles } from "../src/journal";
 import { checkMigrationReadiness } from "../src/system";
@@ -90,7 +91,7 @@ test("a defect before a write stays a defect, and a failure of the disk is a rea
 test("a defect in the middle of a write puts the old files back and stays a defect", () => {
   const root = collection();
   const first = fs.readFileSync(join(root, "N/A.md"), "utf8");
-  const plan = planEdit(root, schemaDirectory, { path: "N/A.md", set: { s: "new" }, renameTo: "N/B.md" });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "N/A.md", set: { s: "new" }, renameTo: "N/B.md" });
   expect(plan.unresolved).toEqual([]);
   const rename = fs.renameSync;
   let placed = false;
@@ -119,7 +120,7 @@ test("a defect during a recovery lets the rest of it run, and stays a defect", (
   fs.writeFileSync(join(root, "N/B.md"), "---\nnote_type: t\n---\n[[A]]\n");
   const paths = ["N/A.md", "N/B.md"];
   const old = paths.map((path) => fs.readFileSync(join(root, path), "utf8"));
-  const plan = planEdit(root, schemaDirectory, { path: "N/A.md", set: { s: "new" }, renameTo: "N/Z.md" });
+  const plan = planEdit(readingOf(root, schemaDirectory), { path: "N/A.md", set: { s: "new" }, renameTo: "N/Z.md" });
   const rename = fs.renameSync;
   // The write stops at its last step, and then the first file that goes back fails too.
   let back = false;

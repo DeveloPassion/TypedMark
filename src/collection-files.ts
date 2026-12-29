@@ -16,7 +16,10 @@ export interface CollectionFiles {
   kind(path: string): EntryKind | undefined;
   /** The entries of a folder by name, so that no result depends on the order of a disk. */
   list(folder: string): Entry[];
-  read(path: string): Uint8Array;
+  /** `patient` waits for another program that holds the file for a moment, where there is a disk. */
+  read(path: string, patient?: boolean): Uint8Array;
+  /** The name that its folder lists for what is at a path. Only a disk needs it, for the short names of Windows. */
+  realName?(path: string): string;
 }
 
 /** The order of the entries that a folder lists. */
@@ -34,7 +37,8 @@ export function withFiles(base: CollectionFiles, added: MemoryFiles): Collection
       for (const entry of isNew ? added.list(folder) : []) if (!entries.has(entry.name)) entries.set(entry.name, entry);
       return [...entries.values()].sort(byName);
     },
-    read: (path) => (added.has(path) ? added : base).read(path),
+    read: (path, patient) => (added.has(path) ? added : base).read(path, patient),
+    realName: base.realName,
   };
 }
 
@@ -45,20 +49,28 @@ const NOTHING = new Uint8Array();
  */
 const folded = (name: string) => name.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
 
+/** A link. Nobody follows it, so only its place is known. */
+const LINK = Symbol("link");
+type Held = Folder | Uint8Array | typeof LINK;
+
 class Folder {
-  readonly entries = new Map<string, Folder | Uint8Array>();
+  readonly entries = new Map<string, Held>();
+  /** The caller said that the folder is there, so it stays without a file in it. */
+  stays = false;
+  /** Nobody said what is in the folder. */
+  unlisted = false;
   /** The names by their form without case, for a disk that ignores it. */
   #folded: Map<string, string> | undefined;
   constructor(readonly ignoresCase = false) {}
   /** What a name finds here: the entry itself, or else one in another case. */
-  find(name: string): Folder | Uint8Array | undefined {
+  find(name: string): Held | undefined {
     const own = this.entries.get(name);
     if (own || !this.ignoresCase) return own;
     this.#folded ??= new Map([...this.entries.keys()].reverse().map((other) => [folded(other), other]));
     const other = this.#folded.get(folded(name));
     return other === undefined ? undefined : this.entries.get(other);
   }
-  set(name: string, entry: Folder | Uint8Array): void {
+  set(name: string, entry: Held): void {
     if (!this.entries.has(name)) this.#folded = undefined;
     this.entries.set(name, entry);
   }
@@ -67,44 +79,69 @@ class Folder {
     this.#folded = undefined;
   }
 }
+const kindOf = (held: Held): EntryKind => (held instanceof Folder ? "folder" : held === LINK ? "link" : "file");
 /** An error in the form of the one of a disk, so that a caller gives it as a reason and not as a defect. */
 const failure = ([code, reason]: readonly [string, string], syscall: string, path: string) =>
   Object.assign(new Error(`${code}: ${reason}, ${syscall} '${path || "."}'`), { code, syscall, path });
 const NOT_A_FOLDER = ["ENOTDIR", "not a directory"] as const;
 const IS_A_FOLDER = ["EISDIR", "illegal operation on a directory"] as const;
 const MISSING = ["ENOENT", "no such file or directory"] as const;
+const UNKNOWN = ["EACCES", "nobody gave what is in it"] as const;
+const segmentsOf = (path: string): string[] => {
+  const segments = path.split("/");
+  if (segments.some((segment) => ["", ".", ".."].includes(segment))) throw failure(["EINVAL", "invalid argument"], "open", path);
+  return segments;
+};
 
 /**
  * Files in memory. Of a file that is no Markdown only the path counts, because no rule reads what
  * is in it, so a caller can leave its content out. `ignoresCase` says whether the disk that they
  * come from finds a name in another case, as the disks of Windows and macOS do. That is for reading: `set` and
  * `delete` take a path as its folders list it, and two names that a folder lists are two files.
+ *
+ * A model needs only the files. A plan also asks what is at the place of a new file, so its caller marks the
+ * folders and the links too. What is below a link or an unlisted folder is left out.
  */
 export class MemoryFiles implements CollectionFiles {
   readonly #root: Folder;
   constructor(
     files: Iterable<readonly [path: string, content?: Uint8Array]> = [],
-    readonly options: { ignoresCase?: boolean; folders?: Iterable<string> } = {},
+    readonly options: { ignoresCase?: boolean } = {},
   ) {
     this.#root = new Folder(options.ignoresCase);
-    for (const folder of options.folders ?? []) this.#folder(folder.split("/"));
     for (const [path, content] of files) this.set(path, content);
   }
 
   /** The content of a new file or of one that changed. */
   set(path: string, content: Uint8Array = NOTHING): void {
-    const segments = path.split("/");
-    if (segments.some((segment) => ["", ".", ".."].includes(segment))) throw failure(["EINVAL", "invalid argument"], "open", path);
+    const segments = segmentsOf(path);
     const name = segments.pop()!;
     const folder = this.#folder(segments);
-    if (folder.entries.get(name) instanceof Folder) throw failure(IS_A_FOLDER, "open", path);
-    folder.set(name, content);
+    if (folder?.entries.get(name) instanceof Folder) throw failure(IS_A_FOLDER, "open", path);
+    folder?.set(name, content);
   }
 
-  /** Take a file away, or a folder with everything in it. Folders that get empty go too. Whether there was one. */
+  /**
+   * Say what is at a path that has no file now. A `folder` stays until `delete` takes it away, also when it gets
+   * empty. Of an `unlisted` one only the name is known, such as of an excluded folder that nobody walks.
+   */
+  mark(path: string, kind: "folder" | "unlisted" | "link"): void {
+    const segments = segmentsOf(path);
+    const name = segments.pop()!;
+    const parent = this.#folder(segments);
+    if (!parent) return;
+    if (kind === "link") return parent.set(name, LINK);
+    const found = parent.entries.get(name);
+    const folder = found instanceof Folder && kind === "folder" ? found : new Folder(this.options.ignoresCase);
+    folder.stays = true;
+    folder.unlisted = kind === "unlisted";
+    if (folder !== found) parent.set(name, folder);
+  }
+
+  /** Take a file or a link away, or a folder with everything in it. A folder that nobody marked goes with its last file. Whether there was one. */
   delete(path: string): boolean {
     const chain: Array<[Folder, string]> = [];
-    let found: Folder | Uint8Array | undefined = this.#root;
+    let found: Held | undefined = this.#root;
     for (const segment of path.split("/")) {
       if (!(found instanceof Folder) || !found.entries.has(segment)) return false;
       chain.push([found, segment]);
@@ -112,7 +149,7 @@ export class MemoryFiles implements CollectionFiles {
     }
     for (const [parent, name] of chain.reverse()) {
       parent.delete(name);
-      if (parent.entries.size) break;
+      if (parent.entries.size || parent.stays) break;
     }
     return true;
   }
@@ -120,37 +157,41 @@ export class MemoryFiles implements CollectionFiles {
   /** Whether there is a file with exactly this path. */
   has(path: string): boolean {
     const segments = path.split("/");
-    let found: Folder | Uint8Array | undefined = this.#root;
+    let found: Held | undefined = this.#root;
     for (const segment of segments) found = found instanceof Folder ? found.entries.get(segment) : undefined;
-    return found !== undefined && !(found instanceof Folder);
+    return found !== undefined && kindOf(found) === "file";
   }
   exists(path: string): boolean {
     return this.#at(path) !== undefined;
   }
   kind(path: string): EntryKind | undefined {
     const found = this.#at(path);
-    return found && (found instanceof Folder ? "folder" : "file");
+    return found && kindOf(found);
   }
   list(folder: string): Entry[] {
     const found = this.#at(folder);
+    if (found === LINK || (found instanceof Folder && found.unlisted)) throw failure(UNKNOWN, "scandir", folder);
     if (!(found instanceof Folder)) throw failure(found ? NOT_A_FOLDER : MISSING, "scandir", folder);
-    return [...found.entries].map(([name, entry]) => ({ name, kind: entry instanceof Folder ? ("folder" as const) : ("file" as const) })).sort(byName);
+    return [...found.entries].map(([name, entry]) => ({ name, kind: kindOf(entry) })).sort(byName);
   }
   read(path: string): Uint8Array {
     const found = this.#at(path);
+    if (found === LINK) throw failure(UNKNOWN, "open", path);
     if (!found || found instanceof Folder) throw failure(found ? IS_A_FOLDER : MISSING, "open", path);
     return found;
   }
 
-  #at(path: string): Folder | Uint8Array | undefined {
-    let found: Folder | Uint8Array | undefined = this.#root;
+  #at(path: string): Held | undefined {
+    let found: Held | undefined = this.#root;
     for (const segment of path ? path.split("/") : []) found = found instanceof Folder ? found.find(segment) : undefined;
     return found;
   }
-  #folder(segments: readonly string[]): Folder {
+  /** The folder at a path, a new one when there is none. Undefined below a place whose content nobody gives. */
+  #folder(segments: readonly string[]): Folder | undefined {
     let folder = this.#root;
     for (const segment of segments) {
       const found = folder.entries.get(segment);
+      if (found === LINK || (found instanceof Folder && found.unlisted)) return undefined;
       if (found && !(found instanceof Folder)) throw failure(NOT_A_FOLDER, "mkdir", segments.join("/"));
       const next = found ?? new Folder(this.options.ignoresCase);
       if (!found) folder.set(segment, next);
