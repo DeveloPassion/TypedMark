@@ -10,6 +10,7 @@ import { composeSystems, CompositionError, nfc, type CompositionResult } from ".
 import type { EditIssue } from "./edits";
 import { interruption } from "./journal";
 import { namesOnDisk, occupied } from "./names-on-disk";
+import { compareUnicodeCodePoints } from "./order";
 import { summarizeFindings, type FindingCounts, type FindingGroup } from "./read";
 import { applyUpdate, checkPlaces, CONFIG, frontmatter, tree, type UpdatePlan } from "./update";
 import { readCollectionModel } from "./validator";
@@ -83,7 +84,8 @@ export async function planAdoption(input: AdoptInput): Promise<AdoptPlan> {
       plan.unresolved.push(...error.issues);
       return plan;
     }
-    const built = tree(made);
+    // In one order on each disk.
+    const built = new Map([...tree(made)].sort(([one], [other]) => compareUnicodeCodePoints(one, other)));
     const metadata = nfc(String(frontmatter(built.get(CONFIG)).metadata_directory ?? ".typedmark"));
     const disk = namesOnDisk(folder);
     const present = disk.forms(metadata, "folder").find((name) => occupied(join(folder, name)));

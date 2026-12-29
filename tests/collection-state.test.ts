@@ -289,7 +289,9 @@ describe("suggest-types --write", () => {
       return real(path, ...rest);
     }) as typeof fs.readFileSync);
     try {
-      expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow("Tasks/Loose.md changed after the plan; nothing was written");
+      expect(() => applySuggestions(root, schemaDirectory, suggestions)).toThrow(
+        "The collection changed after the plan: Tasks/Loose.md. Make the plan again; nothing was written",
+      );
     } finally {
       spy.mockRestore();
     }
