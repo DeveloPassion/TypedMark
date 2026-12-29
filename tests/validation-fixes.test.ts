@@ -108,12 +108,12 @@ test("a name from the title has a move, unless each move changes the title (NTS-
 });
 
 /** The fix of each finding of one note, by field. */
-function fieldFixes(frontmatter: Data, stored: Data) {
+function fieldFixes(frontmatter: Data, stored: Data, more: Data = {}, path = "N/A.md") {
   const root = mkdtempSync(join(tmpdir(), "typedmark-fixes-"));
   roots.push(root);
   write(root, "typedmark.md", { specification_version: "0.4.0", name: "fixes", description: "Fix advice.", extensions: EXTENSIONS });
-  write(root, ".typedmark/schemas/note.md", { specification_version: "0.4.0", description: "Notes.", storage: { folder_pattern: "N" }, frontmatter });
-  write(root, "N/A.md", { note_type: "note", ...stored });
+  write(root, ".typedmark/schemas/note.md", { specification_version: "0.4.0", description: "Notes.", storage: { folder_pattern: "N" }, frontmatter, ...more });
+  write(root, path, { note_type: "note", ...stored });
   const report = validateCollection({ collectionRoot: root, schemaDirectory });
   expect(new SchemaRegistry(schemaDirectory).validate("validation-report.schema.json", report)).toEqual([]);
   return report.results.map(({ rule_id, field, fix }): unknown[] => [rule_id, field, fix]);
@@ -129,6 +129,11 @@ test("a constant value has a fix, unless a writer must not replace the stored on
   // The report is JSON, which has no number for a large integer.
   expect(fieldFixes({ size: { type: "integer", const_value: 5 } }, { size: 6 })).toEqual([["FDR-213", "size", { kind: "set_field", field: "size", value: 5 }]]);
   expect(fieldFixes({ size: { type: "integer", const_value: 9007199254740993n } }, { size: 6 })).toEqual([["FDR-213", "size", undefined]]);
+  // The default of a nested field makes another value of the constant, so that fix would never settle.
+  const box = (const_value: Data) => ({ box: { type: "object", fields: { a: { type: "integer" }, b: { type: "integer", default_value: 5 } }, const_value } });
+  const whole = { a: 1, b: 5 };
+  expect(fieldFixes(box(whole), { box: { a: 2 } })).toEqual([["FDR-213", "box", { kind: "set_field", field: "box", value: whole }]]);
+  expect(fieldFixes(box({ a: 1 }), { box: { a: 2 } })).toEqual([["FDR-213", "box", undefined]]);
   const nested = { box: { type: "object", fields: { kind } } };
   expect(fieldFixes(nested, { box: { kind: "film" } })).toEqual([["FDR-213", "box.kind", undefined]]);
 });
@@ -157,4 +162,28 @@ test("a derived value has a fix with the value that it must have (FDR-234, FDR-2
 test("a stored null goes when the note is right without it (MN-99)", () => {
   expect(fieldFixes({}, { id: null })).toEqual([["MN-99", "id", { kind: "unset_field", field: "id" }]]);
   expect(fieldFixes({ size: { type: "integer", nullable: false } }, { size: null })).toEqual([["MN-99", "size", undefined]]);
+});
+
+test("a constant for tags has a fix only with each mandatory tag in it (MN-128)", () => {
+  const constant = (const_value: string[]) =>
+    fieldFixes({ tags: { type: "tags", const_value } }, { tags: ["x"] }, { mandatory_tags: ["m"] }).find(([rule]) => rule === "FDR-213");
+  expect(constant(["m", "a"])).toEqual(["FDR-213", "tags", { kind: "set_field", field: "tags", value: ["m", "a"] }]);
+  expect(constant(["a"])).toEqual(["FDR-213", "tags", undefined]);
+});
+
+test("no move is offered while another fix of the note changes its place", () => {
+  const day = { type: "date", nullable: true };
+  const year = { type: "integer", from_date: { field: "day", part: "YYYY" }, nullable: true };
+  const type = { storage: { folder_pattern: "N/{year}" }, frontmatter: { day, year, size: { type: "integer", nullable: false, default_value: 1 } } };
+  const move = (stored: Data, path = "N/2025/A.md") =>
+    fieldFixes(type.frontmatter, stored, { storage: type.storage }, path).filter(([rule]) => rule !== "MN-99");
+  // The folder is right, and the year is not.
+  expect(move({ day: "2025-01-02", year: 2020 })).toEqual([
+    ["FDR-298", "year", { kind: "set_field", field: "year", value: 2025 }],
+    ["NTS-146", undefined, undefined],
+  ]);
+  // A fix that the place does not read leaves the move.
+  expect(move({ day: "2025-01-02", year: 2025, size: null }, "In/A.md")).toEqual([["NTS-146", undefined, { kind: "move_note", path: "N/2025/A.md" }]]);
+  // A date that cannot be read gives the year no other value.
+  expect(move({ day: "soon", year: 2025, size: null }, "In/A.md")).toContainEqual(["NTS-146", undefined, { kind: "move_note", path: "N/2025/A.md" }]);
 });

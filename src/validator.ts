@@ -43,7 +43,7 @@ import { validateExpansions, type ExpansionTemplate } from "./expansions";
 import { validateAutomations } from "./automations";
 import { authoringKeys, hasAuthoring, validateAuthoringFields } from "./authoring";
 import { validateTemplateTracking } from "./template-tracking";
-import { checkStoragePath, refiledPath, titleFallback, usesLinkedNotes, type LinkedNotePath } from "./storage";
+import { checkStoragePath, refiledPath, storageFields, titleFallback, usesLinkedNotes, type LinkedNotePath, type StorageDefinition } from "./storage";
 import { isWork } from "./work-folder";
 import { linkedNotePath } from "./note-links";
 import { validateHistoryOrder, validateHistoryShape } from "./history";
@@ -634,6 +634,7 @@ export function readCollectionModel(
         partial,
         trackingDeclared,
         markersUsable ? markerArchived(config, notePath, document.data, document.hasFrontmatter) : undefined,
+        markersUsable,
       ),
     );
     results.push(...validation.results);
@@ -655,7 +656,7 @@ export function readCollectionModel(
   for (const note of effectiveNotes) {
     const schema = schemas.get(note.noteType);
     if (!schema || schemaIssues.has(note.noteType) || !usesLinkedNotes(schema.storage)) continue;
-    validateStorage(note.path, note.stored, note.values, note.fields, schema, note.noteType, config, results, linkedNotePath(linkedModel, note));
+    validateStorage(note, schema, note.noteType, config, results, markersUsable, linkedNotePath(linkedModel, note));
   }
 
   const concreteSchemas = new Map([...schemas].filter(([name, schema]) => !schemaIssues.has(name) && !schema.abstract));
@@ -918,6 +919,7 @@ function validateNote(
   partial = false,
   trackingDeclared = false,
   archivedFallback?: boolean,
+  markersUsable = false,
 ) {
   const results: ValidationResult[] = [];
   const fields = noteFieldDefinitions(schema);
@@ -944,7 +946,18 @@ function validateNote(
     if (!inJsonAsItIs(value) || validateFieldValue(value, definition, timezone, config.vocabularies)) return {};
     return { fix: { kind: "set_field", field: name, value } };
   };
-  const constant = (name: string) => (Object.hasOwn(fields[name]!, "const_value") ? settled(name, fields[name]!.const_value) : {});
+  /** The mandatory tags, which come from the collection and from the type (MN-125). */
+  const mandatory = new Set([...arrayOfStrings(config.mandatory_tags), ...arrayOfStrings(schema.mandatory_tags)].map((value) => value.normalize("NFC")));
+  const constant = (name: string) => {
+    const definition = fields[name]!;
+    const value = definition.const_value;
+    // A constant that gets a default inside it is never equal to itself, and one without a mandatory tag gets that tag again.
+    const lasting =
+      Object.hasOwn(definition, "const_value") &&
+      sameData(expandObjectDefaults(value, definition), value) &&
+      (name !== "tags" || [...mandatory].every((tag) => Array.isArray(value) && value.some((own) => typeof own === "string" && own.normalize("NFC") === tag)));
+    return lasting ? settled(name, value) : {};
+  };
 
   // A title falling back to the name part needs the other effective values first (NTS-192).
   const titleLast = ([name]: [string, FieldDefinition]) => (name === "title" ? 1 : 0);
@@ -1031,7 +1044,6 @@ function validateNote(
   };
   for (const [name, definition] of Object.entries(fields)) unknownChildren(stored[name], definition, [name], name);
 
-  const mandatory = new Set([...arrayOfStrings(config.mandatory_tags), ...arrayOfStrings(schema.mandatory_tags)].map((value) => value.normalize("NFC")));
   const tags = new Set(arrayOfStrings(values.tags).map((value) => value.normalize("NFC")));
   for (const tag of mandatory) {
     if (!tags.has(tag))
@@ -1048,7 +1060,6 @@ function validateNote(
       );
   }
 
-  validateStorage(path, stored, values, fields, schema, noteType, config, results);
   validateHeadings(path, body, values.title, schema.headings, noteType, config, results);
   for (const failure of computedFailures(fields, stored, values, config.timezone ?? "UTC", config.vocabularies))
     add(
@@ -1068,6 +1079,7 @@ function validateNote(
     const derived = derivedValue(field, fields, values, config.timezone ?? "UTC");
     if (derived && "value" in derived && !derived.invalid) Object.assign(result, settled(field, derived.value));
   }
+  validateStorage({ path, stored, values, fields, problems: results }, schema, noteType, config, results, markersUsable);
   for (const failure of conditionFailures(schema.conditions ?? [], stored, values))
     add(results, config, failure.code, path, failure.rule, failure.message, { note_type: noteType, field: failure.field }, schema);
   return { values, fields, results };
@@ -1082,17 +1094,48 @@ function inJsonAsItIs(value: unknown): boolean {
   }
 }
 
+/** Whether the other fixes of a note change what its place reads. Then the place is not known before they are done. */
+function movesLater(
+  { path, stored, values, fields, problems }: Pick<ManagedNote, "path" | "stored" | "values" | "fields" | "problems">,
+  storage: StorageDefinition,
+  config: Data,
+  markersUsable: boolean,
+): boolean {
+  const fixes = problems.flatMap(({ fix }) => (fix && fix.kind !== "move_note" ? [fix] : []));
+  if (!fixes.length) return false;
+  const [file, after]: Data[] = [{ ...stored }, { ...values }];
+  for (const fix of fixes) {
+    if (fix.kind === "set_field") file![fix.field] = after![fix.field] = fix.value;
+    else if (fix.kind === "add_tag") file!.tags = after!.tags = [...(Array.isArray(after!.tags) ? after!.tags : []), fix.tag];
+    else {
+      delete file![fix.field];
+      after![fix.field] = fields[fix.field]?.default_value ?? null;
+    }
+  }
+  const timezone = config.timezone ?? "UTC";
+  // A computed field can read a date part, so the date parts come first.
+  for (const kind of ["from_date", "computed"])
+    for (const [name, definition] of Object.entries(fields)) {
+      if (!Object.hasOwn(definition, kind) || !Object.hasOwn(file!, name)) continue;
+      const derived = derivedValue(name, fields, after!, timezone);
+      if (derived && "value" in derived && !derived.invalid) after![name] = derived.value;
+    }
+  const archived = markersUsable ? markerArchived(config, path, file!) : undefined;
+  if (archived !== undefined) after!.archived = archived;
+  const [now, later] = [values, after!].map((own) => (own.archived === true && storage.archive ? storage.archive : storage));
+  return now !== later || storageFields(now!).some((name) => !sameData(values[name] ?? null, after![name] ?? null));
+}
+
 function validateStorage(
-  path: string,
-  stored: Data,
-  values: Data,
-  fields: Data,
+  note: Pick<ManagedNote, "path" | "stored" | "values" | "fields" | "problems">,
   schema: Data,
   noteType: string,
   config: Data,
   results: ValidationResult[],
+  markersUsable: boolean,
   linked?: LinkedNotePath,
 ) {
+  const { path, stored, values, fields } = note;
   const storage = values.archived === true && schema.storage?.archive ? schema.storage.archive : schema.storage;
   if (!storage) return;
   // Linked-note placeholders need every note; they are checked after the collection is read (NTS-184).
@@ -1101,6 +1144,7 @@ function validateStorage(
   const resolved = checkStoragePath(storage, path, values, fields, timezone, linked);
   /** Where a writer puts the note, when it conforms there. A title that comes from the name is read again at that place. */
   const place = (): { fix?: FixAction } => {
+    if (movesLater(note, schema.storage, config, markersUsable)) return {};
     const target = refiledPath(storage, path, values, fields, timezone, linked);
     if ("failure" in target) return {};
     const after = Object.hasOwn(stored, "title") ? values : { ...values, title: titleFallback(schema.storage, target.path, values, fields, timezone) };
