@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { equalParts } from "../src/cycles";
 import { digest, digestOfText } from "../src/digest";
 import { keyOf } from "../src/note-cache";
-import { basename, dirname, join, normalize } from "../src/posix-path";
+import { basename, dirname, join, normalize, relative } from "../src/posix-path";
 import { isUriReference } from "../src/uri-syntax";
 
 /** Every text of up to `length` parts. */
@@ -24,6 +24,20 @@ test("paths are the ones of Node, on each platform", () => {
   const answers = paths.map((path) => [path, basename(path), basename(path, ".md"), dirname(path), normalize(path), join("x/y", path), join(path, "../n.md")]);
   // The digest of the answers of Node 24. Bun 1.3.14 gives other ones for a name that ends in two dots, such as `a../`.
   expect(digestOfText(JSON.stringify(answers))).toBe("8c36ad4b19ab722901655ab7e5f678fc3c5411448ab5d6abeffbf41002bdccc8");
+});
+
+test("the way from one folder to another one", () => {
+  for (const [from, to, way] of [
+    ["", "", ""],
+    [".", ".", ""],
+    [".", "A/B", "A/B"],
+    ["A/B", ".", "../.."],
+    ["A/B", "A/B", ""],
+    ["A/B", "A/C/D", "../C/D"],
+    ["A", "AB", "../AB"],
+    ["A/./B/..", "A/C//D", "C/D"],
+  ] as const)
+    expect([from, to, relative(from, to)]).toEqual([from, to, way]);
 });
 
 test("an IPv6 address is one of Node, without a zone", () => {
