@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
 import { isIP } from "node:net";
-import { posix } from "node:path";
-import { isDeepStrictEqual } from "node:util";
 import { serialize } from "node:v8";
 import { createHash } from "node:crypto";
 import { equalParts } from "../src/cycles";
@@ -23,16 +21,9 @@ function texts(parts: readonly string[], length: number): string[] {
 test("paths are the ones of Node, on each platform", () => {
   // For slashes alone and a suffix, `basename` of Node gives the slashes.
   const paths = texts(["/", ".", "a", "..", "b.md", ".md", "\\"], 5).filter((path) => !/^\/{2,}$/u.test(path));
-  const wrong = paths.filter(
-    (path) =>
-      basename(path) !== posix.basename(path) ||
-      basename(path, ".md") !== posix.basename(path, ".md") ||
-      dirname(path) !== posix.dirname(path) ||
-      normalize(path) !== posix.normalize(path) ||
-      join("x/y", path) !== posix.join("x/y", path) ||
-      join(path, "../n.md") !== posix.join(path, "../n.md"),
-  );
-  expect(wrong).toEqual([]);
+  const answers = paths.map((path) => [path, basename(path), basename(path, ".md"), dirname(path), normalize(path), join("x/y", path), join(path, "../n.md")]);
+  // The digest of the answers of Node 24. Bun 1.3.14 gives other ones for a name that ends in two dots, such as `a../`.
+  expect(digestOfText(JSON.stringify(answers))).toBe("8c36ad4b19ab722901655ab7e5f678fc3c5411448ab5d6abeffbf41002bdccc8");
 });
 
 test("an IPv6 address is one of Node, without a zone", () => {
@@ -97,11 +88,11 @@ const VALUES: Array<() => unknown> = [
   () => "\ufffd",
 ];
 
-test("equal parts are the ones of Node", () => {
+test("each value has equal parts only with itself", () => {
   const wrong: Array<[number, number]> = [];
   VALUES.forEach((left, i) =>
     VALUES.forEach((right, j) => {
-      if (equalParts(left(), right()) !== isDeepStrictEqual(left(), right())) wrong.push([i, j]);
+      if (equalParts(left(), right()) !== (i === j)) wrong.push([i, j]);
     }),
   );
   expect(wrong).toEqual([]);
