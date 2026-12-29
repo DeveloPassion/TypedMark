@@ -66,6 +66,16 @@ export const TYPES = {
     typescript: "Record<string, Value>",
     read: (raw: unknown, place: Place) => Object.fromEntries(entriesOf(raw, place).map(([key, item]) => [key, valueOf(item, `${place}.${key}`)])),
   },
+  items: {
+    typescript: "Record<string, Value[]>",
+    read: (raw: unknown, place: Place) =>
+      Object.fromEntries(
+        entriesOf(raw, place).map(([key, items]) => {
+          const own = `${place}.${key}`;
+          return [key, (Array.isArray(items) ? items : wrong(own, "a list of items")).map((item: unknown, index: number) => valueOf(item, `${own}[${index}]`))];
+        }),
+      ),
+  },
   query: {
     typescript: "Query",
     read: (raw: unknown, place: Place) => {

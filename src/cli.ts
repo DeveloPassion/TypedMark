@@ -15,6 +15,8 @@ import { InputError, messageOf, reasonOf } from "./errors";
 import { applyRetype, planRetype } from "./retype";
 import { applyCreate, planCreate } from "./create";
 import { applyEdit, planEdit } from "./edits";
+import { itemDefinition, type GivenItems } from "./list-items";
+import { applyRepair, planRepair } from "./repair";
 import { interruption, recoverFiles } from "./journal";
 import { applyUpdate, planUpdate } from "./update";
 import { applyUpgrade, planUpgrade } from "./upgrade";
@@ -234,7 +236,10 @@ async function main(): Promise<void> {
     };
     const [root, directory] = [collectionAt(target), schemas()];
     const kept = reusing(directory);
-    const plan = planEdit(root, directory, { path: first, set, renameTo: second, onlyNote: has("--only-note") }, kept);
+    const [add, remove] = [itemsByType("--add"), itemsByType("--remove")];
+    const items: GivenItems = (fields, only) => ({ add: add(fields, only), remove: remove(fields, only) });
+    const changesItems = all("--add").length + all("--remove").length > 0;
+    const plan = planEdit(root, directory, { path: first, set, ...(changesItems ? { items } : {}), renameTo: second, onlyNote: has("--only-note") }, kept);
     const write = has("--write") && !plan.unresolved.length;
     if (write) applyEdit(resolve(target), plan);
     // What the change makes worse. It does not stop the write: a repair can need several edits.
@@ -243,13 +248,25 @@ async function main(): Promise<void> {
       resolve(needed("--schemas")),
       first,
       plan,
-      [...all("--unset"), ...pairs("--set").map(([field]) => field)],
+      [...all("--unset"), ...["--set", "--add", "--remove"].flatMap((name) => pairs(name).map(([field]) => field))],
       write,
       kept,
     );
     const { files, read, state, before, after, ...summary } = plan;
     console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
+  } else if (command === "repair") {
+    // Dry run unless --write. It applies the fixes that validate shows, all in one write (CR-113).
+    const [root, directory] = [collectionAt(target), schemas()];
+    const kept = reusing(directory);
+    const plan = planRepair(root, directory, { note: option("--note"), type: option("--type"), rules: all("--rule"), skip: paths("--skip") }, kept);
+    const { edit, ...fixes } = plan;
+    const write = has("--write") && !edit.unresolved.length && edit.files.length > 0;
+    if (write) applyRepair(resolve(target), plan);
+    const findings = findingsOfEdit(root, directory, "", edit, [], false, kept);
+    const { files, read, state, before, after, ...summary } = edit;
+    console.log(json({ ...fixes, ...summary, ...(findings ? { findings } : {}), written: write }));
+    process.exitCode = edit.unresolved.length ? 1 : 0;
   }
 }
 
@@ -313,6 +330,20 @@ function valuesByType(name: string): (fields: Record<string, FieldDefinition> | 
       else values.push([field, value]);
     }
     return { values: Object.fromEntries(values), unclear };
+  };
+}
+/** The items that `field=item` options give, each read as an item of its field. A field that is no list keeps the texts, and the plan refuses it. */
+function itemsByType(name: string): (fields: Record<string, FieldDefinition>, only?: readonly string[]) => Record<string, unknown[]> {
+  const given = pairs(name).map(([field, text]) => (text === undefined ? fail(`${name} ${field} needs an item: ${name} ${field}=<item>`) : { field, text }));
+  return (fields, only) => {
+    const items: Record<string, unknown[]> = {};
+    for (const { field, text } of given) {
+      if (only && !only.includes(field)) continue;
+      const definition = itemDefinition(Object.hasOwn(fields, field) ? fields[field] : undefined);
+      const item = definition ? readValue(name, field, () => parseValue(text, definition)) : text;
+      items[field] = [...(Object.hasOwn(items, field) ? items[field]! : []), item];
+    }
+    return items;
   };
 }
 function fieldTexts(name: string): Map<string, string> {

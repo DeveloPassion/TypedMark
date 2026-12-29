@@ -14,6 +14,7 @@ import { presentView, viewAnswer } from "../present";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "../read";
+import { applyRepair, planRepair } from "../repair";
 import { applyRetype, planRetype } from "../retype";
 import { SnapshotChangedError } from "../snapshot";
 import { followsLine02 } from "../specification-lines";
@@ -213,6 +214,7 @@ const EDITED = `${CHANGES}
 interface EditPlan extends Changes, Plan {
   removed: string[];                                  // paths that get empty by a move
   recased?: Array<{ from: string; to: string }>;
+  noEffect?: Array<{ field: string; item: unknown; action: "add" | "remove" }>; // items that the list has, or has not, already
   findings?: AddedFinding[];                          // what the change makes worse; it does not stop the write
 }`;
 
@@ -481,26 +483,30 @@ return { path: plan.path, needs: plan.needs, unresolved: plan.unresolved, plan: 
   {
     name: "edit",
     description:
-      "Plans new values for the frontmatter of one note, with the move, the links, and the other notes that follow from them. It writes nothing before apply(plan). It does not change the body.",
+      "Plans new values, or items to add to lists and to remove from them, for the frontmatter of one note, with the move, the links, and the other notes that follow from them. It writes nothing before apply(plan). It does not change the body.",
     words:
-      "change update set unset remove delete deleted erase trash restore undelete field value property status frontmatter archive tag modify mark complete done",
+      "change update set unset remove delete deleted erase trash restore undelete field value property status frontmatter archive add tag untag item items list modify mark complete done",
     writes: true,
     parameters: [{ name: "path", type: "text", about: "the path of the note from the root of the collection, with .md" }],
     options: [
       { name: "set", type: "values", about: "the new values of fields" },
       { name: "unset", type: "texts", about: "the fields to remove" },
+      { name: "add", type: "items", about: "for a list or for tags, the items to add; the other items stay" },
+      { name: "remove", type: "items", about: "for a list or for tags, the items to remove; the other items stay" },
       { name: "onlyNote", type: "flag", about: "move only the note, and not the rest of its own folder" },
     ],
     returns: "EditPlan",
     types: `${VALUE}\n${EDITED}`,
-    example: `${SAMPLE}const plan = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" }, unset: ["note"] });
+    example: `${SAMPLE}const plan = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" }, unset: ["note"], add: { tags: ["urgent"] } });
 return { moves: plan.moves, findings: plan.findings, unresolved: plan.unresolved, plan: plan.plan };`,
-    run: (session, { path, set = {}, unset = [], onlyNote }) => {
+    run: (session, { path, set = {}, unset = [], add = {}, remove = {}, onlyNote }) => {
       const twice = unset.find((field: string) => Object.hasOwn(set, field));
       if (twice !== undefined) throw new InputError(`edit cannot both set and unset ${twice}`);
       // The engine removes a field that has the value undefined.
       const values = { ...set, ...Object.fromEntries(unset.map((field: string) => [field, undefined])) };
-      return edited(session, "edit", { path, set: values, onlyNote }, Object.keys(values));
+      const lists = [...Object.keys(add), ...Object.keys(remove)];
+      const items = lists.length ? { items: { add, remove } } : {};
+      return edited(session, "edit", { path, set: values, ...items, onlyNote }, [...Object.keys(values), ...lists]);
     },
   },
   {
@@ -556,15 +562,53 @@ return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolve
     },
   },
   {
+    name: "repair",
+    description:
+      "Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. It writes nothing before apply(plan). A finding without a fix needs a person, or edit.",
+    words: "fix repair correct clean heal findings errors problems mandatory tag misplaced folder all bulk mass",
+    writes: true,
+    parameters: [],
+    options: [
+      { name: "note", type: "text", about: "only this note: its path, id, name, or alias" },
+      { name: "type", type: "text", about: "only the notes of this type, and of the types that extend it" },
+      { name: "rules", type: "texts", about: "only the findings with one of these rule_id" },
+      { name: "skip", type: "texts", about: "the paths of notes that stay as they are" },
+    ],
+    returns: "RepairPlan",
+    types: `${EDITED}
+interface Repair { path: string; rule_id: string; field?: string; fix: { kind: "set_field" | "unset_field" | "add_tag" | "move_note"; [detail: string]: unknown } }
+interface RepairPlan extends EditPlan { // without a fix to do, diff is absent, and so is plan
+  repairs: Repair[];                            // what the plan fixes; path is the one before the repair
+  skipped: Array<Repair & { reason: string }>;  // fixes that the plan leaves out
+  left?: Array<Repair & { message: string }>;   // findings that have a fix after the plan; absent when something is unresolved
+}`,
+    example: `const { repairs, skipped, unresolved, plan } = typedmark.repair({ rules: ["MN-128"] });
+return { count: repairs.length, first: repairs.slice(0, 10), skipped, unresolved, plan };`,
+    run: (session, { note, type, rules, skip }) => {
+      const { collectionRoot, schemaDirectory, open } = session.collection;
+      const plan = planRepair(collectionRoot, schemaDirectory, { note, type, rules, skip: slashed(skip) }, open.reuse);
+      const { edit, ...fixes } = plan;
+      const findings = findingsOfEdit(collectionRoot, schemaDirectory, "", edit, [], false, open.reuse);
+      const { files, read, state, before, after, ...summary } = edit;
+      const answer = { ...fixes, ...summary, ...(findings ? { findings } : {}) };
+      // Without a file there is nothing to apply.
+      return session.planned("repair", answer, {
+        path: files[0]?.path ?? "",
+        ...(files.length ? { edit } : {}),
+        write: () => applyRepair(collectionRoot, plan),
+      });
+    },
+  },
+  {
     name: "apply",
     description:
-      "Writes a plan of create, edit, rename, or retype, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
+      "Writes a plan of create, edit, rename, retype, or repair, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
     words: "write save commit execute confirm plan perform several many",
     writes: true,
     parameters: [{ name: "plan", type: "text", about: "the id in the field plan of a plan. It works once" }],
     returns: "Applied",
     types:
-      "interface Applied { written: true; operation: string; path: string; files: string[]; removed: string[]; carried: Array<{ from: string; to: string }> }",
+      "interface Applied { written: true; operation: string; path: string; /* of a repair: its first note */ files: string[]; removed: string[]; carried: Array<{ from: string; to: string }> }",
     example: `${SAMPLE}const { plan, unresolved } = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" } });
 return plan ? typedmark.apply(plan) : unresolved;`,
     run: (session, { plan }) => session.apply(plan),
@@ -589,7 +633,7 @@ const EMPTY = new Set(
 const HINTS: ReadonlyArray<readonly [words: string, hint: string]> = [
   [
     "delete deleted remove erase trash destroy",
-    'No operation deletes a file. edit(path, { set: { deleted: true } }) marks a note as deleted, and queries leave it out then. edit(path, { unset: ["field"] }) removes a field',
+    'No operation deletes a file. edit(path, { set: { deleted: true } }) marks a note as deleted, and queries leave it out then. edit(path, { unset: ["field"] }) removes a field, and edit(path, { remove: { tags: ["old"] } }) an item of a list',
   ],
   [
     "undo revert rollback back restore undelete recover",
@@ -597,7 +641,7 @@ const HINTS: ReadonlyArray<readonly [words: string, hint: string]> = [
   ],
   [
     "body content text append paragraph section write",
-    "No operation changes the body of a note. create, edit, rename, and retype change its frontmatter, its path, its type, and its links",
+    "No operation changes the body of a note. create, edit, rename, retype, and repair change its frontmatter, its path, its type, and its links",
   ],
   [
     "overdue date today",

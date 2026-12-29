@@ -1,0 +1,380 @@
+import { afterAll, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { stringify } from "yaml";
+import { ignoresCase } from "../src/names-on-disk";
+import { applyRepair, planRepair, type RepairScope } from "../src/repair";
+import { SchemaRegistry } from "../src/schema-registry";
+import { validateCollection } from "../src/validator";
+
+const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
+const registry = new SchemaRegistry(schemaDirectory);
+const cli = resolve(import.meta.dir, "../src/cli.ts");
+const roots: string[] = [];
+afterAll(() => {
+  for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+type Data = Record<string, unknown>;
+const link = (targets: string[], more: Data = {}) => ({ type: "link", format: "note_link", targets, nullable: true, ...more });
+const TYPES: Record<string, Data> = {
+  // The place follows from the title.
+  project: { storage: { folder_pattern: "Projects", note_name_pattern: "{title}" }, mandatory_tags: ["project", "work"] },
+  // The place follows from the project.
+  task: { storage: { folder_pattern: "Tasks/{parent:name}" }, frontmatter: { parent: link(["project", "task"], { nullable: false }) } },
+  // The name is free, and closed notes go to the archive.
+  idea: {
+    storage: { folder_pattern: "Ideas", note_name_suffix: { pattern: " (Idea)" }, archive: { folder_pattern: "Archive/{year}" } },
+    frontmatter: {
+      day: { type: "date", nullable: true },
+      year: { type: "integer", from_date: { field: "day", part: "YYYY" }, nullable: true },
+      label: { type: "text", computed: "Idea ${kind}", nullable: true },
+      kind: { type: "text", const_value: "idea", default_value: "idea" },
+      size: { type: "integer", default_value: 1, nullable: false },
+    },
+  },
+  area: { storage: { folder_pattern: "Areas", note_folder: "required" } },
+  log: { storage: { folder_pattern: "Logs" }, frontmatter: { updated_at: { type: "datetime", nullable: true } } },
+};
+const fm = (data: Data, body = "") => `---\n${stringify(data, { version: "1.2" })}---\n${body}`;
+function collection(notes: Record<string, string>, config: Data = {}, types: Record<string, Data> = {}): string {
+  const root = mkdtempSync(join(tmpdir(), "typedmark-repair-"));
+  roots.push(root);
+  const extensions = { "typedmark:authoring": "0.1.0", "typedmark:expressions": "0.1.0", "typedmark:archive-markers": "0.1.0" };
+  put(root, "typedmark.md", fm({ specification_version: "0.4.0", name: "repair", description: "R.", extensions, ...config }));
+  for (const [name, type] of Object.entries({ ...TYPES, ...types }))
+    put(root, `.typedmark/schemas/${name}.md`, fm({ specification_version: "0.4.0", description: "T.", ...type }));
+  for (const [path, text] of Object.entries(notes)) put(root, path, text);
+  return root;
+}
+function put(root: string, path: string, text: string) {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+}
+const project = (title: string, body = "", more: Data = {}) => fm({ note_type: "project", title, tags: ["project", "work"], ...more }, body);
+const plan = (root: string, scope: RepairScope = {}) => planRepair(root, schemaDirectory, scope, { registry });
+const text = (root: string, path: string) => readFileSync(join(root, path), "utf8");
+const findings = (root: string) => validateCollection({ collectionRoot: root, schemaDirectory }).results.map(({ path, rule_id }) => `${rule_id} ${path}`);
+/** The files with their bytes, as the disk names them. */
+function tree(root: string, folder = ""): Record<string, string> {
+  return Object.assign(
+    {},
+    ...readdirSync(join(root, folder)).map((name) => {
+      const path = folder + name;
+      return statSync(join(root, path)).isDirectory() ? tree(root, `${path}/`) : { [path]: text(root, path) };
+    }),
+  );
+}
+/** Repair, and check that nothing with a fix is left and that a second repair does nothing. */
+function repaired(root: string, scope: RepairScope = {}) {
+  const done = plan(root, scope);
+  expect(done.edit.unresolved).toEqual([]);
+  applyRepair(root, done);
+  const again = plan(root, scope);
+  expect([again.repairs, again.edit.files, again.edit.unresolved]).toEqual([[], [], []]);
+  expect(again.left).toEqual(done.left!);
+  return done;
+}
+
+test("one plan has every fix of every note, and the rest of each note stays", () => {
+  const source = '---\nnote_type: idea\n# From Ana\nday: "2025-03-04"\nyear: 2024\nlabel: old\nkind: thing\nid: null\nsize: null\n---\nText.\n';
+  const root = collection({ "Ideas/A (Idea).md": source, "Projects/P.md": "---\nnote_type: project\ntags: [home] # mine\n---\nBody.\n" });
+  const { repairs, skipped, left, edit } = repaired(root);
+  expect(repairs.map(({ path, rule_id, fix }) => [path, rule_id, fix])).toEqual(
+    expect.arrayContaining([
+      ["Ideas/A (Idea).md", "FDR-213", { kind: "set_field", field: "kind", value: "idea" }],
+      // The value comes from the corrected kind, and not from the one in the report.
+      ["Ideas/A (Idea).md", "FDR-234", { kind: "set_field", field: "label", value: "Idea idea" }],
+      ["Ideas/A (Idea).md", "FDR-298", { kind: "set_field", field: "year", value: 2025 }],
+      ["Ideas/A (Idea).md", "MN-99", { kind: "unset_field", field: "id" }],
+      ["Projects/P.md", "MN-128", { kind: "add_tag", tag: "work" }],
+    ]),
+  );
+  expect(repairs).toHaveLength(7);
+  expect([skipped, left, edit.moves]).toEqual([[], [], []]);
+  expect(text(root, "Ideas/A (Idea).md")).toBe('---\nnote_type: idea\n# From Ana\nday: "2025-03-04"\nyear: 2025\nlabel: Idea idea\nkind: idea\n---\nText.\n');
+  expect(text(root, "Projects/P.md")).toBe("---\nnote_type: project\ntags: [ home, project, work ] # mine\n---\nBody.\n");
+  expect(findings(root)).toEqual([]);
+});
+
+test("CRLF, a byte-order mark, and the comments of a list stay", () => {
+  const source = "\ufeff---\r\nnote_type: project\r\ntags:\r\n  # the first\r\n  - 'home' # mine\r\n---\r\nBody.\r\n";
+  const root = collection({ "Projects/P.md": source });
+  repaired(root);
+  expect(text(root, "Projects/P.md")).toBe(source.replace("# mine\r\n", "# mine\r\n  - project\r\n  - work\r\n"));
+});
+
+test("tags that are null, or absent with a default, become a list (MN-129, MN-313)", () => {
+  const types = { project: { ...TYPES.project, frontmatter: { tags: { type: "tags", default_value: ["mine"] } } } };
+  const root = collection({ "Projects/A.md": "---\nnote_type: project\ntags: null\n---\n", "Projects/B.md": "---\nnote_type: project\n---\n" }, {}, types);
+  repaired(root);
+  for (const name of ["A", "B"]) expect(text(root, `Projects/${name}.md`)).toBe("---\nnote_type: project\ntags:\n  - mine\n  - project\n  - work\n---\n");
+});
+
+test("a note goes to its place, and links and dependent notes follow it", () => {
+  const root = collection({
+    "Inbox/Launch.md": project("Launch", "See [[Tasks/Launch/T]].\n"),
+    "Tasks/Launch/T.md": fm({ note_type: "task", parent: "[[Launch]]" }, "Part of [the plan](../../Inbox/Launch.md).\n"),
+    "Inbox/Idea.md": fm({ note_type: "idea" }, "For [[Inbox/Launch]].\n"),
+  });
+  const { repairs } = repaired(root);
+  expect(repairs.map(({ path, fix }) => [path, fix])).toEqual([
+    ["Inbox/Idea.md", { kind: "move_note", path: "Ideas/Idea (Idea).md" }],
+    ["Inbox/Launch.md", { kind: "move_note", path: "Projects/Launch.md" }],
+  ]);
+  expect(text(root, "Tasks/Launch/T.md")).toContain("(../../Projects/Launch.md)");
+  expect(text(root, "Ideas/Idea (Idea).md")).toContain("[[Projects/Launch]]");
+  expect(findings(root)).toEqual([]);
+});
+
+test("a chain of misplaced notes settles in one plan (ER-13)", () => {
+  // The project gets another name, so the report has another place for the first task than the plan.
+  const types = { project: { ...TYPES.project, storage: { folder_pattern: "Projects", note_name_pattern: "{title}" } } };
+  const root = collection(
+    {
+      "Inbox/Old.md": project("New"),
+      "Inbox/T1.md": fm({ note_type: "task", parent: "[[Old]]" }),
+      "Tasks/New/T2.md": fm({ note_type: "task", parent: "[[Old]]" }),
+      "Tasks/Old/T3.md": fm({ note_type: "task", parent: "[[Old]]" }),
+      "Inbox/T4.md": fm({ note_type: "task", parent: "[[T1]]" }),
+    },
+    {},
+    types,
+  );
+  const { repairs, edit } = repaired(root);
+  expect(Object.fromEntries(edit.moves.map(({ from, to }) => [from, to]))).toEqual({
+    "Inbox/Old.md": "Projects/New.md",
+    "Inbox/T1.md": "Tasks/New/T1.md",
+    "Tasks/Old/T3.md": "Tasks/New/T3.md",
+    "Inbox/T4.md": "Tasks/T1/T4.md",
+  });
+  expect(repairs.map(({ path, fix }) => [path, "path" in fix && fix.path])).toEqual([
+    ["Inbox/Old.md", "Projects/New.md"],
+    ["Inbox/T1.md", "Tasks/New/T1.md"],
+    ["Inbox/T4.md", "Tasks/T1/T4.md"],
+  ]);
+  expect(text(root, "Tasks/New/T2.md")).toContain("[[New]]");
+  expect(findings(root)).toEqual([]);
+});
+
+test("two notes exchange their paths", () => {
+  const root = collection({ "Projects/A.md": project("B", "See [[A]].\n"), "Projects/B.md": project("A", "First.\n"), "Notes.md": "[[A]] [[B]]\n" });
+  repaired(root);
+  expect(text(root, "Projects/B.md")).toBe(project("B", "See [[B]].\n"));
+  expect(text(root, "Projects/A.md")).toBe(project("A", "First.\n"));
+  expect(text(root, "Notes.md")).toBe("[[B]] [[A]]\n");
+});
+
+test("a name or a folder gets another case only", () => {
+  const root = collection({ "Projects/launch.md": project("Launch"), "ideas/x (Idea).md": fm({ note_type: "idea" }) });
+  repaired(root);
+  const paths = Object.keys(tree(root));
+  expect(paths).toEqual(expect.arrayContaining(["Projects/Launch.md", "Ideas/x (Idea).md"]));
+  expect(paths).toHaveLength(8);
+});
+
+test("two folders that differ only in their case are one on a disk that ignores it", () => {
+  const files = {
+    "Projects/Sun.md": project("Sun"),
+    "Ideas/sun.md": fm({ note_type: "idea" }),
+    "Inbox/A.md": fm({ note_type: "task", parent: "[[Projects/Sun]]" }),
+    "Inbox/B.md": fm({ note_type: "task", parent: "[[Ideas/sun]]" }),
+    "Inbox/C.md": fm({ note_type: "task", parent: "[[Projects/Sun]]" }),
+  };
+  const types = {
+    idea: { storage: { folder_pattern: "Ideas" } },
+    task: { storage: { folder_pattern: "Tasks/{parent:name}" }, frontmatter: { parent: link(["project", "idea"], { nullable: false }) } },
+  };
+  const root = collection(files, {}, types);
+  const { skipped, edit } = repaired(root);
+  const kept = { from: "Inbox/B.md", to: "Tasks/sun/B.md" };
+  const moved = ["A", "C"].map((name) => ({ from: `Inbox/${name}.md`, to: `Tasks/Sun/${name}.md` }));
+  if (ignoresCase(root)) {
+    expect(edit.moves).toEqual(moved);
+    expect(skipped.map(({ path, reason }) => [path, reason])).toEqual([
+      [kept.from, "Tasks/sun/B.md cannot be used: Tasks/Sun/A.md is in the same folder on this disk, which has one name"],
+    ]);
+  } else expect(edit.moves).toEqual(expect.arrayContaining([...moved, kept]));
+});
+
+test("a note brings the rest of its folder (ER-16)", () => {
+  const root = collection({ "Inbox/Home/Home.md": fm({ note_type: "area" }, "![[plan.png]]\n"), "Inbox/Home/plan.png": "p", "Inbox/Home/deep/x.txt": "x" });
+  const { edit } = repaired(root);
+  expect(edit.carried).toHaveLength(2);
+  expect(tree(root)).toMatchObject({ "Areas/Home/Home.md": expect.any(String), "Areas/Home/plan.png": "p", "Areas/Home/deep/x.txt": "x" });
+});
+
+test("a note whose place is not free stays, and the reason is in the plan", () => {
+  const root = collection({
+    "Inbox/One (Idea).md": fm({ note_type: "idea", size: null }),
+    "Other/One (Idea).md": fm({ note_type: "idea" }),
+    "Inbox/Two (Idea).md": fm({ note_type: "idea" }),
+    "Ideas/Two (Idea).md": fm({ note_type: "idea" }),
+    "Inbox/Three (Idea).md": fm({ note_type: "idea" }),
+    // The project stays, so another one cannot take its path.
+    "Projects/A.md": project("Taken"),
+    "Projects/Taken.md": project("Taken"),
+    "Projects/B.md": project("A"),
+  });
+  const { repairs, skipped, left } = repaired(root);
+  const both = (one: string, two: string, at: string) => `${one}.md and ${two}.md would both be at ${at}.md`;
+  expect(skipped.map(({ path, reason }) => [path, reason])).toEqual([
+    ["Inbox/One (Idea).md", both("Other/One (Idea)", "Inbox/One (Idea)", "Ideas/One (Idea)")],
+    ["Inbox/Two (Idea).md", both("Inbox/Two (Idea)", "Ideas/Two (Idea)", "Ideas/Two (Idea)")],
+    ["Other/One (Idea).md", both("Other/One (Idea)", "Inbox/One (Idea)", "Ideas/One (Idea)")],
+    ["Projects/A.md", both("Projects/Taken", "Projects/A", "Projects/Taken")],
+    ["Projects/B.md", both("Projects/B", "Projects/A", "Projects/A")],
+  ]);
+  // The other fix of a note that stays is done.
+  expect(repairs.map(({ path, rule_id }) => [path, rule_id])).toEqual([
+    ["Inbox/One (Idea).md", "MN-99"],
+    ["Inbox/Three (Idea).md", "NTS-146"],
+  ]);
+  expect(left!.map(({ path }) => path).sort()).toEqual(skipped.map(({ path }) => path).sort());
+  expect(text(root, "Inbox/One (Idea).md")).not.toContain("size");
+});
+
+test("a file that the collection does not read keeps its place too", () => {
+  const root = collection({ "Inbox/P.md": project("P"), "Projects/P.md": "private\n", "Inbox/Q.md": project("Q") }, { exclude_paths: ["Projects/P.md"] });
+  const { skipped } = repaired(root);
+  expect(skipped).toEqual([expect.objectContaining({ path: "Inbox/P.md", reason: expect.stringContaining("Projects/P.md cannot be used") })]);
+  expect(text(root, "Projects/P.md")).toBe("private\n");
+  expect(existsSync(join(root, "Projects/Q.md"))).toBe(true);
+  // A file in the place of the folder stops each note.
+  const blocked = collection({ "Inbox/P.md": project("P"), Projects: "a file" });
+  expect(repaired(blocked).skipped).toEqual([expect.objectContaining({ reason: "Projects/P.md cannot be used: Projects is a file" })]);
+});
+
+test("the archive has its own place, which can read a repaired value (ER-12)", () => {
+  const archived = { note_type: "idea", archived: true, day: "2025-03-04" };
+  const root = collection({ "Ideas/A (Idea).md": fm({ ...archived, year: 2025 }), "Archive/2024/B.md": fm({ ...archived, year: 2024 }) });
+  const { edit } = repaired(root);
+  expect(edit.moves).toEqual([
+    { from: "Archive/2024/B.md", to: "Archive/2025/B.md" },
+    { from: "Ideas/A (Idea).md", to: "Archive/2025/A (Idea).md" },
+  ]);
+  expect(findings(root)).toEqual([]);
+});
+
+test("the time of the last write changes only on a note that the repair changes (MN-303, MN-304)", () => {
+  const old = "2026-01-01T00:00:00Z";
+  const log = fm({ note_type: "log", updated_at: old });
+  const root = collection({ "Inbox/A.md": log, "Inbox/B.md": log, "Logs/B.md": log, "Logs/C.md": `${log}[[Inbox/A]]\n` });
+  repaired(root);
+  expect(text(root, "Logs/A.md")).not.toContain(old);
+  for (const path of ["Inbox/B.md", "Logs/B.md", "Logs/C.md"]) expect(text(root, path)).toContain(old);
+});
+
+test("the scope chooses notes and rules", () => {
+  const files = {
+    "Inbox/P.md": fm({ note_type: "project", title: "P", tags: [] }),
+    "Inbox/Q.md": fm({ note_type: "project", title: "Q", tags: [] }),
+    "Inbox/I.md": fm({ note_type: "idea", id: null }),
+  };
+  const chosen = (scope: RepairScope) => {
+    const { repairs, left, edit } = plan(collection(files), scope);
+    expect(edit.unresolved).toEqual([]);
+    return [[...new Set(repairs.map(({ path }) => path))], [...new Set(repairs.map(({ rule_id }) => rule_id))].sort(), left!.length];
+  };
+  expect(chosen({ note: "P" })).toEqual([["Inbox/P.md"], ["MN-128", "NTS-146"], 0]);
+  expect(chosen({ type: "idea" })).toEqual([["Inbox/I.md"], ["MN-99", "NTS-146"], 0]);
+  expect(chosen({ rules: ["MN-99"] })).toEqual([["Inbox/I.md"], ["MN-99"], 7]);
+  expect(chosen({ type: "project", skip: ["Inbox/Q.md"], rules: ["MN-128"] })).toEqual([["Inbox/P.md"], ["MN-128"], 1]);
+  const root = collection(files);
+  expect(() => plan(root, { note: "Nobody" })).toThrow("Nobody");
+  expect(() => plan(root, { type: "nothing" })).toThrow("The collection has no type nothing");
+  expect(() => plan(root, { skip: ["Inbox/Z.md"] })).toThrow("The collection has no note Inbox/Z.md");
+  expect(() => plan(root, { rules: ["mn128"] })).toThrow('"mn128" is no rule');
+});
+
+test("a repair that would bring a new error, or another type, stops with its path (ER-34)", () => {
+  // The mandatory tag of a sheet makes a log of it.
+  const types = { log: { ...TYPES.log, storage: { folder_pattern: "Logs" } }, sheet: { storage: { folder_pattern: "Sheets" }, mandatory_tags: ["sheet"] } };
+  const mapped = {
+    note_type_mappings: [
+      { kind: "tag", tag: "sheet", note_type: "log" },
+      { kind: "folder", folder: "Sheets/", note_type: "sheet" },
+      { kind: "frontmatter_field", field: "note_type" },
+    ],
+  };
+  const root = collection({ "Sheets/A.md": fm({ title: "A" }), "Projects/P.md": fm({ note_type: "project", tags: [] }) }, mapped, types);
+  const before = tree(root);
+  const stopped = plan(root);
+  expect(stopped.edit.unresolved).toEqual([{ rule: "CM-76", message: "Sheets/A.md would become a note of the type log" }]);
+  expect([stopped.edit.files, stopped.left]).toEqual([[], undefined]);
+  expect(tree(root)).toEqual(before);
+  // The reason names what to leave out.
+  expect(repaired(root, { skip: ["Sheets/A.md"] }).repairs).toHaveLength(2);
+  // A constant that must be unique is an error on the second note only after the repair.
+  const only = { log: { storage: { folder_pattern: "Logs" }, frontmatter: { slot: { type: "text", const_value: "one", unique: true, nullable: true } } } };
+  const twice = collection({ "Logs/A.md": fm({ note_type: "log", slot: "one" }), "Logs/B.md": fm({ note_type: "log", slot: "two" }) }, {}, only);
+  expect(plan(twice).edit.unresolved).toEqual([{ rule: expect.any(String), message: "Logs/B.md: slot duplicates Logs/A.md" }]);
+});
+
+test("a fix that a repair cannot do is left out with its reason", () => {
+  const paired = (folder: string, field: string, target: string, inverse: string) => ({
+    storage: { folder_pattern: folder },
+    relationships: { belongs_to: { allowed_note_types: {} }, related_to: { allowed_note_types: { [target]: {} } } },
+    frontmatter: {
+      [field]: {
+        type: "list",
+        items: { type: "link", format: "note_link", targets: [target] },
+        relationship_kind: "related_to",
+        inverse,
+        default_value: [],
+      },
+    },
+  });
+  const types = { idea: paired("Ideas", "logs", "log", "ideas"), log: paired("Logs", "ideas", "idea", "logs") };
+  const config = {
+    note_type_mappings: [
+      { kind: "folder", folder: "Projects/", note_type: "project" },
+      { kind: "frontmatter_field", field: "note_type" },
+    ],
+  };
+  const root = collection({ "Projects/Bare.md": "Only text.\n", "Ideas/A.md": fm({ note_type: "idea", logs: null }) }, config, types);
+  const { repairs, skipped } = repaired(root);
+  expect(repairs).toEqual([]);
+  expect(skipped.map(({ path, fix, reason }) => [path, fix.kind, reason])).toEqual([
+    ["Ideas/A.md", "unset_field", "The notes that logs links to change with it. Use edit for this field"],
+    ["Projects/Bare.md", "add_tag", "The note has no frontmatter block, and a repair does not add one"],
+    ["Projects/Bare.md", "add_tag", "The note has no frontmatter block, and a repair does not add one"],
+  ]);
+});
+
+test("a change after the plan stops the write (ER-14)", () => {
+  const root = collection({ "Inbox/P.md": project("P"), "Logs/A.md": fm({ note_type: "log" }) });
+  const stale = plan(root);
+  put(root, "Logs/A.md", fm({ note_type: "log" }, "More.\n"));
+  const before = tree(root);
+  expect(() => applyRepair(root, stale)).toThrow("The collection changed after the plan: Logs/A.md");
+  expect(tree(root)).toEqual(before);
+});
+
+test("a value that must not change has no repair (FDR-98)", () => {
+  const types = { log: { storage: { folder_pattern: "Logs" }, frontmatter: { size: { type: "integer", const_value: 1, immutable: true, nullable: true } } } };
+  const root = collection({ "Logs/A.md": fm({ note_type: "log", size: 2 }) }, {}, types);
+  const { repairs, edit } = plan(root);
+  expect([repairs, edit.files, edit.unresolved]).toEqual([[], [], []]);
+});
+
+async function run(...args: string[]) {
+  const child = Bun.spawn(["bun", cli, ...args, "--schemas", schemaDirectory], { stdout: "pipe", stderr: "pipe" });
+  const [out, error] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  return { code: await child.exited, error: error.trim(), ...(out ? { answer: JSON.parse(out) } : {}) };
+}
+
+test("repair previews, writes with --write, and has nothing to do after it", async () => {
+  const root = collection({ "Inbox/P.md": fm({ note_type: "project", title: "P", tags: [] }) });
+  const before = tree(root);
+  const preview = await run("repair", root);
+  expect(preview).toMatchObject({ code: 0, error: "", answer: { skipped: [], left: [], unresolved: [], findings: [], written: false } });
+  expect(preview.answer.repairs).toHaveLength(3);
+  expect(tree(root)).toEqual(before);
+  expect(await run("repair", root, "--rule", "MN-128", "--rule", "NTS-146", "--write")).toMatchObject({ code: 0, answer: { written: true } });
+  expect(text(root, "Projects/P.md")).toContain("- project\n  - work");
+  expect(await run("repair", root, "--write")).toMatchObject({ code: 0, answer: { repairs: [], moves: [], unresolved: [], written: false } });
+  const unknown = await run("repair", root, "--note", "Nobody");
+  expect([unknown.code, JSON.parse(unknown.error)]).toEqual([1, { message: expect.stringContaining("Nobody") }]);
+}, 60_000);

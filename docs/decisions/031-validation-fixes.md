@@ -1,6 +1,7 @@
 # Fix advice in validation results
 
-Status: implementation of specification #167, 2026-10-26.
+Status: implementation of specification #167, 2026-10-26. [084](084-repairs.md) adds more fixes,
+also for a free name, and the command that applies them.
 
 ## Decision
 

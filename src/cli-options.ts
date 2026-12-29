@@ -36,8 +36,15 @@ const FORMS: ReadonlyArray<readonly [command: string, syntax: string]> = [
     "<collection> <note-path> --to <note-type> --schemas <directory> [--map <source=target>]... [--set <field=yaml>]... [--accept <other-note>]... [--write]",
   ],
   ["create", "<collection> <note-type> [--set <field=yaml>]... [--name <name>] --schemas <directory> [--write]"],
-  ["edit", "<collection> <note-path> [--set <field=yaml>]... [--unset <field>]... --schemas <directory> [--only-note] [--write]"],
-  ["rename", "<collection> <note-path> <new-path> [--set <field=yaml>]... [--unset <field>]... --schemas <directory> [--only-note] [--write]"],
+  [
+    "edit",
+    "<collection> <note-path> [--set <field=yaml>]... [--unset <field>]... [--add <field=item>]... [--remove <field=item>]... --schemas <directory> [--only-note] [--write]",
+  ],
+  [
+    "rename",
+    "<collection> <note-path> <new-path> [--set <field=yaml>]... [--unset <field>]... [--add <field=item>]... [--remove <field=item>]... --schemas <directory> [--only-note] [--write]",
+  ],
+  ["repair", "<collection> --schemas <directory> [--note <note>] [--type <note-type>] [--rule <rule-id>]... [--skip <note-path>]... [--write]"],
 ];
 
 interface Option {

@@ -8,6 +8,7 @@ import { configurationIssues, noteFieldDefinitions, type CollectionModel, type E
 import { markerArchived } from "./archive-markers";
 import { equalValues, holdsItself } from "./cycles";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
+import { changedLists, type GivenItems, type UnchangedItem } from "./list-items";
 import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expansion-refresh";
 import type { FieldDefinition } from "./field-values";
 import { collectionState, refuseChanged, withNotesOf, type CollectionState } from "./collection-state";
@@ -49,6 +50,7 @@ import {
   withNested,
   writeTimes,
   unclearIssues,
+  whyUnknown,
   type GivenValues,
   type WriteTimes,
 } from "./writer-values";
@@ -386,6 +388,8 @@ export interface EditPlan extends ExpansionReport {
   leftBehind: string[];
   /** Folders that change only their case, on a disk that ignores it. */
   recased?: Recased[];
+  /** Items that the edit would add but the list has, or would remove but the list has not. Absent when there is none. */
+  noEffect?: UnchangedItem[];
   /** The findings of the collection before the change. */
   before?: ValidationResult[];
   /** The findings after the change, when the plan had to know them. */
@@ -396,6 +400,8 @@ export interface EditRequest {
   path: string;
   /** Keys to assign; undefined removes a key. */
   set?: GivenValues;
+  /** Items to add to lists and to remove from them. The plan gives each list its new value, so the caller needs not know the other items. */
+  items?: GivenItems;
   renameTo?: string;
   /** Further notes to move in the same plan, for a change of storage rules (ME-9). */
   alsoRename?: Array<{ from: string; to: string }>;
@@ -404,8 +410,26 @@ export interface EditRequest {
   /** The collection before the note got the type that it has now. The links of the other notes keep the notes that they reach there (ER-10). */
   before?: CollectionModel;
   created?: CreatedNote;
+  /** Changes of many notes in one plan. `path` is empty then, and nothing else is asked. */
+  repairs?: Repairs;
   /** The clock of the write. */
   runtime?: MaterializationRuntime;
+}
+
+/** What one note gets in a repair. */
+export interface NoteRepair {
+  /** Keys to assign; undefined removes a key. A list here has the old items too. */
+  set: Record<string, unknown>;
+  /** File the note again, although no value of its place changes. */
+  refile: boolean;
+  /** Complete its derived values, although no other value changes. */
+  complete: boolean;
+}
+export interface Repairs {
+  /** The changes, from the collection as the plan read it. */
+  of(model: CollectionModel): ReadonlyMap<string, NoteRepair>;
+  /** A note that is not filed again, because its place is not free. */
+  stays(path: string, reason: string): void;
 }
 
 /** A note that does not exist yet, for a plan that also brings the other notes in step with it (ER-30 to ER-34). */
@@ -558,13 +582,16 @@ function recasedFolders(root: string, disk: NamesOnDisk, moves: readonly Move[])
 }
 
 /** What the disk has against the targets of a plan (ER-14). The files that `leaves` names go away in the same plan. */
-export function blockedTargets(
+export const blockedTargets = (...given: Parameters<typeof targetIssues>): string[] => targetIssues(...given).map(({ message }) => message);
+
+/** The same, with the target, or the folder, that each reason is about. */
+function targetIssues(
   root: string,
   disk: NamesOnDisk,
   moves: readonly Move[],
   leaves: (path: string) => boolean,
   recased: readonly Recased[] = [],
-): string[] {
+): Array<{ to: string; message: string }> {
   const before = beforeRecasing(recased);
   const obstacle = obstacles(root, (folder) => disk.forms(before(folder), "folder")[0]!);
   /** The path in the model of the file that is at a target now. Where the disk ignores case, that can be the note itself. */
@@ -577,18 +604,18 @@ export function blockedTargets(
   const staying = recased.flatMap(({ from, to }) =>
     unread(root, disk.forms(from, "folder")[0]!, moved, (folder) => isEmpty(join(root, folder)))
       .slice(0, 1)
-      .map((path) => `${to} cannot be used: ${path} would stay in the folder ${from}`),
+      .map((path) => ({ to, message: `${to} cannot be used: ${path} would stay in the folder ${from}` })),
   );
   if (staying.length) return staying;
   return moves.flatMap(({ to }) => {
     const reason = obstacle(to);
-    if (reason) return [`${to} cannot be used: ${reason}`];
+    if (reason) return [{ to, message: `${to} cannot be used: ${reason}` }];
     const taken = disk.forms(to).some((name) => {
       if (!occupied(join(root, name))) return false;
       const path = occupant(to, name);
       return path === undefined || !leaves(path);
     });
-    return taken ? [`${to} is taken`] : [];
+    return taken ? [{ to, message: `${to} is taken` }] : [];
   });
 }
 
@@ -599,15 +626,42 @@ const decidingFields = ({ note_type_mappings: mappings }: Data): string[] => [
   ...((mappings as Array<{ when?: { frontmatter?: Data } }> | undefined) ?? []).flatMap(({ when }) => Object.keys(when?.frontmatter ?? {})),
 ];
 
+/** The tags that every note of a type must have (MN-125). */
+const mandatoryTags = ({ config, schemas }: CollectionModel, type: string): string[] => [
+  ...((config.mandatory_tags as string[] | undefined) ?? []),
+  ...((schemas.get(type)?.mandatory_tags as string[] | undefined) ?? []),
+];
+
+interface AskedValues {
+  values: Data;
+  /** The fields whose value is a list with its old items. */
+  lists: ReadonlySet<string>;
+  noEffect: UnchangedItem[];
+  issues: EditIssue[];
+}
 /** The values of an edit, read with the fields of the type that the note has after it: the edit can change that type. */
-function typedValues(model: CollectionModel, note: ManagedNote | undefined, set: EditRequest["set"]): { values: Data; issues: EditIssue[] } {
-  if (!note || typeof set !== "function") return { values: givenValues(set, undefined).values, issues: [] };
-  const deciding = givenValues(set, note.fields, decidingFields(model.config)).values;
+function typedValues(model: CollectionModel, note: ManagedNote | undefined, { set, items }: EditRequest): AskedValues {
+  const given: AskedValues = { values: {}, lists: new Set(), noEffect: [], issues: [] };
+  if (!note || (typeof set !== "function" && !items)) return { ...given, values: givenValues(set, undefined).values };
+  const itemsOf = (fields: ManagedNote["fields"], only?: readonly string[]) => (typeof items === "function" ? items(fields, only) : (items ?? {}));
+  const decides = decidingFields(model.config);
+  const deciding = { ...givenValues(set, note.fields, decides).values, ...changedLists(model, note, note.fields, itemsOf(note.fields, decides)).values };
   const stored = Object.fromEntries(Object.entries({ ...note.stored, ...deciding }).filter(([, value]) => value !== undefined));
   const [type = note.noteType] = candidateTypes(selectNoteType(model.config, note.path, stored, true));
   const schema = model.schemaIssues?.has(type) ? undefined : model.schemas.get(type);
-  const { values, unclear } = givenValues(set, type === note.noteType ? note.fields : noteFieldDefinitions(schema ?? {}));
-  return { values, issues: unclearIssues(unclear, model, type) };
+  const fields = type === note.noteType ? note.fields : noteFieldDefinitions(schema ?? {});
+  const { values, unclear } = givenValues(set, fields);
+  const lists = changedLists(model, note, fields, itemsOf(fields), {
+    assigned: Object.keys(values).concat(unclear.map(({ field }) => field)),
+    mandatory: mandatoryTags(model, type),
+    why: whyUnknown(model, type),
+  });
+  return {
+    values: { ...values, ...lists.values },
+    lists: new Set(Object.keys(lists.values)),
+    noEffect: lists.noEffect,
+    issues: [...unclearIssues(unclear, model, type), ...lists.issues],
+  };
 }
 
 /**
@@ -625,7 +679,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   // The model has normalized paths, and a caller can take a name from the disk.
   const path = logicalPath(asked.path);
   const note = model.notes.find((candidate) => candidate.path === path);
-  const given = typedValues(model, note, asked.set);
+  const given = typedValues(model, note, asked);
   const request = { ...asked, path, renameTo: asked.renameTo && logicalPath(asked.renameTo), set: given.values };
   const earlier = created?.before ?? model;
   const disk = namesOnDisk(collectionRoot);
@@ -648,6 +702,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     unresolved: [],
   };
   plan.before = earlier.report.results;
+  if (given.noEffect.length) plan.noEffect = given.noEffect;
   const unresolved = (rule: string, message: string) => plan.unresolved.push({ rule, message });
   if (interrupted) unresolved("ER-14", interrupted);
   plan.unresolved.push(...configurationIssues(model, "ER-14"));
@@ -672,7 +727,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     };
   };
   const document = model.documents.find((candidate) => candidate.path === request.path);
-  if (!document) {
+  if (!document && !request.repairs) {
     unresolved("ER-7", `${request.path} is not a note in the collection`);
     return plan;
   }
@@ -680,8 +735,16 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   for (const issue of shared) unresolved("ER-14", issue);
   if (shared.length) return plan;
   // A note without a type has no declared fields, but it can move like each other note (ER-7).
-  if (Object.keys(request.set).length && !note) unresolved("ER-12", `${request.path} is not a managed note`);
+  if ((Object.keys(request.set).length || request.items) && !note) unresolved("ER-12", `${request.path} is not a managed note`);
   const set = note ? realChanges(note.stored, request.set) : {};
+  const managedNotes = new Map([...model.notes].reverse().map((managed) => [managed.path, managed]));
+  const noteAt = (path: string) => managedNotes.get(path);
+  const repairs = request.repairs?.of(model) ?? new Map<string, NoteRepair>();
+  /** The values that the plan assigns, for each note that has some. */
+  const assigned = new Map<string, Data>([
+    ...(note ? [[request.path, set] as const] : []),
+    ...[...repairs].map(([path, repair]) => [path, realChanges(noteAt(path)!.stored, repair.set)] as const),
+  ]);
   // Both sides of an inverse pair change together, in this one plan.
   let inverse: InversePlan | undefined;
   /** What the write itself gives to a note: the time of the write, and derived values (MN-303, FDR-233). */
@@ -695,17 +758,18 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const storedOf = (managed: ManagedNote): Data => {
     const stored: Data = { ...managed.stored };
     for (const [field, change] of inverse?.changes.get(managed.path) ?? []) stored[field] = change.value;
-    if (managed.path === request.path) Object.assign(stored, set);
+    Object.assign(stored, assigned.get(managed.path));
     Object.assign(stored, completedIn(managed, stored));
     for (const [key, value] of Object.entries(stored)) if (value === undefined) delete stored[key];
     return stored;
   };
   const valuesOf = (managed: ManagedNote): Data => {
     const synced = inverse?.changes.get(managed.path);
-    if (managed.path !== request.path && !synced && !completions.has(managed.path)) return managed.values;
+    const own = assigned.get(managed.path);
+    if (!own && !synced && !completions.has(managed.path)) return managed.values;
     const values: Data = { ...managed.values };
     for (const [field, change] of synced ?? []) values[field] = change.value;
-    for (const [key, value] of managed.path === request.path ? Object.entries(set) : []) {
+    for (const [key, value] of Object.entries(own ?? {})) {
       if (value !== undefined) values[key] = value;
       else if (Object.hasOwn(managed.fields[key] ?? {}, "default_value")) values[key] = managed.fields[key]!.default_value;
       else delete values[key];
@@ -731,25 +795,27 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
    */
   const complete = (managed: ManagedNote, place?: string) => {
     const declared: Data = (model.schemas.get(managed.noteType)?.frontmatter as Data) ?? {};
+    const given = assigned.get(managed.path) ?? {};
     let own = completions.get(managed.path);
     if (!own) {
       const times = writeTimes(managed.fields, declared, storedOf(managed), timezone, request.runtime);
-      if (managed.path === request.path) {
-        // A value that the caller gives is written as it is.
-        for (const field of Object.keys(times.fields)) if (Object.hasOwn(set, field)) delete times.fields[field];
-        times.nested = times.nested.filter(({ path }) => !Object.hasOwn(set, path[0]!) || sameData(nestedValue(set, path), nestedValue(managed.stored, path)));
-      }
+      // A value that the caller gives is written as it is.
+      for (const field of Object.keys(times.fields)) if (Object.hasOwn(given, field)) delete times.fields[field];
+      times.nested = times.nested.filter(
+        ({ path }) => !Object.hasOwn(given, path[0]!) || sameData(nestedValue(given, path), nestedValue(managed.stored, path)),
+      );
       completions.set(managed.path, (own = { times, derived: {} }));
     }
     own.derived = {};
     for (const [field, value] of Object.entries(derivedChanges(managed.fields, storedOf(managed), readable(managed, place), timezone)))
-      if (managed.path !== request.path || !Object.hasOwn(set, field)) own.derived[field] = value;
+      if (!Object.hasOwn(given, field)) own.derived[field] = value;
   };
   const keepsImmutable = (managed: ManagedNote) => {
     const next = storedOf(managed);
     const { times } = completions.get(managed.path) ?? {};
+    const given = assigned.get(managed.path) ?? {};
     for (const field of [...Object.keys(times?.fields ?? {}), ...(times?.nested ?? []).map(({ path }) => path[0]!)])
-      if (!Object.hasOwn(set, field)) next[field] = managed.stored[field];
+      if (!Object.hasOwn(given, field)) next[field] = managed.stored[field];
     const changed = immutableChange(managed.fields, managed.stored, next, timezone);
     if (changed) unresolved(changed.rule, `${managed.path}: ${changed.field} has a value that must not change. If it is wrong, correct it in the file`);
   };
@@ -760,12 +826,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   // A re-typing completes its note itself, and moves for a new release change no value.
   const completes = !request.before && !request.alsoRename;
   const renamed = completes && request.renameTo !== undefined && request.renameTo !== request.path;
-  const writtenNotes = new Set([...(note && (changesNote || renamed) ? [request.path] : []), ...(inverse?.changes.keys() ?? [])]);
-  const noteAt = (path: string) => model.notes.find((candidate) => candidate.path === path);
-  for (const path of writtenNotes) {
-    const managed = noteAt(path)!;
-    complete(managed, path === request.path ? request.renameTo : undefined);
-  }
+  const writtenNotes = new Set([...(note && (changesNote || renamed) ? [request.path] : []), ...(inverse?.changes.keys() ?? []), ...repairs.keys()]);
+  const completeAll = () => {
+    for (const path of writtenNotes) complete(noteAt(path)!, path === request.path ? request.renameTo : undefined);
+  };
+  completeAll();
   const moves = new Map<string, string>();
   if (request.renameTo !== undefined && request.renameTo !== request.path) moves.set(request.path, request.renameTo);
   for (const { from, to } of request.alsoRename ?? []) moves.set(from, to);
@@ -819,12 +884,19 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   // A changed back-link files its note again when the storage reads it (ER-12).
   const refiling = new Set<string>(placed ? [request.path] : []);
   for (const path of inverse?.changes.keys() ?? []) {
-    const managed = model.notes.find((candidate) => candidate.path === path)!;
+    const managed = noteAt(path)!;
     const [old, next] = [refiled(managed, managed.values), refiled(managed, valuesOf(managed))];
     if (old === next || path === request.path) continue;
     refiling.add(path);
     if (next === undefined && conformed.get(path) && !lowered(model, "path"))
       unresolved("NTS-130", `${path}: its place in the collection depends on ${[...inverse!.changes.get(path)!.keys()].join(", ")}`);
+  }
+  /** The repaired notes that go to another place only because theirs is wrong, so each one can stay when the new place is not free. */
+  const movable = new Set<string>();
+  for (const [path, { refile }] of repairs) {
+    const reads = readsChange(noteAt(path)!);
+    if (refile || reads) refiling.add(path);
+    if (refile && !reads) movable.add(path);
   }
   // Whether a managed note at `path` sits in its own folder under the contract `values` select (NTS-198).
   const ownFolder = (managed: ManagedNote, values: Data, path: string): boolean => {
@@ -845,7 +917,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   const carry = (): boolean => {
     let changed = false;
     for (const [from, to] of [...moves]) {
-      const managed = model.notes.find((candidate) => candidate.path === from);
+      const managed = noteAt(from);
       const oldFolder = posix.dirname(from),
         newFolder = posix.dirname(to);
       if (!managed || oldFolder === newFolder || oldFolder === "." || !ownFolder(managed, managed.values, from)) continue;
@@ -863,69 +935,128 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     }
     return changed;
   };
-  // Dependents stored through a moved note follow it, until nothing else moves (ER-13).
-  do {
-    // A derived value can read the new name, and the place can read that value, so a small collection needs some rounds too.
-    for (let changed = true, rounds = 0; changed && rounds <= model.notes.length + 4; rounds++) {
-      changed = false;
-      for (const managed of model.notes) {
-        if (requested.has(managed.path) || !(refiling.has(managed.path) || (managed.path !== request.path && conformed.get(managed.path)))) continue;
-        const target = refiled(managed, valuesOf(managed));
-        if (target !== undefined && target !== mapped(managed.path)) {
-          moves.set(managed.path, target);
-          if (completes && writtenNotes.has(managed.path)) complete(managed, target);
-          changed = true;
+  /** Whether a file goes along in the folder of a note that moves. */
+  const carriedBy = (from: string, path: string) => {
+    const folder = posix.dirname(from);
+    return path.startsWith(`${folder}/`) && mapped(path) !== path && mapped(path) === posix.dirname(mapped(from)) + path.slice(folder.length);
+  };
+  /** The movable notes that a reason is about: the note itself, or the one that carries the file in its folder. */
+  const heldBack = (issues: ReadonlyArray<EditIssue & { paths: string[] }>): Map<string, string> => {
+    const held = new Map<string, string>();
+    for (const { paths, message } of movable.size ? issues : [])
+      for (const path of paths) {
+        const own = movable.has(path) ? [path] : [...movable].filter((from) => carriedBy(from, path));
+        for (const from of own) if (moves.has(from) && !held.has(from)) held.set(from, message);
+      }
+    return held;
+  };
+  const caseless = ignoresCase(collectionRoot);
+  /** Find the place of each note, and what is against it, with the files that the reason is about. */
+  const settle = (): Array<EditIssue & { paths: string[] }> => {
+    const issues: Array<EditIssue & { paths: string[] }> = [];
+    const against = (paths: string[], rule: string, message: string) => issues.push({ paths, rule, message });
+    // Dependents stored through a moved note follow it, until nothing else moves (ER-13).
+    do {
+      // A derived value can read the new name, and the place can read that value, so a small collection needs some rounds too.
+      for (let changed = true, rounds = 0; changed && rounds <= model.notes.length + 4; rounds++) {
+        changed = false;
+        for (const managed of model.notes) {
+          if (requested.has(managed.path) || !(refiling.has(managed.path) || (managed.path !== request.path && conformed.get(managed.path)))) continue;
+          const target = refiled(managed, valuesOf(managed));
+          if (target !== undefined && target !== mapped(managed.path)) {
+            moves.set(managed.path, target);
+            if (completes && writtenNotes.has(managed.path)) complete(managed, target);
+            changed = true;
+          }
         }
       }
+    } while (carry());
+    for (const path of refiling) {
+      const target = requested.has(path) ? undefined : refiled(noteAt(path)!, valuesOf(noteAt(path)!));
+      if (target !== undefined && target !== mapped(path)) against([path], "ER-12", `${path}: its place depends on its own name, and does not settle`);
     }
-  } while (carry());
-  for (const path of refiling) {
-    const target = requested.has(path) ? undefined : refiled(noteAt(path)!, valuesOf(noteAt(path)!));
-    if (target !== undefined && target !== mapped(path)) unresolved("ER-12", `${path}: its place depends on its own name, and does not settle`);
+    plan.moves = [...moves].map(([from, to]) => ({ from, to }));
+    plan.carried = [...assetMoves].map(([from, to]) => ({ from, to }));
+    const hidden = [...leftFolders].flatMap((folder) =>
+      unread(collectionRoot, disk.forms(folder, "folder")[0]!, new Set(everyFile.filter((path) => path.startsWith(`${folder}/`)))),
+    );
+    plan.leftBehind = [...new Set([...leftBehind, ...hidden])].filter((path) => mapped(path) === path).sort();
+    // Targets must be free and distinct (ER-14).
+    const targets = new Map<string, string>();
+    const places = new Map<string, string>();
+    /** Whether the disk keeps two files apart after the plan because it does so now: both stay, or both go to one folder under the names that they have. */
+    const apart = (one: string, two: string) =>
+      [one, two].every((path) => mapped(path) === path) ||
+      (posix.dirname(one) === posix.dirname(two) && [one, two].every((path) => posix.basename(mapped(path)) === posix.basename(disk.forms(path)[0]!)));
+    for (const path of everyFile) {
+      const target = mapped(path).normalize("NFC");
+      const place = target.toLowerCase();
+      const near = caseless ? places.get(place) : undefined;
+      const other = targets.get(target) ?? (near !== undefined && !apart(near, path) ? near : undefined);
+      if (other !== undefined) against([path, other], "ER-14", `${path} and ${other} would both be at ${target}`);
+      targets.set(target, path);
+      places.set(place, path);
+    }
+    // Each target stays in the collection, where its links can reach it.
+    const inside = [...plan.moves, ...plan.carried].filter(({ from, to }) => {
+      const reason = outsideCollection(model.config, to, documentPaths.has(from));
+      if (reason) against([from], "ER-14", `${to} cannot be used: ${reason}`);
+      return !reason;
+    });
+    // Two new folders whose names differ only in their case are one folder on a disk that ignores it, so one of them would get the other name.
+    const folders = new Map<string, Move>();
+    for (const move of caseless ? inside : [])
+      for (let folder = posix.dirname(move.to); folder !== "."; folder = posix.dirname(folder)) {
+        const place = folder.normalize("NFC").toLowerCase();
+        const other = folders.get(place);
+        if (!other) folders.set(place, move);
+        else if (!move.to.normalize("NFC").startsWith(`${other.to.normalize("NFC").slice(0, folder.normalize("NFC").length)}/`)) {
+          const paths = movable.has(move.from) ? [move.from] : [move.from, other.from];
+          against(paths, "ER-14", `${move.to} cannot be used: ${other.to} is in the same folder on this disk, which has one name`);
+          break;
+        }
+      }
+    // A folder changes its case only as a whole: nothing in it may keep the old path.
+    const recased = recasedFolders(collectionRoot, disk, inside).filter(({ from, to }) =>
+      everyFile.every((path) => !mapped(path).toLowerCase().startsWith(`${from.toLowerCase()}/`) || mapped(path).startsWith(`${to}/`)),
+    );
+    if (recased.length) {
+      plan.recased = recased;
+      // Only empty folders can be in such a folder beside the files that move, and they go along.
+      const along = new Set(hidden.filter((path) => recased.some(({ from }) => path.startsWith(`${from}/`))));
+      plan.leftBehind = plan.leftBehind.filter((path) => !along.has(path));
+    }
+    // Other files can also occupy a target.
+    for (const { to, message } of targetIssues(collectionRoot, disk, inside, (path) => documentPaths.has(path) || model.assets.has(path), recased)) {
+      const sources = inside.filter((move) => move.to === to || move.to.startsWith(`${to}/`)).map(({ from }) => from);
+      against(sources, "ER-14", message);
+    }
+    for (const from of assetMoves.keys()) if (disk.forms(from).length > 1) against([from], "ER-14", severalFiles(from, disk.forms(from).length));
+    return issues;
+  };
+  let against = settle();
+  // A repaired note whose new place is not free stays, and its place is then not free for another one.
+  for (let stays = heldBack(against); stays.size; stays = heldBack(against)) {
+    for (const [path, reason] of stays) {
+      movable.delete(path);
+      refiling.delete(path);
+      request.repairs!.stays(path, reason);
+    }
+    moves.clear();
+    assetMoves.clear();
+    leftBehind.clear();
+    leftFolders.clear();
+    delete plan.recased;
+    completeAll();
+    against = settle();
   }
-  plan.moves = [...moves].map(([from, to]) => ({ from, to }));
-  plan.carried = [...assetMoves].map(([from, to]) => ({ from, to }));
-  const hidden = [...leftFolders].flatMap((folder) =>
-    unread(collectionRoot, disk.forms(folder, "folder")[0]!, new Set(everyFile.filter((path) => path.startsWith(`${folder}/`)))),
-  );
-  plan.leftBehind = [...new Set([...leftBehind, ...hidden])].filter((path) => mapped(path) === path).sort();
-  // Targets must be free and distinct (ER-14).
-  const targets = new Map<string, string>();
-  const places = new Map<string, string>();
-  const caseless = ignoresCase(collectionRoot);
-  /** Whether the disk keeps two files apart after the plan because it does so now: both stay, or both go to one folder under the names that they have. */
-  const apart = (one: string, two: string) =>
-    [one, two].every((path) => mapped(path) === path) ||
-    (posix.dirname(one) === posix.dirname(two) && [one, two].every((path) => posix.basename(mapped(path)) === posix.basename(disk.forms(path)[0]!)));
-  for (const path of everyFile) {
-    const target = mapped(path).normalize("NFC");
-    const place = target.toLowerCase();
-    const near = caseless ? places.get(place) : undefined;
-    const other = targets.get(target) ?? (near !== undefined && !apart(near, path) ? near : undefined);
-    if (other !== undefined) unresolved("ER-14", `${path} and ${other} would both be at ${target}`);
-    targets.set(target, path);
-    places.set(place, path);
-  }
-  // Each target stays in the collection, where its links can reach it.
-  const inside = [...plan.moves, ...plan.carried].filter(({ from, to }) => {
-    const reason = outsideCollection(model.config, to, documentPaths.has(from));
-    if (reason) unresolved("ER-14", `${to} cannot be used: ${reason}`);
-    return !reason;
-  });
-  // A folder changes its case only as a whole: nothing in it may keep the old path.
-  const recased = recasedFolders(collectionRoot, disk, inside).filter(({ from, to }) =>
-    everyFile.every((path) => !mapped(path).toLowerCase().startsWith(`${from.toLowerCase()}/`) || mapped(path).startsWith(`${to}/`)),
-  );
-  if (recased.length) {
-    plan.recased = recased;
-    // Only empty folders can be in such a folder beside the files that move, and they go along.
-    const along = new Set(hidden.filter((path) => recased.some(({ from }) => path.startsWith(`${from}/`))));
-    plan.leftBehind = plan.leftBehind.filter((path) => !along.has(path));
-  }
-  // Other files can also occupy a target.
-  for (const issue of blockedTargets(collectionRoot, disk, inside, (path) => documentPaths.has(path) || model.assets.has(path), recased))
-    unresolved("ER-14", issue);
-  for (const from of assetMoves.keys()) if (disk.forms(from).length > 1) unresolved("ER-14", severalFiles(from, disk.forms(from).length));
+  for (const { rule, message } of against) unresolved(rule, message);
+  // A note that only had to move, and stays, is not written. So the time of its last write stays too.
+  for (const [path, { complete: asks }] of repairs)
+    if (!asks && !moves.has(path) && !Object.keys(assigned.get(path)!).length) {
+      writtenNotes.delete(path);
+      completions.delete(path);
+    }
 
   // A title that comes from the name changes with the path, and so does what is derived from it.
   if (!request.alsoRename)
@@ -949,7 +1080,11 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     ...model,
     documents: model.documents.map((candidate) => ({ ...candidate, path: mapped(candidate.path) })),
     // Links resolve by the id and the aliases that the edit assigns.
-    notes: model.notes.map((managed) => ({ ...managed, path: mapped(managed.path), ...(managed === note ? { stored: { ...managed.stored, ...set } } : {}) })),
+    notes: model.notes.map((managed) => ({
+      ...managed,
+      path: mapped(managed.path),
+      ...(assigned.has(managed.path) ? { stored: { ...managed.stored, ...assigned.get(managed.path) } } : {}),
+    })),
     assets: new Set([...model.assets].map(mapped)),
   };
   // Rewrite a link that must keep reaching `expected` from its note's new path (ER-7 to ER-10).
@@ -963,7 +1098,6 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
     }
     return undefined;
   };
-  const managedNotes = new Map([...model.notes].reverse().map((managed) => [managed.path, managed]));
   for (const candidate of model.documents) {
     const isNew = created !== undefined && candidate.path === request.path;
     const bytes = isNew ? Buffer.from(created.content) : readFileSync(join(collectionRoot, disk.of(candidate.path)));
@@ -1014,7 +1148,10 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
       return value;
     };
     // Frontmatter link values, as whole strings or list items.
-    const changes: Data = candidate.path === request.path ? { ...set } : {};
+    const own = assigned.get(candidate.path) ?? {};
+    const changes: Data = { ...own };
+    /** Whether a given value has old items of the note in it. */
+    const holdsOld = (key: string) => (candidate.path === request.path ? given.lists.has(key) : Array.isArray(own[key]));
     const synced = [...(inverse?.changes.get(candidate.path)?.values() ?? [])];
     for (const { field, value } of synced) changes[field] = value;
     const completion = completions.get(candidate.path);
@@ -1043,7 +1180,7 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
         return link ?? item;
       };
       changes[key] = Array.isArray(value) ? value.map(follow) : follow(value);
-      if (change && !(candidate.path === request.path && Object.hasOwn(set, key))) changes[key] = exactly(key, changes[key]);
+      if (Object.hasOwn(own, key) ? holdsOld(key) : change) changes[key] = exactly(key, changes[key]);
       if (change) plan.inverse.push({ path: mapped(candidate.path), field: key, added: written, removed: change.removed });
     }
     // Links in frontmatter that cannot be read cannot follow a change either (ER-7).
@@ -1138,13 +1275,25 @@ export function planEdit(collectionRoot: string, schemaDirectory: string, asked:
   if (!plan.unresolved.length) refresh(plan, model, request, collectionRoot, schemaDirectory, kept);
   // The change of the other side can also break a rule that only a whole validation knows, such as a condition (ER-26).
   // A creation is judged on each new error, wherever it is (ER-34).
-  if ((created || inverse?.changes.size) && !plan.unresolved.length) {
-    const restored = !created && note!.values.deleted === true;
+  // So is a repair, because nobody looks at each of its notes.
+  const judged = created !== undefined || request.repairs !== undefined;
+  if (request.repairs && !plan.unresolved.length) {
+    const bare = new Set(model.documents.flatMap(({ path, hasFrontmatter }) => (hasFrontmatter ? [] : [path])));
+    for (const managed of model.notes) {
+      const place = mapped(managed.path);
+      if (place === managed.path && !writtenNotes.has(managed.path)) continue;
+      const [type] = candidateTypes(selectNoteType(model.config, place, storedOf(managed), !bare.has(managed.path)));
+      if (type !== managed.noteType) unresolved("CM-76", `${managed.path} would ${type === undefined ? "have no type" : `become a note of the type ${type}`}`);
+    }
+  }
+  if ((judged || inverse?.changes.size) && !plan.unresolved.length) {
+    const restored = !judged && note!.values.deleted === true;
+    if (!plan.files.length) plan.after ??= model.report.results;
     if (created && plan.files.length === 1 && plan.files[0]!.content === created.content) plan.after ??= model.report.results;
     plan.after ??= readCollectionModel({ collectionRoot, schemaDirectory }, { ...kept, planned: plannedFiles(plan) }).report.results;
     // An expansion that is still out of date never stops a write (ER-47).
     for (const { path, rule_id, code, severity, expansion, message: text } of addedFindings(plan.before, plan.after, plan.moves))
-      if ((created || path !== request.path) && severity === "error" && code !== "expansion_drift" && !(restored && code === "inverse_mismatch"))
+      if ((judged || path !== request.path) && severity === "error" && code !== "expansion_drift" && !(restored && code === "inverse_mismatch"))
         unresolved(rule_id, `${path}: ${expansion === undefined ? "" : `expansion ${expansion}: `}${text}`);
   }
   if (plan.unresolved.length) {

@@ -168,7 +168,7 @@ export function describeCollection(source: CollectionSource, options: { language
 const LISTED = 20;
 
 /** The note that a caller means: by its path, or else by its id, its name, or an alias (NL-18). Nothing decides between two notes. */
-function noteOf(model: CollectionModel, given: string): CollectionNote {
+export function noteOf(model: CollectionModel, given: string): CollectionNote {
   const path = logicalPath(given.replaceAll("\\", "/")).replace(/^\//u, "");
   for (const candidate of [path, `${path}.md`]) {
     const [found, ...others] = model.documents.filter((document) => document.path === candidate);

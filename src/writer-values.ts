@@ -25,11 +25,16 @@ export type GivenValues = Data | ((fields: Fields | undefined, only?: readonly s
 export const givenValues = (values: GivenValues = {}, fields: Fields | undefined, only?: readonly string[]): TypedValues =>
   typeof values === "function" ? values(fields, only) : { values, unclear: [] };
 
+/** Why the definition of a field is not known. */
+export function whyUnknown(model: CollectionModel, type: string): string {
+  const issue = model.schemaIssues?.get(type);
+  if (issue) return `the type ${type} cannot be used: ${issue.message}`;
+  return model.schemas.has(type) ? `the type ${type} does not declare it` : `the collection has no type ${type}`;
+}
+
 /** Why a write refuses each unclear text: it would lose a part of a text, or store a text in place of a number. */
 export function unclearIssues(unclear: TypedValues["unclear"], model: CollectionModel, type: string): Array<{ rule: string; message: string }> {
-  const issue = model.schemaIssues?.get(type);
-  const known = model.schemas.has(type) ? `the type ${type} does not declare it` : `the collection has no type ${type}`;
-  const why = issue ? `the type ${type} cannot be used: ${issue.message}` : known;
+  const why = whyUnknown(model, type);
   return unclear.map(({ field, text }) => {
     const quoted = JSON.stringify(text);
     const message = `${field}: the type of this field is not known, because ${why}. So ${quoted} can be a text or another value. For the text, quote it in the value: ${field}=${quoted}. Write another value in the file`;

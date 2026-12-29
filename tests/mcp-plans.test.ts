@@ -66,6 +66,22 @@ test("a plan says what it changes in each file, and the write does that", async 
   }
 });
 
+test("items of a list and a repair are plans like the others", async () => {
+  const root = collection({ "Inbox/Late.md": "---\nnote_type: task\ntitle: Late\n---\n" });
+  const { execute } = served(root, { writes: true });
+  const item = await execute('return typedmark.edit("Tasks/Paint.md", { add: { tags: ["blue", "blue"] }, remove: { tags: ["red"] } })');
+  expect(item.result).toMatchObject({ unresolved: [], noEffect: [{ field: "tags", item: "red", action: "remove" }] });
+  expect(await execute(`return typedmark.apply("${item.result.plan}").files`)).toMatchObject({ result: ["Tasks/Paint.md"] });
+  expect(text(root, "Tasks/Paint.md")).toMatch(/tags:\n {2}- blue\n/u);
+  const { result } = await execute('return typedmark.repair({ note: "Late" })');
+  expect(result).toMatchObject({ skipped: [], left: [], unresolved: [], repairs: [{ path: "Inbox/Late.md", rule_id: "NTS-146" }] });
+  expect(result.diff).toEqual([{ path: "Tasks/Late.md", from: "Inbox/Late.md", parts: [] }]);
+  expect((await execute(`return typedmark.apply("${result.plan}")`)).result).toMatchObject({ written: true, operation: "repair", path: "Tasks/Late.md" });
+  const { result: nothing } = await execute('return typedmark.repair({ note: "Late" })');
+  expect(nothing).toMatchObject({ repairs: [], left: [], unresolved: [], written: false });
+  expect(Object.keys(nothing)).not.toContain("plan");
+});
+
 test("a move alone has no parts, and a new note is in content", async () => {
   const { execute } = served(collection());
   const { result: moved } = await execute('return typedmark.rename("Tasks/Paint.md", "Tasks/Wall.md").diff');

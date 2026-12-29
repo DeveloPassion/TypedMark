@@ -295,6 +295,16 @@ quotes, `null`, or nothing is taken, and the plan refuses each other text. When 
 note, the fields of the new type decide how each value is read. Each
 command reads, compares, and writes an integer above 2^53 with all of its digits. See the
 [integers decision](docs/decisions/083-exact-integers.md).
+`edit` and `rename` also change one item of a list, and keep the others: `--add tags=urgent`,
+`--remove "attendees=[[Ana]]"`. Each option takes one item, without quotes for a text or a link, and
+can be repeated. `noEffect` in the plan names an item that the list already has, or does not have.
+`bun src/cli.ts repair <collection> --schemas <dir> [--note <note>] [--type <note-type>]
+[--rule <rule-id>]... [--skip <note-path>]... [--write]` applies the fixes that `validate` shows in
+`fix`, all in one change: mandatory tags, constant and derived values, a null that must go, and notes in a
+wrong place, with the links to them. Without `--write` it prints the plan. `repairs` lists what it does,
+`skipped` what it leaves out and why, and `left` what still has a fix after it. A repair that would
+bring a new error writes nothing, and `unresolved` names the note. See the
+[repairs decision](docs/decisions/084-repairs.md).
 In these commands, a value that is not YAML and a field that is given twice end with exit code 2.
 In every command, so do an option that the command does not have, an option without its value, an
 option with one value that is given twice, and an argument too much. One line says which one, with the
@@ -304,7 +314,7 @@ a path that starts with `--` is written the same way, or goes after a separate `
 `bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`. All options go before that `--`.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`create`, `edit`, `rename`, `retype`, `update`, `upgrade`, and `add` write everything or nothing. If a process
+`create`, `edit`, `rename`, `retype`, `repair`, `update`, `upgrade`, and `add` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
