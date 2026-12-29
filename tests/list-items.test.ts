@@ -85,6 +85,9 @@ test("an item that changes nothing is named, and a plan of only such items write
   ]);
   expect([edit.files, edit.unresolved]).toEqual([[], []]);
   expect(plan({ add: { tags: ["new"] } }).noEffect).toBeUndefined();
+  // An item that is given twice, in the same or another spelling, is added once.
+  const twice = plan({ add: { tags: ["new", "new"], sizes: [2.5, "2.50"] } });
+  expect(twice.noEffect).toMatchObject([{ field: "tags", item: "new", action: "add" }]);
 });
 
 test("items are compared as values of the field (MN-314, MN-315)", () => {
@@ -98,7 +101,11 @@ test("items are compared as values of the field (MN-314, MN-315)", () => {
 });
 
 test("two links to one note are one item, and the other side follows (ER-19, ER-20, ER-27)", () => {
-  expect(plan({ add: { attendees: ["[[Annie]]", "[Ana](../People/Ana.md)"] } }).noEffect).toEqual([{ field: "attendees", item: "[[Annie]]", action: "add" }]);
+  expect(plan({ add: { attendees: ["[[Annie]]", "[Ana](../People/Ana.md)"] } }).noEffect).toEqual([
+    { field: "attendees", item: "[[Annie]]", action: "add" },
+    { field: "attendees", item: "[Ana](../People/Ana.md)", action: "add" },
+  ]);
+  expect(plan({ add: { attendees: ["[[Bob]]", "[[People/Bob]]"] } }).noEffect).toEqual([{ field: "attendees", item: "[[People/Bob]]", action: "add" }]);
   // Another heading of the note is another place.
   expect(plan({ add: { attendees: ["[[Ana#Work]]"] } }).noEffect).toBeUndefined();
   done({ add: { attendees: ["[[Bob]]"] }, remove: { attendees: ["[[People/Ana]]"] } });

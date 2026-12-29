@@ -15,7 +15,7 @@ export interface ListItems {
 /** The items, or how to read them when the fields of the note are known. `only` leaves out the other fields. */
 export type GivenItems = ListItems | ((fields: Fields, only?: readonly string[]) => ListItems);
 
-/** An item that is in the list already, or that is not there to remove. */
+/** An item that is in the list already, that is not there to remove, or that is given twice. */
 export interface UnchangedItem {
   field: string;
   item: unknown;
@@ -87,10 +87,14 @@ export function changedLists(
     }
     const left = old.filter((one) => !removed.some((other) => same(one, other)));
     const missing = added.filter((one) => !old.some((other) => same(other, one)));
-    changes.noEffect.push(
-      ...added.filter((one) => !missing.includes(one)).map((one) => ({ field, item: one, action: "add" as const })),
-      ...removed.filter((one) => !old.some((other) => same(other, one))).map((one) => ({ field, item: one, action: "remove" as const })),
-    );
+    // An item that is given twice changes something once.
+    const again = (items: readonly unknown[], index: number) => items.slice(0, index).some((other) => same(other, items[index]));
+    const unchanged = (items: readonly unknown[], action: "add" | "remove") =>
+      items
+        .filter((one, index) => again(items, index) || old.some((other) => same(other, one)) === (action === "add"))
+        .filter((one, index, named) => named.findIndex((other) => sameData(other, one)) === index)
+        .map((item) => ({ field, item, action }));
+    changes.noEffect.push(...unchanged(given(add), "add"), ...unchanged(given(remove), "remove"));
     if (missing.length || left.length < old.length) changes.values[field] = [...left, ...missing];
   }
   return changes;

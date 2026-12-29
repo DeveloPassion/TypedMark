@@ -70,7 +70,13 @@ test("items of a list and a repair are plans like the others", async () => {
   const root = collection({ "Inbox/Late.md": "---\nnote_type: task\ntitle: Late\n---\n" });
   const { execute } = served(root, { writes: true });
   const item = await execute('return typedmark.edit("Tasks/Paint.md", { add: { tags: ["blue", "blue"] }, remove: { tags: ["red"] } })');
-  expect(item.result).toMatchObject({ unresolved: [], noEffect: [{ field: "tags", item: "red", action: "remove" }] });
+  expect(item.result).toMatchObject({
+    unresolved: [],
+    noEffect: [
+      { field: "tags", item: "blue", action: "add" },
+      { field: "tags", item: "red", action: "remove" },
+    ],
+  });
   expect(await execute(`return typedmark.apply("${item.result.plan}").files`)).toMatchObject({ result: ["Tasks/Paint.md"] });
   expect(text(root, "Tasks/Paint.md")).toMatch(/tags:\n {2}- blue\n/u);
   const { result } = await execute('return typedmark.repair({ note: "Late" })');
