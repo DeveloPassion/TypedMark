@@ -68,6 +68,8 @@ export function evaluateExpression(expression: Expression, values: Record<string
 
 export interface ComputedFailure extends ValueFailure {
   field: string;
+  /** The value that the field must have, when the stored one is another. */
+  value?: unknown;
 }
 export function hasComputed(fields: Data): boolean {
   const pending: unknown[] = Object.values(fields);
@@ -155,6 +157,7 @@ export function computedFailures(fields: Data, stored: Data, values: Data, timez
           field,
           rule: "FDR-298",
           message: `Stored ${field} differs from its ${definition.from_date.part} part of ${definition.from_date.field}`,
+          value,
         });
     }
   for (const [field, definition] of Object.entries(fields))
@@ -165,7 +168,7 @@ export function computedFailures(fields: Data, stored: Data, values: Data, timez
         continue;
       }
       if (Object.hasOwn(stored, field) && !equalFieldValues(stored[field], derived.value, { type: "any" }, timezone))
-        failures.push({ field, rule: "FDR-234", message: "Stored computed value differs from its expression" });
+        failures.push({ field, rule: "FDR-234", message: "Stored computed value differs from its expression", value: derived.value });
       const invalid = validateFieldValue(derived.value, definition, timezone, vocabularies);
       if (invalid) failures.push({ field, rule: "FDR-235", message: `Computed result ${invalid.message}` });
     }

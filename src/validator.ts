@@ -1,6 +1,7 @@
 import type { ErrorObject } from "ajv";
 import { extractHeadings } from "./markdown-headings";
 import { basename } from "node:path";
+import { sameData } from "./canonical";
 import { FrontmatterError, frontmatterFailureRule, parseMarkdown, parseMarkdownWithNodes } from "./frontmatter";
 import { refuseDeepBody } from "./nesting";
 import { plainDataViolation } from "./plain-yaml";
@@ -37,12 +38,12 @@ import { resolveSchemas, type FieldOrigin, type SchemaIssue } from "./reuse";
 import { conditionFailures, matchesFrontmatterPredicates, validateConditions } from "./conditions";
 import { validateReusableBlocks } from "./schema-semantics";
 import { validateRelationships } from "./relationships";
-import { computedFailures, hasComputed, validateComputedFields } from "./expressions";
+import { computedFailures, derivedValue, hasComputed, validateComputedFields } from "./expressions";
 import { validateExpansions, type ExpansionTemplate } from "./expansions";
 import { validateAutomations } from "./automations";
 import { authoringKeys, hasAuthoring, validateAuthoringFields } from "./authoring";
 import { validateTemplateTracking } from "./template-tracking";
-import { checkStoragePath, titleFallback, usesLinkedNotes, type LinkedNotePath } from "./storage";
+import { checkStoragePath, refiledPath, titleFallback, usesLinkedNotes, type LinkedNotePath } from "./storage";
 import { isWork } from "./work-folder";
 import { linkedNotePath } from "./note-links";
 import { validateHistoryOrder, validateHistoryShape } from "./history";
@@ -51,7 +52,7 @@ export { noteFieldDefinitions } from "./collection-model";
 export type { CollectionModel, CollectionNote, ManagedNote } from "./collection-model";
 export { isExcluded } from "./paths";
 import { evaluatedVersion, followsLine02, isBestEffortVersion, isImplementedLine, isImplementedVersion, isSpecificationVersion } from "./specification-lines";
-import type { ExtensionMap, Severity, ValidateCollectionInput, ValidationReport, ValidationResult } from "./types";
+import type { ExtensionMap, FixAction, Severity, ValidateCollectionInput, ValidationReport, ValidationResult } from "./types";
 
 type Data = Record<string, any>;
 
@@ -654,7 +655,7 @@ export function readCollectionModel(
   for (const note of effectiveNotes) {
     const schema = schemas.get(note.noteType);
     if (!schema || schemaIssues.has(note.noteType) || !usesLinkedNotes(schema.storage)) continue;
-    validateStorage(note.path, note.values, note.fields, schema, note.noteType, config, results, linkedNotePath(linkedModel, note));
+    validateStorage(note.path, note.stored, note.values, note.fields, schema, note.noteType, config, results, linkedNotePath(linkedModel, note));
   }
 
   const concreteSchemas = new Map([...schemas].filter(([name, schema]) => !schemaIssues.has(name) && !schema.abstract));
@@ -935,6 +936,16 @@ function validateNote(
     );
   }
 
+  /** The fix that gives a field its one possible value, unless a writer must not replace the stored one, or JSON has no such value (CR-111, CR-112). */
+  const settled = (name: string, value: unknown): { fix?: FixAction } => {
+    const definition = fields[name]!;
+    const timezone = config.timezone ?? "UTC";
+    if (definition.immutable === true && stored[name] !== undefined && stored[name] !== null) return {};
+    if (!inJsonAsItIs(value) || validateFieldValue(value, definition, timezone, config.vocabularies)) return {};
+    return { fix: { kind: "set_field", field: name, value } };
+  };
+  const constant = (name: string) => (Object.hasOwn(fields[name]!, "const_value") ? settled(name, fields[name]!.const_value) : {});
+
   // A title falling back to the name part needs the other effective values first (NTS-192).
   const titleLast = ([name]: [string, FieldDefinition]) => (name === "title" ? 1 : 0);
   for (const [name, definition] of Object.entries(fields).sort((a, b) => titleLast(a) - titleLast(b))) {
@@ -948,14 +959,25 @@ function validateNote(
     else if (name === "title") value = titleFallback(schema.storage, path, values, fields, config.timezone ?? "UTC");
     else if (definition.nullable === true) value = null;
     else {
-      add(results, config, "missing_declared_field", path, "MN-98", `${name} has no conforming effective value`, { note_type: noteType, field: name }, schema);
+      add(
+        results,
+        config,
+        "missing_declared_field",
+        path,
+        "MN-98",
+        `${name} has no conforming effective value`,
+        { note_type: noteType, field: name, ...constant(name) },
+        schema,
+      );
       continue;
     }
     value = expandObjectDefaults(value, definition);
     values[name] = value;
     if (value === null) {
-      // Removing a stored null restores a concrete default (CR-112).
-      const restorable = present && name !== "id" && Object.hasOwn(definition, "default_value") && definition.default_value !== null;
+      // Removing a stored null restores a concrete default, and an `id` may be absent but not null (CR-112).
+      const concrete = Object.hasOwn(definition, "default_value") && definition.default_value !== null;
+      const absent = name === "id" && definition.nullable === true;
+      const restored = present && (concrete || absent) ? { fix: { kind: "unset_field" as const, field: name } } : {};
       if (definition.nullable !== true || (name === "id" && present))
         add(
           results,
@@ -964,7 +986,7 @@ function validateNote(
           path,
           "MN-99",
           `${name} is explicitly null but is not nullable`,
-          { note_type: noteType, field: name, ...(restorable ? { fix: { kind: "unset_field" as const, field: name } } : {}) },
+          { note_type: noteType, field: name, ...restored, ...constant(name) },
           schema,
         );
       continue;
@@ -972,7 +994,8 @@ function validateNote(
     for (const failure of managedFieldFailures(value, definition, config.timezone ?? "UTC", config.vocabularies)) {
       const field = [name, ...failure.path].join(".");
       const code = failure.rule === "MN-98" ? "missing_declared_field" : failure.rule === "MN-99" ? "missing_required_field" : "invalid_field_value";
-      add(results, config, code, path, failure.rule, `${field} ${failure.message}`, { note_type: noteType, field }, schema);
+      const fix = failure.path.length ? {} : constant(name);
+      add(results, config, code, path, failure.rule, `${field} ${failure.message}`, { note_type: noteType, field, ...fix }, schema);
     }
     const aliasFailure = name === "aliases" ? aliasValueFailure(value) : undefined;
     if (aliasFailure) add(results, config, "invalid_field_value", path, aliasFailure.rule, aliasFailure.message, { note_type: noteType, field: name }, schema);
@@ -1019,22 +1042,49 @@ function validateNote(
         path,
         "MN-128",
         `tags is missing the effective mandatory tag ${tag}`,
-        { note_type: noteType, field: "tags", ...(Array.isArray(values.tags) ? { fix: { kind: "add_tag" as const, tag } } : {}) },
+        // A null is an empty list here, as for the items of each other list (MN-313).
+        { note_type: noteType, field: "tags", ...(Array.isArray(values.tags) || values.tags === null ? { fix: { kind: "add_tag" as const, tag } } : {}) },
         schema,
       );
   }
 
-  validateStorage(path, values, fields, schema, noteType, config, results);
+  validateStorage(path, stored, values, fields, schema, noteType, config, results);
   validateHeadings(path, body, values.title, schema.headings, noteType, config, results);
   for (const failure of computedFailures(fields, stored, values, config.timezone ?? "UTC", config.vocabularies))
-    add(results, config, "invalid_field_value", path, failure.rule, failure.message, { note_type: noteType, field: failure.field }, schema);
+    add(
+      results,
+      config,
+      "invalid_field_value",
+      path,
+      failure.rule,
+      failure.message,
+      { note_type: noteType, field: failure.field, ...("value" in failure ? settled(failure.field, failure.value) : {}) },
+      schema,
+    );
+  // Now that each value is known, a derived field without one has a fix too.
+  for (const result of results) {
+    const { field, rule_id: rule } = result;
+    if (rule !== "MN-98" || result.fix || field === undefined || !Object.hasOwn(fields, field)) continue;
+    const derived = derivedValue(field, fields, values, config.timezone ?? "UTC");
+    if (derived && "value" in derived && !derived.invalid) Object.assign(result, settled(field, derived.value));
+  }
   for (const failure of conditionFailures(schema.conditions ?? [], stored, values))
     add(results, config, failure.code, path, failure.rule, failure.message, { note_type: noteType, field: failure.field }, schema);
   return { values, fields, results };
 }
 
+/** Whether a report can carry a value without a change: JSON has no large integer, no infinite number, and no NaN. */
+function inJsonAsItIs(value: unknown): boolean {
+  try {
+    return sameData(JSON.parse(JSON.stringify(value)), value);
+  } catch {
+    return false;
+  }
+}
+
 function validateStorage(
   path: string,
+  stored: Data,
   values: Data,
   fields: Data,
   schema: Data,
@@ -1047,20 +1097,19 @@ function validateStorage(
   if (!storage) return;
   // Linked-note placeholders need every note; they are checked after the collection is read (NTS-184).
   if (usesLinkedNotes(storage) && !linked) return;
-  const resolved = checkStoragePath(storage, path, values, fields, config.timezone ?? "UTC", linked);
+  const timezone = config.timezone ?? "UTC";
+  const resolved = checkStoragePath(storage, path, values, fields, timezone, linked);
+  /** Where a writer puts the note, when it conforms there. A title that comes from the name is read again at that place. */
+  const place = (): { fix?: FixAction } => {
+    const target = refiledPath(storage, path, values, fields, timezone, linked);
+    if ("failure" in target) return {};
+    const after = Object.hasOwn(stored, "title") ? values : { ...values, title: titleFallback(schema.storage, target.path, values, fields, timezone) };
+    const check = checkStoragePath(storage, target.path, after, fields, timezone, linked);
+    return "path" in check && check.path === target.path ? { fix: { kind: "move_note", path: target.path } } : {};
+  };
   if ("failure" in resolved) add(results, config, "path", path, resolved.failure.rule, resolved.failure.message, { note_type: noteType }, schema);
   else if (path.normalize("NFC") !== resolved.path)
-    add(
-      results,
-      config,
-      "path",
-      path,
-      "NTS-146",
-      `Expected managed-note path ${resolved.path}`,
-      // A free-name placeholder needs the author's name, so no move is offered (CR-112).
-      { note_type: noteType, ...(resolved.path.includes("<free name>") ? {} : { fix: { kind: "move_note" as const, path: resolved.path } }) },
-      schema,
-    );
+    add(results, config, "path", path, "NTS-146", `Expected managed-note path ${resolved.path}`, { note_type: noteType, ...place() }, schema);
 }
 
 function validateHeadings(path: string, body: string, title: unknown, headings: Data | undefined, noteType: string, config: Data, results: ValidationResult[]) {

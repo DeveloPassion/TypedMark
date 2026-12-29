@@ -253,6 +253,22 @@ export function resolveStoragePath(
 }
 
 /**
+ * The path that a note gets when a writer files it again under this contract. Its name part stays
+ * (NTS-183), and so do an optional affix and an optional note folder (NTS-191).
+ */
+export function refiledPath(
+  storage: StoragePatterns,
+  path: string,
+  values: Record<string, unknown>,
+  fields: Fields,
+  timezone: string,
+  linked?: LinkedNotePath,
+): Resolution {
+  const part = namePart(storage, path, values, fields, timezone, linked);
+  return resolveStoragePath(storage, values, fields, timezone, part.name, linked, { ...part, folder: inNoteFolder(path, part.name) });
+}
+
+/**
  * Check an existing note path against its storage contract. The name part is
  * the basename between the affixes it carries (NTS-192); an optional affix is
  * expected exactly when the note carries it (NTS-189). A path outside the
