@@ -69,18 +69,21 @@ export function holdsItself(value: unknown, open = new Set<unknown>(), done = ne
  * Whether two values have equal parts: lists and objects with one prototype, the keys of an object in any
  * order, and every other value as it is. Where a value holds itself, the other one must do so at the same place.
  */
-export function equalParts(left: unknown, right: unknown, around: ReadonlyArray<readonly [unknown, unknown]> = []): boolean {
+export function equalParts(left: unknown, right: unknown, around: Array<readonly [unknown, unknown]> = []): boolean {
   if (Object.is(left, right)) return true;
   if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
   if (Object.getPrototypeOf(left) !== Object.getPrototypeOf(right)) return false;
   if (left instanceof Date) return Object.is(left.getTime(), (right as Date).getTime());
+  if (left instanceof Uint8Array) return left.length === (right as Uint8Array).length && left.every((byte, index) => byte === (right as Uint8Array)[index]);
   const inside = around.find((pair) => pair[0] === left || pair[1] === right);
   if (inside) return inside[0] === left && inside[1] === right;
   const [own, other] = [left as Record<string, unknown>, right as Record<string, unknown>];
   const keys = Object.keys(own);
   if (keys.length !== Object.keys(other).length || (Array.isArray(left) && left.length !== other.length)) return false;
-  const next = [...around, [left, right] as const];
-  return keys.every((key) => Object.hasOwn(other, key) && equalParts(own[key], other[key], next));
+  around.push([left, right]);
+  const equal = keys.every((key) => Object.hasOwn(other, key) && equalParts(own[key], other[key], around));
+  around.pop();
+  return equal;
 }
 
 /** Whether two values of YAML are equal, also when they hold themselves. The parts of a set and of a map have to be in one order. */

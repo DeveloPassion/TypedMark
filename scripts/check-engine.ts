@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parse } from "acorn";
 import { build } from "esbuild";
 import { compareValidationReports, getCapabilities } from "../src/adapter";
 import { readJson } from "../src/utf8";
@@ -13,9 +14,11 @@ import type { ValidationReport } from "../src/types";
 
 /** The oldest system that Obsidian supports on a phone. Its WebKit refuses a complete file for one expression that it cannot read. */
 const TARGET = "ios16.4";
-/** What Node has and a browser has not. Each free use gets this name, which no other text has. */
-const NODE_GLOBALS = ["Buffer", "process", "global", "__dirname", "__filename", "setImmediate"];
-const mark = (name: string) => `NODE_GLOBAL_${name}`;
+/** The last edition of ECMAScript whose syntax that system reads completely, also in a regular expression. */
+const EDITION = 2023;
+/** What Bun has and a worker of a browser has not. Each free use gets this name, which no other text has. */
+const MISSING_NAMES = ["Buffer", "Bun", "process", "global", "window", "document", "__dirname", "__filename", "setImmediate", "clearImmediate"];
+const mark = (name: string) => `MISSING_${name}`;
 
 export async function bundleEngine(entry = resolve(import.meta.dir, "../src/engine.ts")): Promise<string> {
   // For a browser, esbuild finds no module of Node, and stops with the places that ask for one.
@@ -27,19 +30,29 @@ export async function bundleEngine(entry = resolve(import.meta.dir, "../src/engi
     globalName: "engine",
     platform: "browser",
     target: TARGET,
+    // Otherwise it makes a call of such an expression, which fails only when it runs.
+    supported: { "regexp-set-notation": true },
     logLevel: "silent",
-    define: Object.fromEntries(NODE_GLOBALS.map((name) => [name, mark(name)])),
+    define: Object.fromEntries(MISSING_NAMES.map((name) => [name, mark(name)])),
   });
   const code = outputFiles[0]!.text;
-  const used = NODE_GLOBALS.filter((name) => code.includes(mark(name)));
-  if (used.length) throw new Error(`The engine uses ${used.join(", ")} of Node`);
+  const used = MISSING_NAMES.filter((name) => code.includes(mark(name)));
+  if (used.length) throw new Error(`The engine uses ${used.join(", ")}, which a worker of a browser does not have`);
+  // For a call with such a name, esbuild adds a function of its own, or leaves the import as it is.
+  if (/\bvar __require = |[^.\w]import\(/.test(code)) throw new Error("The engine loads a module by a name that is known only when it runs");
+  parse(code, { ecmaVersion: EDITION });
   return code;
 }
 
 type Engine = typeof import("../src/engine");
 
-/** The bundle as a worker runs it, where the names of Node stand for nothing. */
-export const runEngine = (code: string): Engine => new Function(...NODE_GLOBALS, "require", `${code}\nreturn engine;`)() as Engine;
+/** The bundle as a worker runs it: a name that is missing there stands for nothing, also as a part of `globalThis`. */
+export function runEngine(code: string): Engine {
+  const nothing = Object.fromEntries([...MISSING_NAMES, "require"].map((name) => [name, { value: undefined }]));
+  const names = ["globalThis", "self", ...Object.keys(nothing)];
+  const scope: unknown = Object.create(globalThis, nothing);
+  return new Function(...names, `${code}\nreturn engine;`)(scope, scope) as Engine;
+}
 
 /** Every file below a folder, as an editor gives it: a path from the root and the bytes. */
 export function filesBelow(root: string, folder = ""): Array<[path: string, content: Uint8Array]> {

@@ -54,6 +54,7 @@ import {
   cycleIssues,
   unclearIssues,
 } from "./writer-values";
+import { YAML } from "./yaml-options";
 
 type Data = Record<string, unknown>;
 
@@ -87,7 +88,6 @@ interface SplitNote {
   body: string;
 }
 
-const YAML = { version: "1.2", schema: "core" } as const;
 interface KeyLine {
   key: string;
   width: number;

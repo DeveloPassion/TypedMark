@@ -2,7 +2,7 @@ import { type FolderState, MemoryFiles } from "./collection-files";
 import type { CollectionModel } from "./collection-model";
 import { NoteCache } from "./note-cache";
 import type { SchemaRegistry } from "./schema-registry";
-import type { ReadCollection } from "./present";
+import { type Presentation, presentView } from "./present";
 import { readModel } from "./validator";
 
 const same = (left: Uint8Array, right: Uint8Array) => left.length === right.length && left.every((byte, index) => byte === right[index]);
@@ -26,6 +26,7 @@ export class OpenCollection {
   #fingerprint: string | undefined;
   #model: CollectionModel | undefined;
 
+  /** It takes `files` over, so a later change goes through `set` and `delete` here. */
   constructor(registry: SchemaRegistry, files = new MemoryFiles()) {
     this.reuse = { registry, notes: new NoteCache() };
     this.#files = files;
@@ -61,9 +62,9 @@ export class OpenCollection {
     return (this.#model ??= readModel(this.#files, registry, { notes, blockedPaths: this.#blockedPaths }));
   }
 
-  /** The model with what it was read from, for a view. */
-  reading(): ReadCollection {
-    return { files: this.#files, registry: this.reuse.registry, model: this.model() };
+  /** One saved view of the collection as it is now. */
+  present(viewId: string, language?: string, notice?: (message: string) => void): Presentation {
+    return presentView({ files: this.#files, registry: this.reuse.registry, model: this.model() }, viewId, language, notice);
   }
 
   #refuseLoaded(): void {

@@ -5,6 +5,7 @@ import { InputError } from "./errors";
 import { exactData, largeInteger } from "./exact-reading";
 import { isMapping, type FieldDefinition } from "./field-values";
 import { deepYaml } from "./nesting";
+import { YAML } from "./yaml-options";
 
 /** An integer in JSON, which has no type for a large one: a text when a number would write it with other digits. */
 export const inJson = (integer: bigint): number | string => (String(Number(integer)) === String(integer) ? Number(integer) : String(integer));
@@ -57,8 +58,6 @@ export function inexactDecimal(document: Document, key?: string): string | undef
   look(isAlias(node) ? node.resolve(document) : node);
   return found;
 }
-
-const YAML = { version: "1.2", schema: "core" } as const;
 
 /**
  * The value of a field as a caller types it: YAML 1.2 of the Core schema. A number keeps all of

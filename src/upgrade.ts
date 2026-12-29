@@ -16,6 +16,7 @@ import { compareUnicodeCodePoints } from "./order";
 import { readStableCollection } from "./snapshot";
 import { isImplementedLine, isImplementedVersion, LATEST_VERSION, specificationLine } from "./specification-lines";
 import type { ValidationMode, ValidationResult } from "./types";
+import { YAML } from "./yaml-options";
 
 type Data = Record<string, unknown>;
 
@@ -68,7 +69,7 @@ function placeOf(document: Document, path: readonly string[], source: string): {
 const read = (source: string): { document: Document; data: unknown } => {
   const deep = deepYaml(source);
   if (deep) throw new Unsafe(deep);
-  const document = parseDocument(source, { version: "1.2", schema: "core", intAsBigInt: true });
+  const document = parseDocument(source, { ...YAML, intAsBigInt: true });
   if (document.errors.length) throw new Unsafe(document.errors[0]!.message.split("\n")[0]!);
   return { document, data: document.toJS({ maxAliasCount: -1 }) };
 };

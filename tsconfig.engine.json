@@ -1,9 +1,10 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "lib": ["ES2023", "ES2024.String", "WebWorker"],
+    "target": "ES2023",
+    "lib": ["ES2023", "ES2024.String"],
     "types": []
   },
   "include": [],
-  "files": ["src/engine.ts"]
+  "files": ["engine-globals.d.ts", "src/engine.ts"]
 }

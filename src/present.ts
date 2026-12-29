@@ -167,7 +167,10 @@ type Find = (text: string) => string | undefined;
 /** The columns of the group keys, of the lanes, and of the board. Their values can stand outside the presented rows. */
 const keys = new WeakMap<Presentation, { groups?: string[]; lanes?: string; board?: string }>();
 
-/** A view for JSON, with the columns whose large integers are text there. */
+/**
+ * A view for JSON, with the columns whose large integers are text there. It takes the object that
+ * `presentView` gave and no copy of it, so a worker calls it before it sends the answer.
+ */
 export function viewAnswer(presentation: Presentation): Presentation & { numbers_as_text?: string[] } {
   const { fields, rows = [], groups = [], lanes = [], tree = [], days = [], spans = [], backlogs = {} } = presentation;
   const inTree = (nodes: PresentedTreeNode[]): PresentedRow[] => nodes.flatMap((node) => [node, ...inTree(node.children)]);

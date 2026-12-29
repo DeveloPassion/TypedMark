@@ -38,6 +38,7 @@ import {
   unclearIssues,
 } from "./writer-values";
 import type { MaterializationRuntime } from "./materialization";
+import { YAML } from "./yaml-options";
 
 export type { AffectedNote };
 type Data = Record<string, unknown>;
@@ -206,7 +207,7 @@ export function planRetype(
     try {
       const deep = deepYaml(preservation[0].literal ?? "");
       if (deep) throw new Error(deep);
-      const block = parseDocument(preservation[0].literal ?? "", { version: "1.2", schema: "core" });
+      const block = parseDocument(preservation[0].literal ?? "", YAML);
       if (block.errors[0]) throw block.errors[0];
       const lost = inexactDecimal(block);
       if (lost !== undefined) throw new Error(`the number ${lost} would lose digits`);

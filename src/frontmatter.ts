@@ -2,6 +2,7 @@ import { isMap, parseDocument, type Document } from "yaml";
 import { InputError } from "./errors";
 import { dataOf } from "./exact-reading";
 import { deepYaml } from "./nesting";
+import { YAML } from "./yaml-options";
 
 export interface MarkdownDocument {
   data: Record<string, unknown>;
@@ -76,8 +77,7 @@ export function parseMarkdownWithNodes(
     const deep = deepYaml(yaml);
     if (deep) throw new Error(deep);
     document = parseDocument(yaml, {
-      version: "1.2",
-      schema: "core",
+      ...YAML,
       resolveKnownTags: true,
       merge: false,
       uniqueKeys: true,
