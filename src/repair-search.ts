@@ -94,7 +94,6 @@ export function withoutProblems<Plan>(
   const search = (start: Held, known: readonly Issue[]): Result<Plan> => {
     const end = plans.complete + limit;
     let done: Held = new Map(start);
-    let last: Result<Plan> | undefined;
     const undecided = new Set([...asked.keys()].filter((path) => !start.get(path)?.all));
     /** Try some repairs with those that are done already. Without a problem, they are done too. */
     const add = (paths: readonly string[], more?: [string, HeldBack]): Result<Plan> => {
@@ -109,7 +108,6 @@ export function withoutProblems<Plan>(
       const result = planned(held);
       if (result.issues.length) return result;
       for (const path of paths) undecided.delete(path);
-      last = result;
       done = new Map([...result.held].filter(([path]) => !undecided.has(path)));
       return result;
     };
@@ -152,7 +150,8 @@ export function withoutProblems<Plan>(
           hold(done, path, { all: true, reason: notFound(path, part.length, reason) });
         }
     }
-    return last ? { ...last, held: done } : planned(done);
+    // A repair that was done without its move can be left out completely after that plan, so the plan is made again.
+    return planned(done);
   };
 
   let held: Held = new Map();
@@ -183,8 +182,10 @@ export function withoutProblems<Plan>(
       continue;
     }
     let progress = false;
+    // Two issues of one plan can have the same key. Only a guess of an earlier plan can be wrong already.
+    const earlier = new Map(guesses);
     for (const issue of plans.complete > limit ? [] : issues) {
-      const guess = guesses.get(issue.key);
+      const guess = earlier.get(issue.key);
       if (!unknown.has(issue.key) && guess?.every((path) => held.has(path))) {
         // The problem is still there, so these repairs do not bring it.
         for (const path of guess)
@@ -196,7 +197,7 @@ export function withoutProblems<Plan>(
         progress = true;
         hold(held, path, { all, reason: reason ?? issue.message });
       }
-      if (causes.length) guesses.set(issue.key, [...new Set([...(guess ?? []), ...causes.map(({ path }) => path)])]);
+      if (causes.length) guesses.set(issue.key, [...new Set([...(guesses.get(issue.key) ?? []), ...causes.map(({ path }) => path)])]);
     }
     if (progress) continue;
     found = search(held, issues);

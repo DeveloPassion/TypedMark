@@ -95,6 +95,8 @@ extends [031](031-validation-fixes.md).
 - A second repair can do more when `skipped` had a move. On a disk that ignores case, a note cannot
   move to `Projects/` before the last note left the folder with the name `projects`. A note whose
   place depends on its own place stays, and so does a note that is stored beside it.
+- A chain of notes in which each place needs the next one takes one more plan for each level when the last
+  place is not free: 200 levels take about 20 seconds.
 - A list on one line is written with one item on each line when it changes, as with `--set`, unless
   it has a comment.
 

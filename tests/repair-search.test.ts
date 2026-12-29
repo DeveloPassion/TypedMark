@@ -56,3 +56,48 @@ test("a repair that had no free place beside a part is tried again at the end", 
   }));
   expect(reasons(held)).toEqual({ "N005.md": "wrong" });
 });
+
+test("the plan has exactly the repairs that are not left out, also after the limit", () => {
+  let seed = 7;
+  const below = (count: number) => (seed = (seed * 48271) % 2147483647) % count;
+  let kept = 0;
+  for (let round = 0; round < 1500; round++) {
+    const paths = names(4 + below(9));
+    const pick = () => paths[below(paths.length)]!;
+    const alone = new Set(Array.from({ length: below(3) }, pick));
+    const pairs = Array.from({ length: 1 + below(4) }, () => [pick(), pick()] as const).filter(([one, other]) => one !== other);
+    // The first note needs the place of the second one, so it moves only when that one moves too.
+    const places = new Map(Array.from({ length: 1 + below(3) }, () => [pick(), pick()] as const).filter(([one, other]) => one !== other));
+    const { plan, held } = withoutProblems(
+      repairs(paths, { refile: true }),
+      (asked) => {
+        const moves = (path: string) => asked.get(path)?.refile === true;
+        const taken = [...places].filter(([path, other]) => moves(path) && !moves(other));
+        return {
+          plan: asked,
+          issues: [
+            ...[...alone].filter((path) => asked.has(path)).map((path) => problem(path)),
+            ...pairs.filter((pair) => pair.every(moves)).map((pair) => problem(pair.join(" and "))),
+          ],
+          ...(taken.length ? { held: new Map(taken.map(([path, other]) => [path, { all: false, reason: "taken", place: [other] }])) } : {}),
+        };
+      },
+      below(4),
+    );
+    for (const path of paths) {
+      const left = held.get(path);
+      expect(plan.get(path)?.refile).toBe(left ? (left.all ? undefined : false) : true);
+      if (left?.all === false) kept++;
+    }
+  }
+  expect(kept).toBeGreaterThan(100);
+});
+
+test("a problem that one plan has two times does not bring its repairs back", () => {
+  const twice = (path: string): Issue => ({ ...problem("one link"), causes: () => [{ path, all: true }] });
+  const { held, plans } = withoutProblems(repairs(names(30)), (asked) => ({
+    plan: [...asked.keys()],
+    issues: asked.has("N003.md") ? [twice("N003.md"), twice("N003.md")] : [],
+  }));
+  expect([[...held.keys()], plans.complete]).toEqual([["N003.md"], 2]);
+});
