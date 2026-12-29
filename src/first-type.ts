@@ -14,8 +14,7 @@ import type { RetypeOptions, RetypePlan } from "./retype";
 import { eolOf, withHeadings } from "./starter-body";
 import type { FixAction, ValidationResult } from "./types";
 import { readCollectionModel, type Reuse } from "./validator";
-import { cycleIssues, givenValues, isDerived, unclearIssues } from "./writer-values";
-import { sameData } from "./canonical";
+import { cycleIssues, givenValues, isDerived, nestedValue, unclearIssues } from "./writer-values";
 
 type Data = Record<string, unknown>;
 interface Reading {
@@ -69,9 +68,13 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
   const stored: Data = {};
   try {
     for (const [name, value] of Object.entries(document.stored)) {
-      // A null, or the same value, makes place for the field that gets its name.
-      if (!names.has(name) && [...names.values()].includes(name)) renamed = editFrontmatter(renamed, { [name]: undefined });
-      else stored[names.get(name) ?? name] = value;
+      // A null makes place for the field that gets its name, but a comment stays.
+      if (!names.has(name) && [...names.values()].includes(name)) {
+        const without = editFrontmatter(renamed, { [name]: undefined });
+        if (remarks(without) !== remarks(renamed))
+          return refuse({ rule: "RT-2", message: `${path}: ${name} has a comment. Remove the field, or the comment, first` });
+        renamed = without;
+      } else stored[names.get(name) ?? name] = value;
     }
     if (names.size) renamed = renameFrontmatterKeys(renamed, names);
   } catch (error) {
@@ -120,10 +123,16 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
     const { set: fixed, complete: stale } = noteRepair(model, note, fixes);
     delete fixed.tags;
     // A value that no type has judged can mean another thing, so it stays, and its finding says what the type wants. A null can go, when no comment goes with it.
-    const remarks = (content: string) => content.split("#").length;
-    for (const name of Object.keys(fixed))
-      if ((first && (stored[name] ?? null) !== null) || (fixed[name] === undefined && remarks(editFrontmatter(text, { [name]: undefined })) !== remarks(text)))
-        delete fixed[name];
+    try {
+      for (const name of Object.keys(fixed))
+        if (
+          (first && (stored[name] ?? null) !== null) ||
+          (fixed[name] === undefined && remarks(editFrontmatter(text, { [name]: undefined })) !== remarks(text))
+        )
+          delete fixed[name];
+    } catch (error) {
+      return failed(error);
+    }
     const typed = { content: text, read: document.digest!, changed: text !== original, stale, first, before, state, model };
     const planned = (values: Data) => {
       const edit = planEdit(collectionRoot, schemaDirectory, { path, set: { ...values, ...asked }, typed, runtime: options.runtime }, reuse);
@@ -143,9 +152,11 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
         // `2026-11-02 - Kickoff.md` has the date of its new name already, so the title is only the rest.
         const [old, now] = [path, titled.target].map((place) => posix.basename(place, ".md"));
         const at = now!.lastIndexOf(title);
-        const [front, back] = [now!.slice(0, at), now!.slice(at + title.length)];
-        const rest = at < 0 ? "" : old!.slice(front.length, old!.length - back.length).trim();
-        if (rest && front + back && old === front + rest + back) {
+        const [front, back] = at < 0 ? ["", ""] : [now!.slice(0, at), now!.slice(at + title.length)];
+        const start = shared(front, (part) => old!.startsWith(part));
+        const end = shared([...back].reverse().join(""), (part) => old!.endsWith([...part].reverse().join("")));
+        const rest = old!.slice(start, old!.length - end).trim();
+        if (rest && start + end) {
           const retitled = planOwnType({ collectionRoot, schemaDirectory, before, state, reuse }, plan, { ...options, values: { ...given, title: rest } });
           retitled.completed = [...new Set([...retitled.completed, "title"])].sort();
           return retitled;
@@ -170,9 +181,17 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
     plan.completed = [...new Set([...completed, ...Object.keys(fixed)])].sort();
     plan.notCompleted = edit.notCompleted;
     for (const name of first ? completed : []) {
-      const value = stored[name] ?? null;
+      const value = nestedValue(stored, name.split(".")) ?? null;
       const next = after.notes.find((candidate) => candidate.path === plan.targetPath)?.stored[name];
-      if (value !== null && isDerived((fields as ManagedNote["fields"])[name]) && String(value) !== String(next))
+      if (value === null) continue;
+      if (!isDerived(fields[name])) {
+        // Only a time gives way to the time of the write.
+        if (!TIME.test(JSON.stringify(value)))
+          plan.unresolved.push({
+            rule: "MN-303",
+            message: `${name} is ${JSON.stringify(value)}, and the type keeps the time of the last write there. Give the field another name in the file`,
+          });
+      } else if (typeof value === "object" || String(value) !== String(next))
         plan.unresolved.push({
           rule: "FDR-233",
           message: `${name} is ${JSON.stringify(value)}, and the type derives ${JSON.stringify(next)}. Give this value with --set, or give the field another name in the file`,
@@ -187,7 +206,10 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
     const results = after.report.results;
     for (const error of results)
       if (error.path === plan.targetPath && error.severity === "error" && error.code !== "expansion_drift")
-        plan.unresolved.push({ rule: error.rule_id, message: `${error.code}: ${explained(error, asked, fields)}` });
+        plan.unresolved.push({
+          rule: error.rule_id,
+          message: `${error.code}: ${explained(error, asked, fields)}${error.rule_id === "RHT-53" ? `. The title is ${JSON.stringify(after.notes.find((candidate) => candidate.path === plan.targetPath)?.values.title)}` : ""}`,
+        });
     // A note that waited for this one had no place before. It still has another one than its type gives, which is not worse.
     const misplaced = new Set(before.report.results.flatMap(({ path, code, severity }) => (code === "path" && severity === "error" ? [path] : [])));
     plan.affected = affectedNotes(() => before.report.results, results, plan.targetPath, moves).map((entry) =>
@@ -205,6 +227,22 @@ export function planOwnType({ collectionRoot, schemaDirectory, before, state, re
     return plan;
   }
   return plan;
+}
+
+const TIME = /^"?\d{4}-\d\d-\d\d(?:[Tt ][\d:.,]+ ?(?:[Zz]|[+-]\d\d(?::?\d\d)?)?)?"?$/u;
+/** The number of comments, or more: a `#` in a value counts on both sides of a comparison. */
+const remarks = (content: string) => content.split("#").length;
+
+/**
+ * How much of what comes before the title in a new name the old name has already, to its end: all of it, or
+ * the part from a number on, such as the date behind a prefix that the old name does not have.
+ */
+function shared(front: string, has: (part: string) => boolean): number {
+  for (let from = 0; from < front.length; from++) {
+    const part = front.slice(from);
+    if ((from === 0 || (/\d/u.test(part) && !/[\p{L}\p{N}]/u.test(front[from - 1]!))) && has(part)) return part.length;
+  }
+  return 0;
 }
 
 /** Why a note does not have the type that its frontmatter names (CM-72, CM-73). */
@@ -231,7 +269,7 @@ function newNames(
       stop(`${source} has another side, which must change too. Use edit to give its links to ${target}`);
     else if ([...names.values()].includes(target)) stop(`Two fields cannot both become ${target}`);
     else if (Object.hasOwn(given, target)) stop(`${target} is given, and ${source} would become it too`);
-    else if ((stored[target] ?? null) !== null && (map[target] ?? target) === target && !sameData(stored[target], stored[source]))
+    else if ((stored[target] ?? null) !== null && (map[target] ?? target) === target)
       stop(`The note has a value in ${target} already, so ${source} cannot become it`);
     else names.set(source, target);
   }

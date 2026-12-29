@@ -492,3 +492,24 @@ test("the place and the derived values of a note that follows another one read t
   expect(plan.moves).toContainEqual({ from: "P/a/2020/c.md", to: `P/b/${year}/c.md` });
   expect(errors(root)).toEqual([]);
 });
+
+test("a note that follows another one keeps everything that reads its time, when it does not move or cannot take a new time", () => {
+  const parent = schema("Parent.", 'storage: {folder_pattern: "P/{area}", note_folder: required}\nfrontmatter:\n  area: {type: text}\n');
+  const year = "  year: {type: text, nullable: true, from_date: {field: updated_at, part: YYYY}}\n";
+  const child = schema("Child.", `storage: {folder_pattern: "{up:folder}/{updated_at:YYYY}"}\nfrontmatter:\n  up: {type: link, format: note_link}\n${year}`);
+  const fixed = schema("Fixed.", `storage: {folder_pattern: "P/a/p/{updated_at:YYYY}"}\nfrontmatter:\n${year}`);
+  const time = 'updated_at: 2020-01-01T00:00:00Z\nyear: "2020"';
+  const files = {
+    "P/a/p/p.md": note("parent", "area: a"),
+    "P/a/p/2020/flow.md": '---\n{note_type: child, up: "[[p]]", updated_at: 2020-01-01T00:00:00Z, year: "2020"}\n---\n',
+    "P/a/p/2020/stays.md": note("fixed", time),
+  };
+  const root = collection(files, { parent, child, fixed });
+  expect(errors(root)).toEqual([]);
+  const plan = edit(root, { path: "P/a/p/p.md", set: { area: "b" } });
+  expect(plan.unresolved).toEqual([]);
+  expect(plan.notCompleted).toEqual([{ path: "P/b/p/2020/flow.md", fields: ["updated_at"] }]);
+  expect(read(root, "P/b/p/2020/flow.md")).toBe(files["P/a/p/2020/flow.md"]);
+  expect(read(root, "P/a/p/2020/stays.md")).toBe(files["P/a/p/2020/stays.md"]);
+  expect(errors(root)).toEqual([]);
+});

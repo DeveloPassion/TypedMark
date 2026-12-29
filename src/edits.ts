@@ -999,15 +999,39 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     for (const [field, value] of Object.entries(derivedChanges(managed.fields, storedOf(managed), readable(managed, place), timezone)))
       if (!Object.hasOwn(given, field)) own.derived[field] = value;
   };
+  const followerTimes = new Map<string, WriteTimes>();
+  const keepsTime = new Map<string, string[]>();
+  /** Whether the frontmatter of a note can be edited so that these fields change, and nothing else. */
+  const takes = (path: string, fields: Data): boolean => {
+    try {
+      editFrontmatter(collection.texts.get(path)?.text ?? readFileSync(join(collectionRoot, disk.of(path)), "utf8"), fields);
+      return true;
+    } catch (error) {
+      if (error instanceof EditError) return false;
+      throw error;
+    }
+  };
   /**
    * Complete a note that only follows another one. It moves too, so it gets the time of the move (MN-303). Its derived
    * values change only when they read that time or the new name, so one that was out of date before stays (MN-304).
    */
   const completeFollower = (managed: ManagedNote, place: string) => {
     const derives = Object.values(managed.fields).some(isDerived);
+    const earlier = followerTimes.get(managed.path);
     completions.delete(managed.path);
     const old = derives && derivedResults(managed.fields, readable(managed, managed.path), timezone);
+    if (earlier) completions.set(managed.path, { times: earlier, derived: {} });
     complete(managed, place);
+    if (!earlier) {
+      // One time for all rounds. A note whose text cannot take it moves with its old time, so nothing may read the new one.
+      const { times } = completions.get(managed.path)!;
+      if (Object.keys(times.fields).length && !takes(managed.path, times.fields)) {
+        keepsTime.set(managed.path, Object.keys(times.fields));
+        times.fields = {};
+        complete(managed, place);
+      }
+      followerTimes.set(managed.path, times);
+    }
     if (derives && sameData(old, derivedResults(managed.fields, readable(managed, place), timezone))) completions.get(managed.path)!.derived = {};
   };
   const keepsImmutable = (managed: ManagedNote) => {
@@ -1132,6 +1156,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const folder = storage!.note_folder === "required" ? posix.dirname(posix.dirname(place)) : posix.dirname(place);
     return posix.dirname(posix.dirname(managed.path)) === folder;
   };
+  const sameName = (one: string, other: string) => one.normalize("NFC").toLowerCase() === other.normalize("NFC").toLowerCase();
   // A note moving between folders of its own carries the rest of its folder (ER-16); otherwise the rest stays (ER-18).
   const carry = (): boolean => {
     let changed = false;
@@ -1144,7 +1169,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       const untyped = from === request.path && typed?.first === true;
       const source = (from === request.path && request.before?.notes.find((other) => other.path === from)) || managed;
       const own = !untyped && ownFolder(source, source.values, from);
-      if (untyped ? posix.basename(oldFolder) !== posix.basename(from, ".md") : !own && !inFolderOfItsOwn(source)) continue;
+      if (untyped ? !sameName(posix.basename(oldFolder), posix.basename(from, ".md")) : !own && !inFolderOfItsOwn(source)) continue;
       leftFolders.add(oldFolder);
       const carries = own && !request.onlyNote && ownFolder(managed, valuesOf(managed), to);
       for (const path of everyFile) {
@@ -1209,13 +1234,18 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
         changed = false;
         for (const managed of model.notes) {
           if (requested.has(managed.path) || !(refiling.has(managed.path) || (managed.path !== request.path && conformed.get(managed.path)))) continue;
-          const target = refiled(managed, valuesOf(managed));
+          const follower = !writtenNotes.has(managed.path) && !request.alsoRename;
+          // Only a note that moves gets the time of the write, so whether it moves is a question for its old values.
+          if (follower) completions.delete(managed.path);
+          let target = refiled(managed, valuesOf(managed));
+          if (follower && target !== undefined && target !== managed.path) {
+            completeFollower(managed, mapped(managed.path) === managed.path ? target : mapped(managed.path));
+            // The place can read this time too.
+            target = refiled(managed, valuesOf(managed));
+          }
           if (target !== undefined && target !== mapped(managed.path)) {
             moves.set(managed.path, target);
-            // The place can read the time of the write too.
-            if (!writtenNotes.has(managed.path)) {
-              if (!request.alsoRename) completeFollower(managed, target);
-            } else if (completes) complete(managed, target);
+            if (completes && !follower) complete(managed, target);
             changed = true;
           }
         }
@@ -1522,31 +1552,26 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (next !== link.source.raw) rewrittenBody = rewrittenBody.slice(0, link.source.start) + next + rewrittenBody.slice(link.source.end);
     }
     let content = text;
-    let onlyTimes = false;
     if (Object.keys(changes).length) {
       const order = Object.keys(note && candidate.path === request.path ? note.fields : (managedNote?.fields ?? {}));
-      // A note that only moves along can do so with its old time, when its frontmatter cannot be edited.
-      onlyTimes = !writtenNotes.has(candidate.path) && Object.keys(changes).every((key) => Object.hasOwn(completion?.times.fields ?? {}, key));
       try {
         content = editFrontmatter(text, changes, order);
-        onlyTimes = false;
       } catch (error) {
         if (!(error instanceof EditError)) throw error;
-        if (!onlyTimes)
-          unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`, {
-            path: candidate.path,
-            causes: () => (assigns || !frontCauses ? writers(candidate.path) : frontCauses()),
-          });
+        unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`, {
+          path: candidate.path,
+          causes: () => (assigns || !frontCauses ? writers(candidate.path) : frontCauses()),
+        });
       }
     }
     const times = new Set(completion?.times.nested.map(({ path }) => path.join(".")));
-    const kept = onlyTimes ? Object.keys(completion!.times.fields) : [];
+    const kept = keepsTime.get(candidate.path) ?? [];
     for (const { path, value } of nested) {
       const next = editNestedScalar(content, path, value);
       if (next === undefined) times.delete(path.join("."));
       else content = next;
     }
-    const completed = [...Object.keys({ ...completion?.times.fields, ...completion?.derived }).filter((name) => !kept.includes(name)), ...times];
+    const completed = [...Object.keys({ ...completion?.times.fields, ...completion?.derived }), ...times];
     const old = [...kept, ...nested.map(({ path }) => path.join(".")).filter((name) => !times.has(name))];
     if (old.length) plan.notCompleted.push({ path: mapped(candidate.path), fields: old.sort() });
     if (completed.length) plan.completed.push({ path: mapped(candidate.path), fields: completed.sort() });

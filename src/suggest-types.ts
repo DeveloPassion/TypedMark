@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { CORE_FIELDS, noteFieldDefinitions, refuseConfiguration, type CollectionNote } from "./collection-model";
 import { storageAccepts } from "./automation-rules";
 import { validateFieldValue, type FieldDefinition } from "./field-values";
@@ -179,11 +179,20 @@ export function applySuggestions(collectionRoot: string, schemaDirectory: string
     }
   };
   add([...typed.keys()]);
-  // The reason of a note can be another one that got no type in the end, such as the same unique value. So it gets one more try alone.
-  for (const { path, reason } of skipped.splice(0)) {
-    const { type } = typed.get(path) ?? {};
-    if (type && [...typed.keys()].some((other) => other !== path && !good.includes(other) && reason.includes(other))) add([path]);
-    else skipped.push({ path, type: type ?? suggestions.find((suggestion) => suggestion.path === path)!.candidates[0]!.type, reason });
+  // The reason of a note can be another one that has another result now, such as the same unique value or a link to it.
+  // So these notes get another try, all together and then one at a time, for as long as one of them gets its type.
+  const names = [...typed.keys()].map((path) => [path, path.slice(0, -".md".length), `[[${posix.basename(path, ".md")}`] as const);
+  const again = (): string[] => {
+    const open = skipped.filter(
+      ({ path, reason }) => typed.has(path) && names.some(([other, ...forms]) => other !== path && forms.some((form) => reason.includes(form))),
+    );
+    skipped.splice(0, skipped.length, ...skipped.filter((entry) => !open.includes(entry)));
+    return open.map(({ path }) => path);
+  };
+  for (let count = -1; good.length > count && count < typed.size; ) {
+    count = good.length;
+    add(again());
+    if (good.length === count) for (const path of again()) add([path]);
   }
   // Through the journal, so that no other writer starts in the middle, and no text that was saved since is lost.
   if (good.length)

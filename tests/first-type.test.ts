@@ -208,6 +208,10 @@ test("a new name keeps the digits, the quotes, and the comments of a value, and 
   expect(change.content).toBe(own.replace("price:", "cost:").replace("a: 'x'", "b: 'x'").replace('b: "y"', 'a: "y"\nnote_type: card'));
   expect(rules(plan(root, "A.md", "card", { map: { price: "note_type" } }))).toEqual(["RT-2"]);
   expect(rules(plan(root, "A.md", "card", { map: { a: "b" } }))).toEqual(["RT-2"]);
+  // The place of the new name is free, or a null without a comment.
+  const target = (line: string) => collection({ ...type(CARD + fields), "A.md": `---\n${line}\na: x\n---\n` });
+  expect(plan(target("b:"), "A.md", "card", { map: { a: "b" } }).content).toBe("---\nb: x\nnote_type: card\n---\n");
+  for (const line of ["b: null # ask Ana", "# ask Ana\nb:", "b: 'x'"]) expect(rules(plan(target(line), "A.md", "card", { map: { a: "b" } }))).toEqual(["RT-2"]);
 });
 
 test("a title that gets another name gives its place back to the name of the note", () => {
@@ -227,6 +231,12 @@ test("no value of the note gives way to one of the type", () => {
   const change = plan(root, "B.md", "card");
   expect(change).toMatchObject({ unresolved: [], completed: ["t", "year"], carried: ["d", "year"] });
   expect(change.content).not.toContain("t:\n");
+  const other = (own: string) =>
+    plan(collection({ ...type(`${CARD + fields}\n  updated_at: {type: datetime, nullable: true}`), "A.md": `---\n${own}\n---\n` }, EXTENSIONS), "A.md", "card");
+  expect(rules(other("updated_at: after the move"))).toContain("MN-303");
+  expect(rules(other("d: 2020-02-03\nyear:\n  - '2020' # mine"))).toContain("FDR-233");
+  expect(other("updated_at: 2020-01-01").unresolved).toEqual([]);
+  expect(rules(other("t: &n null\nother: *n"))).toEqual(["ER-1"]);
 });
 
 test("a title that comes from the name stays the same when the name gets more parts", () => {
@@ -241,6 +251,10 @@ test("a title that comes from the name stays the same when the name gets more pa
     expect(change).toMatchObject({ unresolved: [], targetPath: `Cards/2026-11-02 - ${title}.md`, completed: ["title"] });
     expect(change.content).toContain(`title: ${title}\n`);
   }
+  const both = dated.replace('{day} - {title}"', '{day} - {title}", note_name_prefix: {pattern: "T "}, note_name_suffix: {pattern: " (L)"}');
+  const other = collection({ ...type(both), "2026-11-02 - Call.md": own, "2026-11-02 -  Review (L).md": own });
+  expect(plan(other, "2026-11-02 - Call.md", "card").targetPath).toBe("Cards/T 2026-11-02 - Call (L).md");
+  expect(plan(other, "2026-11-02 -  Review (L).md", "card").targetPath).toBe("Cards/T 2026-11-02 - Review (L).md");
 });
 
 test("headings go to a note that ends with its frontmatter, and stay apart from a block with other line ends", () => {
