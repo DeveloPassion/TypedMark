@@ -919,3 +919,25 @@ test("a look during a write of another window gives no false reason", async () =
       expect({ at, turns, files }).toEqual({ at, turns, files: kind === "written" ? AFTER : BEFORE });
     }
 });
+
+test("no step begins after somebody else has the lock", async () => {
+  for (const [step, call, path] of [
+    [0, "move", "gone.md"],
+    [2, "replace", "a.md"],
+    [5, "create", "z.md"],
+  ] as const) {
+    const vault = new Vault(OLD);
+    let then: Record<string, string> = {};
+    const calls: string[] = [];
+    vault.before = (_, name, at) => {
+      if (name === "create" && plain(at) === `${WORK}/${step}.start`) {
+        vault.put(`${WORK}/writer`, JSON.stringify({ ...DEVICE, device: "Pixel", token: "another" }));
+        then = vault.files();
+      }
+      calls.push(`${name} ${at}`);
+    };
+    expect(await written(vault, WISH).result).toMatchObject({ kind: "interrupted" });
+    expect(calls).not.toContain(`${call} ${path}`);
+    expect(vault.files()).toEqual(then);
+  }
+});
