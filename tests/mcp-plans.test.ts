@@ -66,6 +66,24 @@ test("a plan says what it changes in each file, and the write does that", async 
   }
 });
 
+test("another name for the metadata directory is a plan like the others", async () => {
+  const root = collection();
+  const { execute } = served(root, { writes: true });
+  const { result } = await execute('return typedmark.renameMetadata("types")');
+  expect(result).toMatchObject({ from: ".typedmark", to: "types", notRewritten: [], unresolved: [], written: false });
+  expect(result.diff).toEqual([{ path: "typedmark.md", parts: [{ line: 8, old: [], new: ["metadata_directory: types"] }] }]);
+  expect((await execute(`return typedmark.apply("${result.plan}")`)).result).toEqual({
+    written: true,
+    operation: "renameMetadata",
+    path: "typedmark.md",
+    files: ["typedmark.md"],
+    removed: [],
+    carried: [{ from: ".typedmark", to: "types" }],
+  });
+  expect(text(root, "types/schemas/task.md")).toContain("A task.");
+  expect((await execute("return typedmark.describe().types.length")).result).toBe(4);
+});
+
 test("items of a list and a repair are plans like the others", async () => {
   const root = collection({ "Inbox/Late.md": "---\nnote_type: task\ntitle: Late\n---\n" });
   const { execute } = served(root, { writes: true });

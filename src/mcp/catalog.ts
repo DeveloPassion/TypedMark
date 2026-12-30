@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { getCapabilities } from "../adapter";
 import { findingsOfEdit } from "../added-findings";
+import type { PlannedWrite } from "../change";
 import type { CollectionModel } from "../collection-model";
 import { planCreate } from "../create";
 import { diffOf } from "../diff";
@@ -13,6 +14,7 @@ import { exportEffectiveSchema } from "../effective-schema";
 import { InputError, reasonOf } from "../errors";
 import { readingOf } from "../folder";
 import { applyCreate, applyEdit, applyRepair, applyRetype } from "../folder-writes";
+import { planMetadataDirectory } from "../metadata-directory";
 import { sharedNotes } from "../names";
 import type { OpenCollection } from "../open-collection";
 import { viewAnswer } from "../present";
@@ -70,10 +72,12 @@ export interface Operation extends Signature {
 export const READ_ONLY =
   "This server is read-only, so it writes nothing. Only the person who runs it can allow writes, with --write in the command that starts the server";
 
+/** What the answers say of a plan that can be written. */
+type Writable = Pick<EditPlan, "files" | "moves" | "read" | "removed" | "carried"> & Pick<PlannedWrite, "folders">;
 interface StoredPlan {
   operation: string;
   path: string;
-  edit: EditPlan;
+  edit: Writable;
   write: () => void;
 }
 const slash = (path: string) => path.replaceAll("\\", "/");
@@ -140,7 +144,7 @@ export class Session {
   }
 
   /** The answer of a planner, with an id for `apply` when the plan can be written. */
-  planned(operation: string, answer: Answer, plan: { path: string; edit?: EditPlan; write: () => void }): Answer {
+  planned(operation: string, answer: Answer, plan: { path: string; edit?: Writable; write: () => void }): Answer {
     const { path, edit, write } = plan;
     if (answer.unresolved.length || !edit) return { ...answer, written: false };
     // The text of a new note is in the answer already.
@@ -163,7 +167,13 @@ export class Session {
       this.#model = undefined;
     }
     const files = edit.files.map((file) => file.path);
-    const written = { operation, path, files, removed: edit.removed.filter((file) => !files.includes(file)), carried: edit.carried };
+    const written = {
+      operation,
+      path,
+      files,
+      removed: edit.removed.filter((file) => !files.includes(file)),
+      carried: [...(edit.folders ?? []), ...edit.carried],
+    };
     this.written.push(written);
     return { written: true, ...written };
   }
@@ -200,16 +210,7 @@ const CHECKED = `interface Checked { specification_version: string; mode: string
 const PROJECTED = `// A value here is the one in the file. A field that only has its default is null, although equals in where compares with the default: read() gives it in effective.
 // An integer above 2^53 is a text with each digit here, and numbers_as_text names its column. In where, give it as a BigInt.`;
 const REASONS = `type Reasons = Array<{ path: string; results: Array<{ code: string; rule_id: string; field?: string; message: string }> }>;`;
-const CHANGES = `interface Changes {
-  moves: Array<{ from: string; to: string }>;
-  rewrites: Array<{ path: string; links: number }>;                                  // links that keep their note
-  inverse: Array<{ path: string; field: string; added: string[]; removed: string[] }>; // links on the other side
-  completed: Array<{ path: string; fields: string[] }>; notCompleted: Array<{ path: string; fields: string[] }>;
-  notRewritten: string[];
-  refreshed: unknown[]; notEvaluated: unknown[]; retargeted: unknown[];                // expansions
-  carried: Array<{ from: string; to: string }>; leftBehind: string[];
-}
-interface Plan {
+const PLAN = `interface Plan {
   unresolved: Array<{ rule: string; message: string }>; // why the plan cannot be written; empty when it can
   diff?: FileDiff[]; // what each file gets, this note first; absent when something is unresolved
   written: false;
@@ -222,6 +223,16 @@ interface FileDiff {
   lines?: { old: number; new: number };                           // in place of parts when they are too long: how many lines the parts have
 }
 interface AddedFinding { path: string; severity: string; rule: string; field?: string; message: string }`;
+const CHANGES = `interface Changes {
+  moves: Array<{ from: string; to: string }>;
+  rewrites: Array<{ path: string; links: number }>;                                  // links that keep their note
+  inverse: Array<{ path: string; field: string; added: string[]; removed: string[] }>; // links on the other side
+  completed: Array<{ path: string; fields: string[] }>; notCompleted: Array<{ path: string; fields: string[] }>;
+  notRewritten: string[];
+  refreshed: unknown[]; notEvaluated: unknown[]; retargeted: unknown[];                // expansions
+  carried: Array<{ from: string; to: string }>; leftBehind: string[];
+}
+${PLAN}`;
 const EDITED = `${CHANGES}
 interface EditPlan extends Changes, Plan {
   removed: string[];                                  // paths that get empty by a move
@@ -620,15 +631,38 @@ return { count: repairs.length, first: repairs.slice(0, 10), skipped, unresolved
     },
   },
   {
+    name: "renameMetadata",
+    description:
+      "Plans another name for the metadata directory, which holds the types and the views: the folder with everything in it, and metadata_directory in typedmark.md. A name with a dot at its start is hidden in many programs. No link is rewritten: notRewritten has the files that name the directory by its old path. It writes nothing before apply(plan).",
+    words: "metadata directory folder .typedmark hidden hide visible show schemas types",
+    writes: true,
+    parameters: [{ name: "to", type: "text", about: "the new name, without a separator. .typedmark is the default" }],
+    returns: "MetadataPlan",
+    types: `${PLAN}
+interface MetadataPlan extends Plan { from: string; to: string; notRewritten: string[] }`,
+    example: `const { from, notRewritten, unresolved, plan } = typedmark.renameMetadata("typedmark");
+return { from, notRewritten, unresolved, plan };`,
+    run: (session, { to }) => {
+      const { collectionRoot } = session.collection;
+      const plan = planMetadataDirectory(session.reading(), to);
+      const { from, notRewritten, unresolved } = plan;
+      return session.planned(
+        "renameMetadata",
+        { from, to: plan.to, notRewritten, unresolved },
+        { path: "typedmark.md", edit: plan, write: () => applyEdit(collectionRoot, plan) },
+      );
+    },
+  },
+  {
     name: "apply",
     description:
-      "Writes a plan of create, edit, rename, retype, or repair, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
+      "Writes a plan of create, edit, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
     words: "write save commit execute confirm plan perform several many",
     writes: true,
     parameters: [{ name: "plan", type: "text", about: "the id in the field plan of a plan. It works once" }],
     returns: "Applied",
     types:
-      "interface Applied { written: true; operation: string; path: string; /* of a repair: its first note */ files: string[]; removed: string[]; carried: Array<{ from: string; to: string }> }",
+      "interface Applied { written: true; operation: string; path: string; /* of a repair: its first note */ files: string[]; removed: string[]; carried: Array<{ from: string; to: string }> /* of renameMetadata: the folder */ }",
     example: `${SAMPLE}const { plan, unresolved } = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" } });
 return plan ? typedmark.apply(plan) : unresolved;`,
     run: (session, { plan }) => session.apply(plan),

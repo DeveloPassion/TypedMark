@@ -62,13 +62,14 @@ This table comes from `src/mcp/catalog.ts`. A test compares them, and shows the 
 | `typedmark.rename(path: string, to: string, options?: { onlyNote?: boolean }): EditPlan` | yes | Plans a new path for one note, and rewrites the links of the other notes to it. It writes nothing before apply(plan). |
 | `typedmark.retype(path: string, to: string, options?: { map?: Record<string, string>; values?: Record<string, Value>; accept?: string[] }): RetypePlan` | yes | Plans another type for one note. Values and sections that the new type does not have stay in the note, in a block. A note without a type gets its first one, and a note that has the type already gets the headings, tags, and place that it lacks. It writes nothing before apply(plan). |
 | `typedmark.repair(options?: { note?: string; type?: string; rules?: string[]; skip?: string[] }): RepairPlan` | yes | Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. A fix that would bring a new error or that has no free place is in skipped with the reason, and the other ones are done. It writes nothing before apply(plan). A finding without a fix needs a person, or edit. |
-| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, rename, retype, or repair, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it. |
+| `typedmark.renameMetadata(to: string): MetadataPlan` | yes | Plans another name for the metadata directory, which holds the types and the views: the folder with everything in it, and metadata_directory in typedmark.md. A name with a dot at its start is hidden in many programs. No link is rewritten: notRewritten has the files that name the directory by its old path. It writes nothing before apply(plan). |
+| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it. |
 
 <!-- /operations -->
 
 ## Writes
 
-`create`, `edit`, `rename`, `retype`, and `repair` never write. Without `--write`, they are previews. With it, a plan
+`create`, `edit`, `rename`, `retype`, `repair`, and `renameMetadata` never write. Without `--write`, they are previews. With it, a plan
 with nothing in `unresolved` has an id in `plan`, and `typedmark.apply(id)` writes it, completely or not
 at all. `diff` has the lines that change in each file, with the old and the new text, and `content` has the text of a new
 note. When all parts of the diff have more than 40,000 characters, the later files only have their numbers of lines.

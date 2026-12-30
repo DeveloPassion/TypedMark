@@ -164,6 +164,7 @@ test("each example runs, and its types name each key of its answer", async () =>
     rename: 'rename("Tasks/Call Ana.md", "Tasks/B.md")',
     retype: 'retype("Tasks/Call Ana.md", "project", { map: { note: "description" } })',
     repair: "repair()",
+    renameMetadata: 'renameMetadata("types")',
     apply: "",
   };
   expect(Object.keys(calls)).toEqual(OPERATIONS.map(({ name }) => name));
@@ -222,6 +223,8 @@ test("search finds the operation for a need", async () => {
     "fix errors": "repair",
     "repair all notes": "repair",
     "convert a note to another type": "retype",
+    "show the hidden .typedmark folder": "renameMetadata",
+    "rename the metadata directory": "renameMetadata",
     "write the plan": "apply",
     "kanban board": "view",
     "missing translations": "translations",
@@ -280,6 +283,8 @@ test("an answer is the one of the CLI", async () => {
     ['rename("Tasks/Call Ana.md", "Tasks/B.md")', ["rename", root, "Tasks/Call Ana.md", "Tasks/B.md"]],
     ['rename("Tasks/None.md", "Tasks/B.md")', ["rename", root, "Tasks/None.md", "Tasks/B.md"]],
     ['retype("Tasks/Paint.md", "project")', ["retype", root, "Tasks/Paint.md", "--to", "project"]],
+    ['renameMetadata("types")', ["rename-metadata", root, "types"]],
+    ['renameMetadata("tasks")', ["rename-metadata", root, "tasks"]],
   ];
   // Each command starts a process, so they run beside each other.
   const printed = await Promise.all(
@@ -428,6 +433,7 @@ const reaching: Record<string, (given: string) => string[]> = {
   edit: (given) => [`edit(${given}, { set: { status: "x" } })`, `edit("Tasks/Call Ana.md", { set: { title: ${given} } })`],
   rename: (given) => [`rename(${given}, "Tasks/In.md")`, `rename("Tasks/Call Ana.md", ${given})`],
   retype: (given) => [`retype(${given}, "project")`, `retype("Tasks/Paint.md", ${given})`],
+  renameMetadata: (given) => [`renameMetadata(${given})`],
   create: (given) => [`create(${given})`, `create("memo", { name: ${given} })`],
   "create with a folder from a value": (given) => [`create("filed", { values: { title: "T", place: ${given} } })`],
 };
