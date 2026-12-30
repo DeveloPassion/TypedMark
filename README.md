@@ -153,6 +153,8 @@ classification, fragment separation and one target percent-decoding pass. This
 prevents entity-encoded external URLs from creating note relationships. Authored
 components and wikilink spelling remain unchanged; see the
 [destination-decoding decision](docs/decisions/005-markdown-destination-decoding.md).
+In a wikilink, `\|` separates the display text as `|` does, because `|` ends a cell of a table. A rename keeps
+the separator that the link has; see the [decision about links in tables](docs/decisions/091-links-in-tables.md).
 `inspectBodyLinks` additionally retains located failures for malformed percent
 triplets in targets/fragments. Invalid links cannot create graph edges or unlock
 dependent queries through diagnostic suppression. Managed-field syntax findings
