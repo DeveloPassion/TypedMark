@@ -426,6 +426,8 @@ test("a collection keeps the name of its metadata directory, also when each rele
     const mine = read(root, own(PERSON)).replace("description: A person.", "description: Mine.");
     expect(mine).toContain("Mine.");
     write(root, own(PERSON), mine);
+    // The text of the release itself is not a change of the person, also when the addition wrote another form of it.
+    write(root, "_types/schemas/place.md", read(old, ".typedmark/schemas/place.md"));
     const question = plan(root, old, next, [other]);
     expect(problems(question)).toContain(own(PERSON));
     expect(question.artifacts.map(({ path }) => path).filter((path) => /^\.(?:typedmark|lib)/u.test(path))).toEqual([]);
