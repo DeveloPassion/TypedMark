@@ -28,7 +28,7 @@ import {
 } from "./collection-model";
 import type { CollectionFiles } from "./collection-files";
 import { ARCHIVE_MARKERS, markerArchived } from "./archive-markers";
-import { pathsOfSeveralFiles } from "./names";
+import { isCollection, pathsOfSeveralFiles } from "./names";
 import { exclusionPatterns, isExcluded, isSubtreeExcluded, isWork } from "./paths";
 import { keyOf, NoteCache } from "./note-cache";
 import { validateViews } from "./views";
@@ -1234,7 +1234,7 @@ function filesBelow(files: CollectionFiles, folder: string, excludes: string[], 
       if (directory === folder && skip(name)) continue;
       if (kind === "folder" ? isSubtreeExcluded(path, excludes) : isExcluded(path, excludes)) continue;
       if (kind === "folder") {
-        if (!files.exists(`${path}/typedmark.md`)) visit(path);
+        if (!isCollection(files, path)) visit(path);
       } else if (kind === "file") result.push(path);
     }
   };

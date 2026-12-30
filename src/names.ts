@@ -1,3 +1,4 @@
+import { textOf } from "./bytes";
 import type { CollectionFiles } from "./collection-files";
 import { InputError } from "./errors";
 import { basename, normalize } from "./posix-path";
@@ -115,7 +116,7 @@ export function obstacles(files: CollectionFiles, named = (folder: string) => fo
     if (!kind) return undefined;
     if (kind === "link") return `${folder} is a link to another folder`;
     if (kind !== "folder") return `${folder} is a file`;
-    if (files.exists(`${path}/typedmark.md`)) return `${folder} is a collection of its own`;
+    if (isCollection(files, path)) return `${folder} is a collection of its own`;
     // The model has the name of the listing, so no link would reach a note under another spelling. Windows also has short names.
     const [names, name] = [listed(files, folderOf(path)), basename(path)];
     if (names.includes(name)) return undefined;
@@ -159,6 +160,27 @@ export function listedName(files: CollectionFiles, path: string): string | undef
 /** The configuration in any case. Without the flag `u`, no letter outside ASCII is equal to one of these. */
 export const CONFIGURATION = /^typedmark\.md$/i;
 
+/** The key of a configuration in the frontmatter, also when the YAML has a mistake. */
+const HAS_VERSION = /^\uFEFF?---[ \t]*\r?\n(?:(?!---[ \t]*\r?$).*\r?\n)*?specification_version[ \t]*:/mu;
+
+/**
+ * Whether a folder is a collection of its own (CM-545). A disk that ignores case also finds a note such as
+ * `TypedMark.md`, which can be about anything. It counts only when its frontmatter has the key of a configuration.
+ */
+export function isCollection(files: CollectionFiles, folder: string): boolean {
+  const at = (name: string) => (folder ? `${folder}/${name}` : name);
+  if (!files.exists(at("typedmark.md"))) return false;
+  const names = listed(files, folder);
+  const other = names.includes("typedmark.md") ? undefined : names.find((name) => CONFIGURATION.test(name));
+  if (!other) return true;
+  try {
+    return HAS_VERSION.test(textOf(files.read(at(other))));
+  } catch {
+    // Nobody knows what it is, so its folder is left alone.
+    return true;
+  }
+}
+
 /** Whether the disk of a collection finds a file under its name in another case. The configuration is the file that is there. */
 export function ignoresCase(files: CollectionFiles): boolean {
   const names = listed(files, "");
@@ -172,7 +194,7 @@ function kindOf(files: CollectionFiles, path: string): Kind | undefined {
   const kind = files.kind(path);
   if (kind === undefined || kind === "link") return undefined;
   if (kind !== "folder") return "file";
-  return files.exists(`${path}/typedmark.md`) ? undefined : "folder";
+  return isCollection(files, path) ? undefined : "folder";
 }
 
 function listed(files: CollectionFiles, folder: string): string[] {

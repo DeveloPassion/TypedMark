@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { type FolderState, MemoryFiles } from "./collection-files";
 import { InputError } from "./errors";
 import { diskFiles } from "./disk-files";
-import { CONFIGURATION, ignoresCase } from "./names";
+import { CONFIGURATION, ignoresCase, isCollection } from "./names";
 import { isWork } from "./paths";
 import { scopeOf } from "./scope";
 
@@ -107,7 +107,7 @@ function capture(root: string, options: CaptureOptions): Capture {
       if (onlyGoverned && !governed && !neededAncestor) continue;
       if (!included && !neededAncestor && scope.excludes(path, entry.isDirectory() ? "folder" : "file")) continue;
       if (entry.isDirectory()) {
-        const nested = !governed && existsSync(join(absolute, "typedmark.md"));
+        const nested = !governed && isCollection(diskFiles(absolute), "");
         if (nested && !neededAncestor) continue;
         if (included || (onlyGoverned && governed)) includedDirectories.add(path);
         // Crossing a nested collection for one explicit file does not admit siblings.

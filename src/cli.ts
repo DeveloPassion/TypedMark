@@ -9,7 +9,8 @@ import { parseCall, usage, UsageError, type Call } from "./cli-options";
 import { getCapabilities, runConformanceVector } from "./adapter";
 import { checkMigrationReadiness, instantiateSystem } from "./system";
 import { composeSystems, CompositionError } from "./compose";
-import { sharedNotes } from "./names";
+import { diskFiles } from "./disk-files";
+import { isCollection, sharedNotes } from "./names";
 import { followsLine02, isImplementedVersion } from "./specification-lines";
 import { queryCollection } from "./query";
 import { readJson } from "./utf8";
@@ -318,7 +319,7 @@ function folderAt(path: string): string {
 /** The folder of a collection or a system. Without its configuration, each command would say something else that is wrong (CM-1). */
 function collectionAt(path: string): string {
   const folder = folderAt(path);
-  if (existsSync(resolve(folder, "typedmark.md"))) return folder;
+  if (isCollection(diskFiles(folder), "")) return folder;
   const interrupted = interruption(folder);
   if (interrupted) throw new InputError(interrupted);
   const hint = path === target && !["instantiate", "migration-readiness"].includes(command) ? ". The command adopt makes a folder of notes a collection" : "";

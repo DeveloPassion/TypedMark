@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { MemoryFiles } from "../src/collection-files";
+import { collectionState } from "../src/collection-state";
+import { schemasIn } from "../src/folder";
 import { ignoresCase } from "../src/names";
+import { stableFiles } from "../src/snapshot";
+import { readModel } from "../src/validator";
 import { diskFiles } from "../src/disk-files";
 import { planAddition } from "../src/add-system";
 import { composeSystems } from "../src/compose";
@@ -179,4 +184,37 @@ onThisDisk("a folder in another case is found in a metadata directory of another
   const names = formatPaths(root, composed);
   for (const spelling of [composed, decomposed]) expect(names.logical(`${spelling}/Views/mine.md`)).toBe(`${composed}/views/mine.md`);
   expect(names.disk(`${composed}/views/mine.md`)).toBe(`${decomposed}/Views/mine.md`);
+});
+
+test("a note about TypedMark takes no folder out of the collection", () => {
+  const type =
+    "---\nspecification_version: 0.4.0\nnote_type: task\ndescription: D.\nstorage: {folder_pattern: Tasks}\nfrontmatter:\n  code: {type: text}\n---\n";
+  const make = (name: string, content: string | Buffer) => {
+    const root = folder();
+    write(root, "typedmark.md", "---\nspecification_version: 0.4.0\nname: mine\ndescription: D.\n---\n");
+    write(root, ".typedmark/schemas/task.md", type);
+    write(root, "Tasks/A.md", "---\nnote_type: task\n---\n[[B]]\n");
+    write(root, `Tasks/${name}`, String(content));
+    return root;
+  };
+  const folds = ignoresCase(diskFiles(probe));
+  /** The notes of the collection from the folder, from a snapshot, and from memory. */
+  const seen = (root: string, name: string) => {
+    const paths = ["typedmark.md", ".typedmark/schemas/task.md", "Tasks/A.md", `Tasks/${name}`];
+    const memory = new MemoryFiles(
+      paths.map((path) => [path, Buffer.from(read(root, path))] as const),
+      { ignoresCase: folds },
+    );
+    const models = [diskFiles(root), stableFiles(root).files(), memory].map((files) => readModel(files, schemasIn(schemaDirectory)));
+    const states = [diskFiles(root), memory].map((files) => [...collectionState(files).keys()].filter((path) => path.startsWith("Tasks/")));
+    return [...models.map(({ documents }) => documents.map(({ path }) => path).filter((path) => path.startsWith("Tasks/"))), ...states];
+  };
+  const about = "---\ntitle: TypedMark\n---\nIts files have `specification_version: 0.4.0`.\n";
+  for (const text of [about, "", "No frontmatter.\nspecification_version: 0.4.0\n"])
+    for (const one of seen(make("TypedMark.md", text), "TypedMark.md")) expect(one).toEqual(["Tasks/A.md", "Tasks/TypedMark.md"]);
+  // The configuration of a collection counts, also with a mistake in it, and the exact name always does.
+  const kept = folds ? [] : ["Tasks/A.md", "Tasks/TypedMark.md"];
+  for (const text of ["---\nspecification_version: 0.4.0\nname: inner\n---\n", '\uFEFF---\r\nname: "inner\r\nspecification_version: 0.4.0\r\n---\r\n'])
+    for (const one of seen(make("TypedMark.md", text), "TypedMark.md")) expect(one).toEqual(kept);
+  for (const one of seen(make("typedmark.md", about), "typedmark.md")) expect(one).toEqual([]);
 });

@@ -2,6 +2,7 @@ import type { CollectionFiles } from "./collection-files";
 import type { CollectionModel } from "./collection-model";
 import { digest } from "./digest";
 import { InputError, reasonOf } from "./errors";
+import { isCollection } from "./names";
 import { isWork } from "./paths";
 import { scopeOf } from "./scope";
 
@@ -58,7 +59,7 @@ export function collectionState(files: CollectionFiles, { notes = true } = {}): 
         if (!kind) add(path, UNREADABLE);
         // The model reads no links and no nested collections (CM-545 to CM-547).
         else if (kind === "folder") {
-          if (own || !files.exists(`${path}/${CONFIGURATION}`)) visit(path, inGit);
+          if (own || !isCollection(files, path)) visit(path, inGit);
         } else if (kind === "link" && FOLLOWED.some((folder) => path.normalize("NFC") === `${scope.metadata}/${folder}`)) {
           for (const { name: file, kind: at } of files.list(path)) {
             const artifact = `${path}/${file}`;

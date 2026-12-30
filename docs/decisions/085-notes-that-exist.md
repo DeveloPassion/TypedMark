@@ -25,7 +25,9 @@ Status: 2026-12-29. Implements [#95](https://github.com/DeveloPassion/TypedMark/
   they would become a part of the collection.
 - A folder inside another collection gives a warning, because that collection loses sight of its notes
   (`CM-546`). A collection below the folder gives one too: its notes are not in the new collection. On a disk that
-  ignores case, a note with the name `TypedMark.md` makes such a collection.
+  ignores case, a note with the name `TypedMark.md` made such a collection. Corrected for
+  [#128](https://github.com/DeveloPassion/TypedMark/issues/128): the exact name always counts, and a name in
+  another case only when the frontmatter has `specification_version`. `isCollection` in `src/names.ts` decides that for each reader.
 
 ## A note gets its first type
 
