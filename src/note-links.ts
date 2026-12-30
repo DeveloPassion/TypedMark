@@ -86,7 +86,9 @@ function inspectNoteLink(raw: string): NoteLinkInspection {
     const inner = wiki[2]!,
       pipe = inner.indexOf("|");
     // In a table, `\|` separates the display text, because `|` ends the cell. Obsidian reads it so in each place, and `NL-8` asks for one way.
-    const destination = pipe < 0 ? inner : inner.slice(0, inner[pipe - 1] === "\\" ? pipe - 1 : pipe);
+    const written = pipe < 0 ? inner : inner.slice(0, inner[pipe - 1] === "\\" ? pipe - 1 : pipe);
+    // Obsidian leaves out the spaces around it. A name of spaces only stays, because no name at all is a link to the note itself.
+    const destination = written.trim() || written;
     const hash = destination.indexOf("#");
     return {
       kind: "parsed",

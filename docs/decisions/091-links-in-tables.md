@@ -12,6 +12,7 @@ When another note got the old name, the link opened the wrong note.
 - **It is so in each place, and not only in a table.** Obsidian does the same in a paragraph and in a frontmatter value, and `NL-8` asks for one way to read a link. One function reads all links: in bodies, fields,
   expansions, items, canvases, and bases.
 - **Only one `\` goes, and only before the first `|`.** Each other one stays a part of the target or of the display text.
+- **Spaces around the target do not count.** Obsidian opens `Hub` for `[[Hub |x]]` and `[[ Hub ]]` too, and a rename missed these links in the same way. The spaces stay in the text.
 - **A rewritten link keeps its separator.** A rename changes the target only (`ER-8`), so `\|` stays `\|` and `|` stays `|`.
 - **The tool writes no new link with `|`.** A new link has no display text, and `%7C` stands for a `|` in the path of a Markdown link. So there is nothing to escape in a cell.
 

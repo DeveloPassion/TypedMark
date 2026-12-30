@@ -530,7 +530,7 @@ function destinationEnd(raw: string, from: number, angle: boolean): number {
 function withTarget(link: ParsedNoteLink, raw: string, target: string): string | undefined {
   const lead = link.embed ? 1 : 0;
   if (link.form === "wikilink") {
-    const start = lead + 2;
+    const start = lead + 2 + (/^\s*/u.exec(link.target)![0] ? 0 : /^\s*/u.exec(raw.slice(lead + 2))![0].length);
     if (raw.slice(start, start + link.target.length) !== link.target) return undefined;
     return raw.slice(0, start) + target + raw.slice(start + link.target.length);
   }

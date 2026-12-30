@@ -165,3 +165,18 @@ test("the links of a note and the canvases that keep an old name know the escape
   expect(readNote(model, "Memos/A.md").links_out).toEqual([expect.objectContaining({ path: "Hubs/Hub.md", label: "x" })]);
   expect(edited(root, { path: "Hubs/Hub.md", set: { title: "Hub new" } }).notRewritten).toEqual(["Name.canvas", "Path.canvas"]);
 });
+
+test("spaces around the target do not count, and a rename leaves them in the text (ER-8)", () => {
+  expect(parseNoteLink("[[  Hub \\|x]]")).toEqual({ raw: "[[  Hub \\|x]]", form: "wikilink", target: "Hub", displayText: "x", embed: false });
+  expect(parseNoteLink("[[Hub#Part | x]]")).toMatchObject({ target: "Hub", anchor: "Part", displayText: " x" });
+  // Without a name, the link would be one to its own note.
+  expect(parseNoteLink("[[ |x]]")).toMatchObject({ target: " " });
+  const memo = (name: string) =>
+    note("memo", "A", `\n[[${name} |x]] [[ ${name} ]] ![[  ${name}#Part | y ]] [[ Hubs/${name}]] [[ ../Hubs/${name} ]]\n\n| [[ ${name} \\|x]] |\n| --- |\n`);
+  const root = collection({ "Hubs/Hub.md": note("hub", "Hub", "\n## Part\n"), "Memos/A.md": memo("Hub") });
+  const before = tree(root);
+  edited(root, { path: "Hubs/Hub.md", set: { title: "Hub new" } });
+  expect(read(root, "Memos/A.md")).toBe(memo("Hub new"));
+  edited(root, { path: "Hubs/Hub new.md", set: { title: "Hub" } });
+  expect(tree(root)).toEqual(before);
+});
