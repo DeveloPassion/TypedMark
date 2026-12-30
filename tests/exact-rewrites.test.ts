@@ -115,7 +115,7 @@ test("a decimal that this tool cannot write again stops the plan (ER-1)", () => 
   const plan = planEdit(readingOf(root, schemaDirectory), { path: "M/X.md", renameTo: "M/Y.md", runtime });
   expect(plan.unresolved).toEqual([{ rule: "ER-1", message: "N/A.md: v must be written again, and the number 0.12345678901234567891 would lose digits" }]);
   expect(retype(root, "N/A.md", "two").unresolved).toEqual([
-    { rule: "RT-3", message: "The frontmatter must be written again, and the number 0.12345678901234567891 would lose digits" },
+    { rule: "RT-3", message: "N/A.md: v must be written again, and the number 0.12345678901234567891 would lose digits" },
   ]);
 });
 
@@ -138,7 +138,7 @@ test("a re-typing carries, preserves, and restores each digit (RT-3, RT-4, RT-19
   const back = retype(root, "N/A.md", "one");
   expect([back.unresolved, back.restoredFields]).toEqual([[], ["v"]]);
   applyRetype(root, back);
-  expect(read(root, "N/A.md")).toContain(`f: ${huge}\nv:\n  id: ${big}\n  more:\n    - ${huge}\n`);
+  expect(read(root, "N/A.md")).toBe(`---\nnote_type: one\nv:\n  id: ${big}\n  more:\n    - ${huge}\nf: ${huge}\n---\n`);
   // A given value stays what it is, also beside an integer that it replaces.
   const mapped = collection({ "N/A.md": note });
   const given = retype(mapped, "N/A.md", "two", { map: { v: "w" }, values: { f: 5 } });

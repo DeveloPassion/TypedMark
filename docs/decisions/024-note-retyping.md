@@ -13,7 +13,21 @@ a YAML list of entries recording the source type, preserved field values and
 removed H2 sections. The maintainer chose this block over a visible H2 section
 (which conflicts with strict headings and would activate links) and over a
 sidecar file, and chose semantic losslessness: values keep their parsed types
-and content stays recoverable, while formatting may change.
+and content stays recoverable. The formatting of what goes into the block may change.
+
+The rest of the note keeps its bytes (2026-12-30, for the [plugin](086-obsidian-plugin.md)). Before, the whole
+frontmatter was written again, which lost comments, quotes, anchors, CRLF, and the mark at the start of the file.
+
+- **Only the lines of a field that goes, that comes, or that gets another value change,** as `edit` does it (`ER-1` to `ER-5`).
+  A field with a new name keeps its value and its place. A new field goes to its place in the order of the type (`ER-3`).
+- **In the body, only sections and the block go or come.** Empty lines above a section that leaves the end of the body go
+  with it. No empty line is added below the frontmatter. New text gets the line end of the opening line.
+- **A field that uses an anchor of such lines gets its value written out.** `edit` stops there, because it can name another way.
+  A re-typing has no other way.
+- **Two fields that would become one stop the plan** (`RT-2`). Before, the first value was lost without a word. A null gives way, and goes to the block.
+- **`RT-3` refuses a number with too many digits, or a value that holds itself, only when that value must be written again.**
+- **A frontmatter in braces, or an indented one, is refused with `ER-1`,** as `edit` does. Before, it was written in the usual form.
+- **The comments above a field and in it go away with the field** (`ER-4`). The block has data, and no comments.
 
 ## Interface
 
@@ -35,7 +49,8 @@ the tool.
 Eight focused tests cover carrying and preserving, the round trip back to the
 source type, appending to an existing block, unresolved requirements, folder
 moves and refused path-linked moves, explicit field maps, fence length, and
-refused operations. One golden vector shows a block's headings and links stay
+refused operations. `tests/retype-text.test.ts` compares each byte of the note, with LF, with CRLF, and with a byte-order
+mark: comments, quotes, anchors, new names, and the lines of the body. One golden vector shows a block's headings and links stay
 inert under strict heading rules and a zero relationship maximum.
 
 Sources: [Note Re-typing](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/note-retyping.md),

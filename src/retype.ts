@@ -9,7 +9,7 @@ import { noteFieldDefinitions, type CollectionModel, configurationIssues } from 
 import { holdsItself } from "./cycles";
 import { markerArchived } from "./archive-markers";
 import { collectionState, differences, refuse, withNotesOf, type CollectionState } from "./collection-state";
-import { frontmatterDocument, planEdit, type EditPlan } from "./edits";
+import { EditError, planEdit, type EditPlan } from "./edits";
 import { classifyConversion, validateFieldValue, type FieldDefinition } from "./field-values";
 import { inexactDecimal } from "./exact-integers";
 import { exactData } from "./exact-reading";
@@ -18,6 +18,7 @@ import { locateBodyBlocks } from "./markdown-headings";
 import { admittedBy, isNamed, linkedNotePath, redirectedLinks, resolveNoteLink, storedLinks, type FieldLink } from "./note-links";
 import { deepYaml } from "./nesting";
 import { modelOf, type Reading } from "./reading";
+import { linesOf, withFields, withoutLines, withPart } from "./retype-text";
 import { matchesNoteType } from "./reuse";
 import { inNoteFolder, namePart, resolveStoragePath, titleFallback } from "./storage";
 import { sameData } from "./canonical";
@@ -171,17 +172,12 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
     classifyConversion(source ?? { type: "any" }, definition) !== "incompatible" &&
     !validateFieldValue(value, definition, timezone, vocabularies);
 
-  // The whole frontmatter is written again, so each number needs all of its digits (RT-3).
   const forms = namesOf(reading.files).forms(path);
   if (forms.length > 1) {
     unresolved("ER-14", severalFiles(path, forms.length));
     return plan;
   }
-  const document = frontmatterDocument(textOf(reading.files.read(forms[0]!)));
-  const decimal = inexactDecimal(document);
-  if (decimal !== undefined) unresolved("RT-3", `The frontmatter must be written again, and the number ${decimal} would lose digits`);
-  for (const [field, value] of Object.entries(note.stored))
-    if (holdsItself(value)) unresolved("RT-3", `The frontmatter must be written again, and this tool cannot write ${field}, because its value holds itself`);
+  const original = textOf(reading.files.read(forms[0]!));
 
   // Existing preservation block (RT-13, RT-18): parse it before moving content.
   const blocks = locateBodyBlocks(note.body);
@@ -205,16 +201,24 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
     }
   }
   if (plan.unresolved.length) return plan;
+  const oldBlock = preservationBlock(entries);
 
   // Fields (RT-2..RT-5).
   const stored: Data = Object.create(null);
+  /** The name that each carried field has now, by its new one. */
+  const sources = new Map<string, string>();
   const preservedFields: Data = Object.create(null);
-  for (const [name, value] of Object.entries(note.stored)) {
+  const mapped = (name: string) => options.map !== undefined && Object.hasOwn(options.map, name);
+  // A field that the caller names comes before one that has the name already.
+  for (const [name, value] of Object.entries(note.stored).sort(([left], [right]) => Number(mapped(right)) - Number(mapped(left)))) {
     if (name === "note_type") continue;
-    const targetName = options.map?.[name] ?? name;
+    const targetName = mapped(name) ? options.map![name]! : name;
     const definition = Object.hasOwn(targetFields, targetName) ? targetFields[targetName] : undefined;
-    if (definition && compatible(value, note.fields[name], definition)) {
+    const other = sources.get(targetName);
+    if (other !== undefined && value !== null) unresolved("RT-2", `${other} and ${name} cannot both become ${targetName}`);
+    if (other === undefined && definition && compatible(value, note.fields[name], definition)) {
       stored[targetName] = value;
+      sources.set(targetName, name);
       plan.carried.push(name === targetName ? name : `${name} -> ${targetName}`);
     } else {
       preservedFields[name] = value;
@@ -253,7 +257,7 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
   if (plan.addedTags.length) stored.tags = tags;
 
   // Body sections (RT-7, RT-8). Lines are 1-based in block positions.
-  const lines = note.body.split("\n");
+  const lines = linesOf(note.body).map((line) => line.replace(/[\r\n]+$/u, ""));
   const headings = blocks.filter((block) => block.kind === "heading" && block.depth === 2);
   const required = ((target.headings?.required_h2 as string[]) ?? []).map((heading) => heading.normalize("NFC"));
   const optional = ((target.headings?.optional_h2 as string[]) ?? []).map((heading) => heading.normalize("NFC"));
@@ -271,23 +275,21 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
     for (const line of [...range(heading.startLine, heading.endLine), ...content]) removed.add(line);
   });
   plan.preservedSections.push(...sections.map((section) => section.heading));
-  const kept = lines.filter((_, index) => !removed.has(index + 1));
-  let body = trimBlankEdges(kept).join("\n");
+  const parts: string[] = [];
   // Restored sections leave the entry; sections the target still forbids stay preserved.
   if (back >= 0) entries[back]!.sections = restoredSections.filter((section) => !permitted(section.heading.normalize("NFC")));
   for (const section of restoredSections) {
     if (!permitted(section.heading.normalize("NFC"))) continue;
-    body += `${body ? "\n\n" : ""}## ${section.heading}\n${section.markdown ? `\n${section.markdown}` : ""}`;
+    parts.push(`## ${section.heading}\n${section.markdown ? `\n${section.markdown}\n` : ""}`);
     plan.restoredSections.push(section.heading);
   }
-  const present = new Set(
-    locateBodyBlocks(body)
-      .filter((block) => block.kind === "heading" && block.depth === 2)
-      .map((block) => block.text!.normalize("NFC")),
-  );
+  const present = new Set([
+    ...headings.filter((heading) => !removed.has(heading.startLine)).map((heading) => heading.text!.normalize("NFC")),
+    ...plan.restoredSections.map((heading) => heading.normalize("NFC")),
+  ]);
   for (const heading of required) {
     if (present.has(heading)) continue;
-    body += `${body ? "\n\n" : ""}## ${heading}\n`;
+    parts.push(`## ${heading}\n`);
     plan.addedHeadings.push(heading);
   }
 
@@ -365,9 +367,20 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
   if (sections.length) entry.sections = sections;
   const remaining = entries.filter((existing) => Object.keys(existing.fields ?? {}).length || (existing.sections ?? []).length);
   if (entry.fields || entry.sections) remaining.push(entry);
-  if (remaining.length) body = `${body.replace(/\n+$/u, "")}\n\n${preservationBlock(remaining)}`;
 
-  plan.content = `---\n${stringify(frontmatter, { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
+  try {
+    const fields = { stored: note.stored, next: frontmatter, sources, preserved: Object.keys(preservedFields), given };
+    const text = withFields(original, { ...fields, nested: times.nested.map(({ path }) => path), order: Object.keys(targetFields) });
+    const newBlock = preservationBlock(remaining);
+    if (newBlock !== oldBlock || parts.length || sections.length) {
+      // Text that joins the note goes above the block, so the block moves then.
+      if (remaining.length) parts.push(newBlock === oldBlock ? blockLines.map((line) => `${lines[line - 1]}\n`).join("") : newBlock);
+    } else for (const line of blockLines) removed.delete(line);
+    plan.content = parts.reduce(withPart, withoutLines(text, removed));
+  } catch (error) {
+    if (!(error instanceof EditError)) throw error;
+    unresolved(error.rule_id, `${path}: ${error.message.slice(error.rule_id.length + 2)}`);
+  }
   if (!plan.unresolved.length) planWrite(reading, forms[0]!, plan, model, withNotesOf(seen, model), options, unresolved);
   if (plan.unresolved.length) {
     delete plan.content;
@@ -376,7 +389,9 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
   return plan;
 }
 
+/** The text of the block; empty without entries. */
 function preservationBlock(entries: PreservedEntry[]): string {
+  if (!entries.length) return "";
   const yaml = stringify(entries, { version: "1.2", aliasDuplicateObjects: false });
   const longest = Math.max(0, ...[...yaml.matchAll(/`+/gu)].map((match) => match[0].length));
   const fence = "`".repeat(Math.max(3, longest + 1));

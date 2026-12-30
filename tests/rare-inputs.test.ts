@@ -148,10 +148,10 @@ test("a link in a value that holds itself cannot be written again, and the plan 
   expect(plan.unresolved).toEqual([{ rule: "ER-10", message: expect.stringMatching(/^N\/A\.md: a link in a must change, .* holds itself$/u) }]);
 });
 
-test("a retype writes the frontmatter again, so it refuses such a value in that note only", () => {
+test("a retype that preserves such a value refuses that note only", () => {
   const root = collection({ "N/A.md": note("A", LOOP) });
   expect(planRetype(readingOf(root, schemaDirectory), "N/A.md", "two").unresolved).toEqual([
-    { rule: "RT-3", message: "The frontmatter must be written again, and this tool cannot write o, because its value holds itself" },
+    { rule: "RT-3", message: "N/A.md: o must be written again, and this tool cannot do that, because its value holds itself" },
   ]);
   expect(messages(planRetype(readingOf(root, schemaDirectory), "N/B.md", "two"))).toEqual([]);
 });
