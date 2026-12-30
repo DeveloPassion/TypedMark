@@ -29,14 +29,14 @@ function collection(text: string) {
   artifact("typedmark.md", { name: "retype-text", extensions });
   const storage = { folder_pattern: "N" };
   const headings = (...required_h2: string[]) => ({ required_h2, optional_h2: ["Notes", "More"], allow_other_h2: false });
-  artifact(".typedmark/schemas/one.md", { storage, headings: headings("Steps"), frontmatter: { rank: any, a: any, b: any, c: any, seen: time } });
+  artifact(".typedmark/schemas/one.md", { storage, headings: headings("Steps"), frontmatter: { rank: any, a: any, b: any, c: any, n: any, seen: time } });
   artifact(".typedmark/schemas/two.md", {
     storage,
     mandatory_tags: ["kind/two"],
     headings: headings("Summary"),
     frontmatter: { a: any, b: any, c: any, level: any, seen: time },
   });
-  artifact(".typedmark/schemas/free.md", { storage, frontmatter: { a: any, b: any, c: any, rank: any, level: any } });
+  artifact(".typedmark/schemas/free.md", { storage, frontmatter: { a: any, b: any, c: any, rank: any, level: any, n: { type: "integer", nullable: true } } });
   write("N/A.md", text);
   return root;
 }
@@ -157,6 +157,13 @@ test("two values for one field stop the plan, because one of them would be lost 
   const text = "---\nnote_type: one\na: 1\nb: 2\n---\n";
   expect(refused(text, "free", { map: { b: "a" } })).toEqual([{ rule: "RT-2", message: "b and a cannot both become a" }]);
   expect(refused(text, "free", { map: { a: "c", b: "c" } })).toEqual([{ rule: "RT-2", message: "a and b cannot both become c" }]);
+});
+
+test("a value that does not fit the field goes to the preservation block, also when another field has the name (RT-2, RT-4)", () => {
+  const text = "---\nnote_type: one\na: 5\nn: text\n---\n";
+  const written = retyped(text, "free", { map: { a: "n" } });
+  expect(written).toStartWith("---\nnote_type: free\nn: 5\n---\n");
+  expect(written).toEndWith("  fields:\n    n: text\n```\n");
 });
 
 test("a time inside an object changes without the rest of the object (MN-303)", () => {

@@ -214,9 +214,10 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
     if (name === "note_type") continue;
     const targetName = mapped(name) ? options.map![name]! : name;
     const definition = Object.hasOwn(targetFields, targetName) ? targetFields[targetName] : undefined;
+    const fits = definition !== undefined && compatible(value, note.fields[name], definition);
     const other = sources.get(targetName);
-    if (other !== undefined && value !== null) unresolved("RT-2", `${other} and ${name} cannot both become ${targetName}`);
-    if (other === undefined && definition && compatible(value, note.fields[name], definition)) {
+    if (fits && other !== undefined && value !== null) unresolved("RT-2", `${other} and ${name} cannot both become ${targetName}`);
+    if (fits && other === undefined) {
       stored[targetName] = value;
       sources.set(targetName, name);
       plan.carried.push(name === targetName ? name : `${name} -> ${targetName}`);
