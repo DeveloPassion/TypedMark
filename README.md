@@ -323,7 +323,8 @@ Every writer keeps the name that a note has on the disk, in NFC or NFD: see the 
 `create`, `edit`, `rename`, `retype`, `repair`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. It also does so for a write that an app
-in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. While another
+in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. When that
+write was complete, the new files stay, and the answer has `complete`. While another
 device writes in a synced folder, each writer says so and waits for it. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
 A write also stops when the collection is not as its plan read it any more, for example because

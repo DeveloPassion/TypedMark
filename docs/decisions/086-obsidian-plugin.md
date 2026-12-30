@@ -2,7 +2,7 @@
 
 Status: design, 2026-12-29. Step 1 is built: see the [engine decision](087-engine-without-node.md). So is step 4:
 see the [planner decision](088-planners-on-files.md). And step 5: see the [vault writer decision](089-vault-writer.md), which corrects a few
-points below. Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
+points below. Changed on 2026-12-30: a phone only reads. Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
 [TypedMarkSpecification#185](https://github.com/DeveloPassion/TypedMarkSpecification/issues/185). The rest is not built.
 Extends the [safe-writes decision](068-safe-writes.md), the [planned-state decision](078-the-collection-as-planned.md), and the
 [open-collection decision](081-open-collection.md).
@@ -15,6 +15,13 @@ The plugin needs the engine where there is no Node and no folder on a disk. Read
 A test bundled the engine of `0.17.0` for a browser, with stand-ins for the Node modules and all files in memory. The planners
 of `edit`, `rename`, `repair`, and `create`, and `view`, gave their answers there without a change. Only `retype` stopped, because
 it makes a copy in the temporary folder. So a planner needs the answers of a disk, and not a disk.
+
+## A phone only reads
+
+- **The plugin writes on a computer only.** On a phone it shows the findings and the saved views, makes no plan, and says why.
+- **The reason:** nobody will test it on a phone. What this record says about the file calls there is from the code of Obsidian and not from a phone. An error in a writer costs notes, so no writer runs where nobody looked.
+- **Step 2 of the build, the test on a phone, is dropped.** So nobody knows how long a phone takes for a model. The table below has a page with a slow processor, and no phone.
+- **What the engine has for a phone stays,** because it is built and tested with a model: the lock that names a device, the free name for a change of case, and no removal of a folder with something in it. Nothing new is added for it. Where this record tells what a phone would do in a write, it is the reason for these parts.
 
 ## The engine
 
@@ -61,7 +68,7 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
 - **Changes come from the events of the vault.** For the metadata directory, there is only the undocumented event `raw`. So the
   plugin also reads that directory and `typedmark.md` again before each plan.
 - **A new model starts one second after the last change,** and never while another one is made.
-- **Writes are off until the person turns them on, for each device.** The choice is in the local storage of the vault, because the settings of
+- **Writes are off until the person turns them on, for each computer.** A phone has no such choice. The choice is in the local storage of the vault, because the settings of
   a plugin go to other devices. Each write shows its diff first, as `apply` of the server does.
 
 ### The metadata directory is hidden or visible, as the person chooses
@@ -80,22 +87,22 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
 
 ## Writes in a vault
 
-- **One writer on each platform.** `src/vault-write.ts` in the engine writes a change through a small asynchronous interface: list, read,
+- **One writer, and Obsidian does the work.** `src/vault-write.ts` in the engine writes a change through a small asynchronous interface: list, read,
   write, create, compare and write, move, and remove. In the plugin, Obsidian answers it. On a desktop, `writeFiles` would also work, but a note that
-  it moves is a deleted and a new note for Obsidian, so its tab closes. And the way of the phone would be the one that few people test.
+  it moves is a deleted and a new note for Obsidian, so its tab closes.
 - **The guarantee is that of [068](068-safe-writes.md): all or nothing, also after a stop.** The way is another one, because a vault
-  cannot replace a file in one step. `rename` refuses a target that exists, and `write` can leave a half of a text. An app on
-  a phone can be ended at any moment.
+  cannot replace a file in one step. `rename` refuses a target that exists, and `write` can leave a half of a text. An app can be ended at any moment.
 
-  1. Save each open editor of the collection, and wait until the worker has all changes.
+  1. Save each open editor of the collection that has something new, and wait until the worker has all changes. A save of another one writes LF into a note with CRLF. An editor can have something new again later, so the plugin looks again directly
+     before it changes or moves a file ([089](089-vault-writer.md)).
   2. Plan, and show the diff. When the person accepts, go on. The window stays in front until the end, so nobody types in a note.
   3. Take the lock: the folder `.typedmark-update` in the root of the collection, with the protocol of
      [078](078-the-collection-as-planned.md). The CLI and the MCP server on that desktop see it.
   4. Compare the collection with the state of the plan, and look at each target on the disk. Any difference stops the write (`ER-14`).
-  5. Put all old and new bytes into the work folder. The journal comes last, under another name, and a rename gives it its own. Without that name, nothing has changed yet.
+  5. Put the journal into the work folder, under another name, and then all old and new bytes. A rename gives the journal its own name. Without that name, nothing has changed yet.
   6. Do the steps of the journal, one after the other: move a file or a folder that changes only its case, write a changed text, create a note. A note that goes moves into the work folder.
      A folder that is missing comes before the step that needs it, and is no step. Before each step, an empty file whose name has its number says that it starts.
-  7. Read each target again. Of a carried file, only its place is looked at. When all is as planned, remove the journal, which completes the change, and then the folder.
+  7. Read each target again. Of a carried file, only its place is looked at. When all is as planned, a rename of the journal to `complete` completes the change. Then the folder goes. A folder without a journal is never a complete write, because a sync tool can bring the texts before the journal.
      When a note has another text, the plugin names it and asks. *Keep* completes the change, and the next model shows the findings. *Go back* is a recovery.
      A plugin that writes a time into each changed note makes this usual.
 
@@ -123,21 +130,22 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
   memory stops that. A lock of this device without an operation in the queue is an interrupted write, also one of an earlier run. When the writer gives up, it puts an empty file `done` beside its name in the lock,
   so the CLI can recover while Obsidian runs.
 - **The journal has a new form,** which `update --recover` of the next release reads too. Release `0.17.0` stops at it with an error, and keeps
-  the folder with all texts. A test showed that. The plugin recovers only its own writes. For a write of the CLI, or a work folder that names no writer, it names the command.
+  the folder with all texts, but only while `journal.json` is there. A test showed both. Without that file, `0.17.0` takes the write for a complete one and deletes the folder, with the only copy of each removed note.
+  The plugin recovers only its own writes. For a write of the CLI, it names the command. For a work folder that names no writer, it asks whether another device writes.
 - **The lock names a device.** A phone has no process id, and `0.17.0` takes such a lock for an interrupted write. The next release says
   that another device writes.
-- **What the comparison reads.** On a desktop, it is every note, because other programs write there. On a phone, it is each file of the plan, the
-  configuration, and the metadata directory. For each other note, the plugin asks the disk for its time and its size. They must be the ones from before and after the reading
-  that the model has. The index of Obsidian is no answer, because it hears of a change at the same moment as the model. The test on a phone decides whether a phone can read every note too.
+- **What the comparison reads.** It is every note, because other programs write there. The writer can also ask the disk for the time and the size of a note that is not in the plan, and compare them with the ones from before and after the reading that the model has.
+  The index of Obsidian is no answer, because it hears of a change at the same moment as the model.
 - **Folders stay.** An emptied folder stays, and the preview names it. After a recovery, a new folder stays, empty. In Obsidian 1.16.2, `rmdir` on a phone deletes a folder with everything in it, also when the
   caller asks for an empty one only. On a desktop, the same call always fails.
 - **A name that Obsidian changes is refused.** Obsidian writes a normal space for a no-break space, so a new note would not have the name that the links use.
 
 ## Who changes links after a rename
 
-One action has one writer of links.
+One action has one writer of links, except in a canvas.
 
-- **A rename with the command of the plugin** is a plan of the engine. Obsidian changes no link.
+- **A rename with the command of the plugin** is a plan of the engine. Obsidian changes no link in a note.
+- **A canvas is changed by Obsidian,** also after such a rename. The core plugin Canvas writes the new path into each `.canvas` of the vault that names a moved file, about half a second later. The preview says so. For the CLI, which changes no canvas, `notRewritten` names them.
 - **A rename in the file list or the title of Obsidian** stays with Obsidian and its setting for links. The plugin only shows the findings after it, such as a name
   that does not fit the title.
 - **Notes outside the collection** can link into it when the collection is a folder of the vault. The engine does not know them. The preview
@@ -178,12 +186,8 @@ Each number is from one run. The slowed page is no phone, and the time to read t
 The build started on 2026-12-29. Each step can be released by itself.
 
 1. **Engine: the entry without Node,** with the CI job, for the model, the read functions, and `presentView`.
-2. **Plugin: the test on a phone.** It loads a collection and shows the times above, the time to read the files and to ask for their times, and the memory. The planners come from a test bundle
-   with stand-ins, as in the measurements. It changes no note. In a new folder of its own, it repeats what this record says about the file calls of Obsidian.
-   With 500 notes, a phone must have the first model in 5 seconds and a plan in 3. With 2,000 notes, it must have the model in 30 seconds and a plan in 10.
-   A phone that misses a number for plans gets a plugin that only reads. When the first model misses, the compiled schemas and the parsed notes
-   have to be kept between two starts, and that comes before step 3.
-3. **Plugin 0.1: read.** Findings of the note and of the collection, and the saved views.
+2. **Dropped on 2026-12-30: the test on a phone.** Nobody will do it, so a phone only reads.
+3. **Plugin 0.1: read.** Findings of the note and of the collection, and the saved views. On a phone, all later releases do this too, and no more.
 4. **Engine: planners on files, `changeOf`, and `retype` without a copy.** The comparison with the old version on real notes comes before the merge.
 5. **Engine: the writer for a vault,** its recovery, and the new journal in the CLI.
 6. **Plugin 0.2: create a note.** A creation can change other notes, because a link can have an inverse, so it needs step 5 completely.
@@ -195,8 +199,8 @@ The build started on 2026-12-29. Each step can be released by itself.
 
 - **Stand-ins for `node:fs` in the plugin.** The test did that, and it works today. Then a new call of `node:fs` in a planner fails only on a phone, and
   no type says so.
-- **A phone that only reads.** It is the answer when the times are too long, and not before. New notes start on phones.
-- **`writeFiles` on a desktop and another writer on a phone.** That is two sets of errors for one guarantee.
+- **A phone that writes.** It was the plan, because new notes start on phones. It needs a test on a phone, and there is none.
+- **`writeFiles` in the plugin.** Obsidian takes a note that it moves for a deleted and a new one.
 
 ## Limits
 
@@ -211,7 +215,7 @@ The build started on 2026-12-29. Each step can be released by itself.
 - Another window or another plugin can save an old text over a new one during the write. The last look in step 7 finds that, and a save after it is not seen.
 - When the person shortened exactly the note that was being written at the stop, the recovery cannot tell this from a half-written text. So it shows it first.
 - What this record says about `rename`, `rmdir`, `process`, and names is from the program code of Obsidian 1.16.2. On a phone, that code calls a native part, which nobody read here.
-  So what a stop leaves of a text there is an assumption. The test of step 2 looks at it.
+  So what a stop leaves of a text there is an assumption, and this is why a phone only reads. On Windows, a review tried the calls in a real Obsidian. On macOS and Linux, nobody did.
 
 ## Verification
 
