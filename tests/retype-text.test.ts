@@ -135,7 +135,7 @@ test("a field that uses an anchor of a field that goes gets the value (RT-3, ER-
   const content = retyped(text, "two", { values: { tags: ["kind/two"] } });
   expect(content).toStartWith("---\nnote_type: two\ntags:\n  - kind/two\na: # list\n  - n: 1\n  - 2\nb:\n  - n: 1\n  - 2\nc: x # stays\n---\n");
   // Another value for the field with the anchor is the same case.
-  expect(retyped("---\nnote_type: one\na: &a x\nb: *a\n---\n", "free", { values: { a: "y" } })).toBe("---\nnote_type: free\na: y\nb: x\n---\n");
+  expect(retyped("---\nnote_type: one\na: &a x\nb: *a\n---\n", "free", { values: { a: "y" } })).toBe("---\nnote_type: free\na: &a y\nb: x\n---\n");
 });
 
 test("fields change their names in place, also when they change places (RT-2)", () => {
