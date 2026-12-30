@@ -45,6 +45,9 @@ export interface ViewValidation {
   sources: Map<string, TabularSource>;
 }
 
+/** Why no tree shows checklist items, and what to use in its place (ITM-18). */
+export const ITEM_TREE = "A tree cannot show checklist items, because a parent link names a note and not an item. Use the layout table, list, or board";
+
 /** A query of a version that this tool does not implement completely is not interpreted, also when its holder or its shape is invalid (CR-102, CM-405). */
 export function newerQuery(query: unknown): boolean {
   const version = (query as Data | undefined)?.specification_version;
@@ -271,6 +274,9 @@ export function validateViews(files: CollectionFiles, metadata: string, model: C
           return !!definition && definition.immutable !== true && !Object.hasOwn(definition, "computed") && !Object.hasOwn(definition, "const_value");
         });
       };
+      // A parent link names a note, so the items of one note have no place in a tree. An older line did not forbid it.
+      if (query?.rows === "items" && artifact.data.presentation.layout === "tree" && followsLine05(artifact.data.specification_version))
+        fail("ITM-18", ITEM_TREE);
       // Of an item row only the status can change, in its own column. So no presentation over them moves rows (ITM-18).
       if (query?.rows === "items" && ["board", "tree", "calendar", "timeline"].some((layout) => artifact.data.presentation[layout]?.writable === true))
         fail("ITM-18", "A presentation over item rows cannot be writable");

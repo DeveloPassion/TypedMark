@@ -3,8 +3,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { stringify } from "yaml";
+import { validateCollection } from "../src/folder";
 import { viewInFolder } from "../src/folder-view";
-import { renderPresentation } from "../src/present";
+import { type PresentedRow, renderPresentation, ViewPresentationError } from "../src/present";
 
 const specification = resolve(import.meta.dir, "../../TypedMarkSpecification");
 const schemaDirectory = join(specification, "schema/json-schema");
@@ -138,6 +139,94 @@ test("calendars and timelines read in the collection timezone, and item rows sta
 test("an invalid or unknown view is reported, not partly shown", () => {
   expect(() => viewInFolder(golden("task-items-invalid"), schemaDirectory, "energy-board")).toThrow("ITM-18");
   expect(() => viewInFolder(golden("task-items-valid"), schemaDirectory, "missing")).toThrow("CM-409");
+});
+
+test("a tree of checklist items is invalid from line 0.5, and is not presented in an older line (ITM-18)", () => {
+  const items = (version: string, tree: object, from: object) => ({
+    specification_version: version,
+    ...from,
+    presentation: { layout: "tree", fields: [{ column: "text" }], tree },
+  });
+  const select = [
+    { kind: "item", property: "text", as: "text" },
+    { kind: "field", field: "up", as: "up" },
+  ];
+  const instead = /ITM-18: A tree cannot show checklist items, .* Use the layout table, list, or board$/u;
+  for (const version of ["0.1.0", "0.4.0", "0.5.0"]) {
+    const own = { query: { specification_version: version, note_types: ["task"], rows: "items", select } };
+    const root = collection({
+      own: items(version, { parent: "up" }, own),
+      shared: items(version, { parent: "up" }, { dataset: "all" }),
+      movable: items(version, { parent: "up", writable: true }, own),
+    });
+    const put = (path: string, text: string) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    const extensions = { "typedmark:items": "0.1.0", "typedmark:queries": "0.1.0", "typedmark:views": "0.1.0" };
+    put("typedmark.md", `---\n${stringify({ specification_version: version, name: "present", description: "Presentation.", extensions })}---\n`);
+    const up = { type: "link", format: "note_link", nullable: true };
+    const schema = { specification_version: version, description: "Task.", storage: { folder_pattern: "Tasks" }, frontmatter: { up } };
+    put(".typedmark/schemas/task.md", `---\n${stringify(schema)}---\n`);
+    const dataset = { specification_version: version, dataset: "all", description: "Items.", row_identity: "text", ...own };
+    put(".typedmark/datasets/all.md", `---\n${stringify(dataset)}---\n`);
+    for (const name of ["A", "B", "C", "D"]) put(`Tasks/${name}.md`, `---\nnote_type: task\nup: null\n---\n- [ ] one ${name}\n- [ ] two ${name}\n`);
+    const { results } = validateCollection({ collectionRoot: root, schemaDirectory });
+    const found = results.map(({ code, rule_id, view, message }) => [code, rule_id, view, instead.test(message)]);
+    // Only the tree that moves rows was forbidden before.
+    expect([version, found]).toEqual([
+      version,
+      version === "0.5.0" ? ["movable", "own", "shared"].map((view) => ["invalid_view", "ITM-18", view, true]) : [["invalid_view", "ITM-18", "movable", false]],
+    ]);
+    for (const view of ["own", "shared"]) {
+      const shown = () => viewInFolder(root, schemaDirectory, view);
+      expect(shown).toThrow(ViewPresentationError);
+      expect(shown).toThrow(instead);
+    }
+  }
+});
+
+test("each other layout keeps two items of one note, each with its own line", () => {
+  const own = {
+    query: {
+      specification_version: "0.1.0",
+      note_types: ["task"],
+      rows: "items",
+      select: [
+        { kind: "item", property: "text", as: "text" },
+        { kind: "item", property: "status", as: "status" },
+        { kind: "field", field: "day", as: "day" },
+      ],
+    },
+  };
+  const fields = [{ column: "text" }];
+  const board = { column: "status", columns: [{ value: "x" }], lanes: { column: "text" } };
+  const root = collection({
+    list: { ...own, presentation: { layout: "list", fields } },
+    groups: { query: { ...own.query, group_by: ["status"] }, presentation: { layout: "table", fields } },
+    board: { ...own, presentation: { layout: "board", fields, board } },
+    calendar: { ...own, presentation: { layout: "calendar", fields, calendar: { dates: [{ column: "day" }], backlog: true } } },
+    timeline: { ...own, presentation: { layout: "timeline", fields, timeline: { start: "day", backlog: true } } },
+  });
+  const put = (path: string, data: object, body = "") => writeFileSync(join(root, path), `---\n${stringify(data)}---\n${body}`);
+  const extensions = { "typedmark:items": "0.1.0", "typedmark:queries": "0.1.0", "typedmark:views": "0.1.0" };
+  put("typedmark.md", { specification_version: "0.1.0", name: "present", description: "Presentation.", extensions });
+  const day = { type: "date", nullable: true };
+  put(".typedmark/schemas/task.md", { specification_version: "0.1.0", description: "Task.", storage: { folder_pattern: "Tasks" }, frontmatter: { day } });
+  for (const name of ["A", "B", "C", "D"]) rmSync(join(root, `Tasks/${name}.md`));
+  // The same text and status twice in each note, one with a day and one for the backlog.
+  put("Tasks/Dated.md", { note_type: "task", day: "2026-12-30" }, "- [ ] same\n- [ ] same\n");
+  put("Tasks/Later.md", { note_type: "task", day: null }, "- [ ] same\n- [ ] same\n");
+  const places = (rows: PresentedRow[]) => rows.map(({ path, line }) => `${path}:${line}`).sort();
+  const every = ["Tasks/Dated.md:5", "Tasks/Dated.md:6", "Tasks/Later.md:5", "Tasks/Later.md:6"];
+  const view = (id: string) => viewInFolder(root, schemaDirectory, id);
+  expect(places(view("list").rows!)).toEqual(every);
+  expect(places(view("groups").groups!.flatMap(({ rows }) => rows))).toEqual(every);
+  expect(places(view("board").lanes!.flatMap(({ columns }) => columns.flatMap(({ rows }) => rows)))).toEqual(every);
+  const calendar = view("calendar");
+  expect(places([...calendar.days!.flatMap(({ entries }) => entries), ...calendar.backlogs!.day!])).toEqual(every);
+  const timeline = view("timeline");
+  expect(places([...timeline.spans!, ...timeline.backlogs!.day!])).toEqual(every);
 });
 
 test("a view shows the remaining rows and says which notes were left out (CM-621)", () => {

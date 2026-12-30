@@ -18,7 +18,7 @@ import { inNoteFolder, namePart } from "./storage";
 import type { SchemaRegistry } from "./schema-registry";
 import { translator, usableTranslations } from "./translations";
 import { viewRollups, viewTree, type RolledNode, type TreeNode } from "./tree-views";
-import { validateViews } from "./views";
+import { ITEM_TREE, validateViews } from "./views";
 
 type Data = Record<string, any>;
 type Row = Record<string, unknown>;
@@ -238,6 +238,8 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
     case "board":
       return { ...base, lanes: arrangeBoard(rows, evaluation, presentation.board, timezone, data.specification_version, shown) };
     case "tree": {
+      // A view of an older line can be valid, but the nodes have the path of a note as their key, so items would be lost.
+      if (evaluation.lines) throw new ViewPresentationError("ITM-18", ITEM_TREE);
       const tree = presentation.tree as Data;
       const forest = viewTree(model, query, evaluation, { parent: tree.parent, context: tree.context });
       const rolled = tree.rollups ? viewRollups(model, query, evaluation, forest, tree.rollups) : undefined;
