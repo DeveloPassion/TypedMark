@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn } from "bun:test";
 import type { Change } from "../src/change";
 import { MemoryFiles } from "../src/collection-files";
 import { collectionState } from "../src/collection-state";
@@ -8,6 +8,16 @@ import { type Device, type Recovery, type Seen, type VaultFiles, vaultName, Vaul
 export const bytes = (text: string) => new TextEncoder().encode(text);
 export const text = (content: Uint8Array) => new TextDecoder().decode(content);
 export const DEVICE: Device = { id: "phone-1", name: "Pixel" };
+
+/** The writer waits when it cannot read its lock. An app that was ended has no lock to read, so in such a file no wait takes time. */
+export function withoutWaits(): void {
+  let timer: { mockRestore(): void } | undefined;
+  beforeAll(() => {
+    const now = (run: () => void) => (queueMicrotask(run), 0);
+    timer = spyOn(globalThis, "setTimeout").mockImplementation(now as unknown as typeof setTimeout);
+  });
+  afterAll(() => timer?.mockRestore());
+}
 
 /** The app was ended. */
 export class Stopped extends Error {}

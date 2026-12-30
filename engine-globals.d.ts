@@ -13,3 +13,4 @@ declare class TextDecoder {
 declare function structuredClone<T>(value: T): T;
 declare function btoa(bytes: string): string;
 declare const crypto: { getRandomValues<T extends Uint8Array>(bytes: T): T };
+declare function setTimeout(run: () => void, wait: number): number;

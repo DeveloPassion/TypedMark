@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { isPlace, WORK } from "./paths";
+import { isName, isPlace, WORK } from "./paths";
 import { digest } from "./digest";
 import { InputError, reasonOf } from "./errors";
 import { diskFiles } from "./disk-files";
@@ -316,12 +316,12 @@ const FOLLOWED = /^[^/]+\/(?:schemas|property-sets)$/u;
 function refuseOutside(root: string, { entries, moved = [], recased = [], folders }: Journal): void {
   const windows = process.platform === "win32";
   const files = diskFiles(root);
+  const had = new Set([...entries.flatMap(({ path, before }) => (before === undefined ? [] : [path])), ...[...moved, ...recased].map(({ from }) => from)]);
   const isInside = (path: string) => {
     if (!isPlace(path)) return false;
     for (let above = path; above !== "."; above = dirname(above)) {
       if (above !== path && files.kind(above) === "link" && !FOLLOWED.test(above)) return false;
-      // A name that its folder lists is one that this system keeps.
-      if (!isPlace(basename(above), windows) && listedName(files, above) !== basename(above)) return false;
+      if (windows && !isName(basename(above), had.has(path)) && listedName(files, above) !== basename(above)) return false;
     }
     return true;
   };

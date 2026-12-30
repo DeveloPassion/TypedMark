@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { WORK } from "../src/paths";
 import { type Recovery, VaultWriter } from "../src/vault-write";
+
+withoutWaits();
 import {
   again,
   CLEAN,
@@ -20,6 +22,7 @@ import {
   type Wish,
   wished,
   written,
+  withoutWaits,
 } from "./vault-fixture";
 
 type Disk = keyof typeof DISKS;
@@ -343,16 +346,21 @@ test("what another program saves during a recovery is not lost", async () => {
       };
       const copies: Copies = {};
       const writer = new VaultWriter(vault, DEVICE);
-      let result = await writer.recover((await writer.look())!.recovery!, copying(copies));
+      // With nothing to put back, the look ends the write.
+      const recover = async () => {
+        const found = await writer.look();
+        return found ? writer.recover(found.recovery!, copying(copies)) : { kind: "recovered" };
+      };
+      let result = await recover();
       vault.before = undefined;
       if (!path) continue;
       saved++;
       for (let tries = 0; result.kind !== "recovered"; tries++) {
         if (tries === 3) throw new Error(JSON.stringify({ at, path, result }));
         refused++;
-        const { recovery } = (await writer.look())!;
-        if (recovery!.taken.length) free(vault, recovery!);
-        result = await writer.recover((await writer.look())!.recovery!, copying(copies));
+        const taken = (await writer.look())?.recovery;
+        if (taken?.taken.length) free(vault, taken);
+        result = await recover();
       }
       const files = vault.files();
       expect({ at, path, texts: [...Object.values(files), ...Object.values(copies)] }).toMatchObject({ texts: expect.arrayContaining([PERSON]) });

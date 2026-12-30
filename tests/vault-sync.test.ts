@@ -1,7 +1,25 @@
 import { expect, test } from "bun:test";
 import { WORK } from "../src/paths";
 import { type RecoveryResult, VaultWriter } from "../src/vault-write";
-import { again, CLEAN, copying, DEVICE, DISKS, noWork, PERSON, plain, recovered, sorted, Vault, type Wish, wished, written } from "./vault-fixture";
+import {
+  again,
+  CLEAN,
+  copying,
+  DEVICE,
+  DISKS,
+  noWork,
+  PERSON,
+  plain,
+  recovered,
+  sorted,
+  Vault,
+  type Wish,
+  wished,
+  written,
+  withoutWaits,
+} from "./vault-fixture";
+
+withoutWaits();
 
 // What a sync tool, a second writer, and a call that ends late do to the work folder.
 
@@ -57,7 +75,7 @@ test("a work folder without its journal is kept, with a reason", async () => {
   // Before the first step, the journal is there under its first name, so nothing began.
   const early = await stopped("move", `${WORK}/journal.tmp`);
   expect(inWork(early)).toContain("2.old");
-  expect(await recovered(early)).toEqual(CLEAN);
+  expect(await recovered(early)).toBeUndefined();
   expect(early.files()).toEqual(BEFORE);
   noWork(early);
   // Its marks came before the new name of the journal.
@@ -66,17 +84,191 @@ test("a work folder without its journal is kept, with a reason", async () => {
   await refused(mixed, "has no journal");
 });
 
-test("a write that is complete is not taken back, and the recovery says so", async () => {
+/** The folder keeps its name, as when another program has a file in it open. */
+function held(vault: Vault) {
+  const move = vault.move.bind(vault);
+  const hold = { isHeld: true };
+  vault.move = async (from, to) => {
+    if (from === WORK && hold.isHeld) throw new Error("EPERM: operation not permitted, rename");
+    return move(from, to);
+  };
+  return hold;
+}
+
+test("a write that is complete is not taken back, and only a folder that stays is a question", async () => {
   // The app ends directly after the journal got the name `complete`.
-  const vault = new Vault(OLD);
-  vault.before = (call, name, path) => void (name === "move" && path === `${WORK}/journal.json` && (vault.stop = { at: call + 1 }));
-  await written(vault, WISH).result;
-  const left = again(vault);
-  const writer = new VaultWriter(left, DEVICE);
-  expect(await writer.look()).toEqual({ reason: { rule_id: "ER-14", message: expect.stringContaining("An earlier write is complete") }, recovery: CLEAN });
-  expect(await writer.recover(CLEAN, copying({}))).toEqual({ kind: "written" });
+  const complete = async () => {
+    const vault = new Vault(OLD);
+    vault.before = (call, name, path) => void (name === "move" && path === `${WORK}/journal.json` && (vault.stop = { at: call + 1 }));
+    await written(vault, WISH).result;
+    return again(vault);
+  };
+  const left = await complete();
+  expect(await new VaultWriter(left, DEVICE).look()).toBeUndefined();
   expect(left.files()).toEqual(AFTER);
   noWork(left);
+  const stuck = await complete();
+  const hold = held(stuck);
+  const writer = new VaultWriter(stuck, DEVICE);
+  const reason = { rule_id: "ER-14", message: expect.stringContaining("An earlier write is complete") };
+  expect(await writer.look()).toEqual({ reason, recovery: CLEAN });
+  expect(await written(stuck, { edit: { "a.md": "2" } }).result).toEqual({ kind: "refused", reason });
+  // The new files stay, and the answer says so.
+  expect(await writer.recover(CLEAN, copying({}))).toMatchObject({ kind: "refused", recovery: CLEAN, complete: true });
+  hold.isHeld = false;
+  expect(await writer.recover(CLEAN, copying({}))).toEqual({ kind: "written" });
+  expect(stuck.files()).toEqual(AFTER);
+  noWork(stuck);
+});
+
+test("a write that left nothing to put back ends without a question", async () => {
+  // The stops: before the first step, before its call, when all is back, and when all is new.
+  const paths = [`${WORK}/journal.tmp`, "gone.md"];
+  for (const path of paths) {
+    const vault = await stopped("move", path);
+    expect(await written(vault, WISH).result).toEqual({ kind: "written" });
+    expect(vault.files()).toEqual(AFTER);
+    noWork(vault);
+  }
+  const back = await stopped("create", "z.md");
+  const hold = held(back);
+  expect(await new VaultWriter(back, DEVICE).recover(CLEAN, copying({}))).toMatchObject({ kind: "refused", recovery: CLEAN });
+  expect(await new VaultWriter(back, DEVICE).look()).toMatchObject({ reason: { message: expect.stringContaining("All files are as they were") } });
+  hold.isHeld = false;
+  expect(await new VaultWriter(back, DEVICE).look()).toBeUndefined();
+  expect(back.files()).toEqual(BEFORE);
+  noWork(back);
+  // A lock of nobody known, and one of another device, are still a question.
+  for (const name of [undefined, { id: "pc-1", name: "Desk" }]) {
+    const vault = await stopped("move", `${WORK}/journal.tmp`, OLD, WISH, name ?? DEVICE);
+    if (!name) vault.drop(`${WORK}/writer`);
+    expect(await written(vault, WISH).result).toMatchObject({ kind: "refused" });
+    expect(inWork(vault)).toContain("journal.tmp");
+  }
+  // And so is a write that waits for an answer.
+  const waiting = new Vault(OLD);
+  waiting.before = (_, call, path) => void (call === "create" && path === "z.md" && waiting.put("a.md", PERSON));
+  const writer = new VaultWriter(waiting, DEVICE);
+  const { change } = wished(OLD, WISH);
+  expect(await writer.write(change, waiting.state())).toMatchObject({ kind: "changed" });
+  expect(await writer.look()).toBeDefined();
+  expect(await writer.keep()).toEqual({ kind: "written" });
+});
+
+test("one mark that says back counts for each later step", async () => {
+  // `a` gets the place that `b` left, so a step that goes back twice puts one note in the place of the other.
+  const files = { "typedmark.md": OLD["typedmark.md"]!, "a.md": "a", "b.md": "b", "gone.md": "gone" };
+  const wish: Wish = {
+    move: [
+      ["b.md", "c.md", "new b"],
+      ["a.md", "b.md", "new a"],
+    ],
+    create: { "z.md": "z" },
+    remove: ["gone.md"],
+  };
+  let runs = 0;
+  for (const path of ["z.md", `${WORK}/3.start`]) {
+    const start = await stopped("create", path, files, wish);
+    for (let at = 0; ; at++) {
+      const vault = again(start);
+      vault.stop = { at };
+      await new VaultWriter(vault, DEVICE).recover(CLEAN, copying({}));
+      if (at >= vault.calls) break;
+      for (const mark of inWork(vault).filter((name) => name.endsWith(".back"))) {
+        const left = again(vault);
+        left.drop(work(left, mark));
+        const recovery = await recovered(left);
+        expect({ at, mark, recovery: recovery ?? CLEAN }).toEqual({ at, mark, recovery: CLEAN });
+        expect({ at, mark, files: left.files() }).toEqual({ at, mark, files: sorted(files) });
+        runs++;
+      }
+    }
+  }
+  expect(runs).toBeGreaterThan(100);
+});
+
+test("a folder that is only partly there is kept until the rest comes", async () => {
+  const start = await stopped("create", "z.md");
+  for (const name of ["2.old", "2.new", "3.old", "4.new", "5.new", "0.gone"]) {
+    const vault = again(start);
+    const path = work(vault, name);
+    const content = vault.items.get(path)!.content!;
+    vault.drop(path);
+    await refused(vault, `${path} is not there, so nothing was restored. When a sync tool brings this folder, wait for the rest of it`);
+    vault.put(path, new TextDecoder().decode(content));
+    expect(await recovered(vault)).toEqual(CLEAN);
+    expect(vault.files()).toEqual(BEFORE);
+  }
+});
+
+test("new files are taken back when all marks are lost", async () => {
+  for (const [call, path] of [
+    ["create", "z.md"],
+    ["replace", "d.md"],
+    ["replace", "B2.md"],
+    ["move", `${WORK}/journal.json`],
+  ] as const) {
+    const vault = await stopped(call, path);
+    for (const name of inWork(vault)) if (name.endsWith(".start")) vault.drop(work(vault, name));
+    expect({ path, recovery: await recovered(vault) }).toEqual({ path, recovery: CLEAN });
+    expect({ path, files: vault.files() }).toEqual({ path, files: BEFORE });
+    noWork(vault);
+  }
+});
+
+test("a lock that cannot be read for a moment does not stop the write", async () => {
+  for (const times of [2, 5, 6]) {
+    const vault = new Vault(OLD);
+    const read = vault.read.bind(vault);
+    let left = 0;
+    vault.before = (_, name, path) => {
+      if (name !== "replace" || path !== "a.md") return;
+      left = times;
+      vault.before = undefined;
+    };
+    vault.read = async (path) => {
+      if (path === `${WORK}/writer` && left && left--) throw new Error("EBUSY: resource busy or locked");
+      return read(path);
+    };
+    const result = await written(vault, WISH).result;
+    if (times < 6) expect(result).toEqual({ kind: "written" });
+    else expect(result).toMatchObject({ kind: "refused", reason: { message: expect.stringContaining("EBUSY") } });
+    expect(vault.files()).toEqual(times < 6 ? AFTER : BEFORE);
+  }
+});
+
+test("a recovery that stops names the copies that it made", async () => {
+  const vault = await stopped("create", "z.md");
+  vault.put("a.md", PERSON);
+  const { recovery } = (await new VaultWriter(vault, DEVICE).look())!;
+  vault.before = (_, name, path) => void (name === "move" && path === "B2.md" && vault.put("b.md", PERSON));
+  const result = await new VaultWriter(vault, DEVICE).recover(recovery!, copying({}));
+  expect(result).toMatchObject({ kind: "refused", copies: [{ path: "a.md" }] });
+});
+
+test("a removed note that comes after the way back is named, wherever the cleaning stops", async () => {
+  const start = await stopped("create", "z.md");
+  const whole = again(start);
+  await new VaultWriter(whole, DEVICE).recover(CLEAN, copying({}));
+  let brought = 0;
+  for (let at = 0; at < whole.calls + 4; at++) {
+    const vault = again(start);
+    const gone = work(vault, "0.gone");
+    // The rename of the write comes a second time, directly after the journal says that all is back.
+    vault.before = (call, name, path) => {
+      if (name === "move" && path === WORK && vault.find("gone.md")) vault.carry("gone.md", gone);
+      if (call === at) vault.stop = { at };
+    };
+    await new VaultWriter(vault, DEVICE).recover(CLEAN, copying({}));
+    const left = again(vault);
+    const isAway = left.find("gone.md") === undefined;
+    const found = await new VaultWriter(left, DEVICE).look();
+    if (isAway) expect({ at, found: found !== undefined }).toEqual({ at, found: true });
+    if (found?.reason.message.includes("after the other files were back")) brought++;
+    await recovered(left);
+    expect({ at, files: left.files() }).toEqual({ at, files: BEFORE });
+  }
+  expect(brought).toBeGreaterThan(1);
 });
 
 test("an error at the end of a write does not hide that all is written", async () => {
@@ -539,12 +731,7 @@ test("a file that a window keeps open does not keep the lock", async () => {
 
 test("a recovery that cannot give the lock back says so, and the next one ends it", async () => {
   const vault = await stopped("create", "z.md");
-  const move = vault.move.bind(vault);
-  let isHeld = true;
-  vault.move = async (from, to) => {
-    if (from === WORK && isHeld) throw new Error("EPERM: operation not permitted, rename");
-    return move(from, to);
-  };
+  const hold = held(vault);
   const writer = new VaultWriter(vault, DEVICE);
   const recover = async () => writer.recover((await writer.look())!.recovery!, copying({}));
   for (let times = 0; times < 2; times++) {
@@ -555,8 +742,8 @@ test("a recovery that cannot give the lock back says so, and the next one ends i
     });
     expect(vault.files()).toEqual(BEFORE);
   }
-  isHeld = false;
-  expect(await recover()).toMatchObject({ kind: "recovered", recovery: CLEAN });
+  hold.isHeld = false;
+  expect(await writer.recover(CLEAN, copying({}))).toMatchObject({ kind: "recovered", recovery: CLEAN });
   noWork(vault);
 });
 

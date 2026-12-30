@@ -11,7 +11,9 @@ import { writeFiles } from "../src/journal";
 import { WORK, WRITER } from "../src/paths";
 import { type Device, VaultWriter } from "../src/vault-write";
 import { interruption } from "../src/work-folder";
-import { bytes, CLEAN, copying, DEVICE, plain, type Stop, sorted, stopping, text, type Wish, wished } from "./vault-fixture";
+import { bytes, CLEAN, copying, DEVICE, plain, type Stop, sorted, stopping, text, type Wish, wished, withoutWaits } from "./vault-fixture";
+
+withoutWaits();
 
 const roots: string[] = [];
 afterEach(() => {

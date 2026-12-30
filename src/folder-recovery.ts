@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { sameBytes } from "./bytes";
 import { diskFiles } from "./disk-files";
@@ -74,9 +74,17 @@ export function vaultOnDisk(root: string): VaultFiles {
     // Another program that holds the file can save a new text before it lets go, so each try compares again.
     replace: async (path, old, next) =>
       retry(() => {
-        if (!there(path) || !sameBytes(readFileSync(at(path)), old)) return false;
-        writeFileSync(at(path), next);
-        return true;
+        if (!there(path)) return false;
+        const file = openSync(at(path), "r+");
+        try {
+          if (!sameBytes(readFileSync(file), old)) return false;
+          // `writeFileSync` of Bun cuts the file only at its end. A stop would leave a text with the end of the other one, and nobody could tell what that is.
+          ftruncateSync(file);
+          for (let done = 0; done < next.length; ) done += writeSync(file, next, done, next.length - done, done);
+          return true;
+        } finally {
+          closeSync(file);
+        }
       }),
     move: async (from, to) =>
       retry(() => {

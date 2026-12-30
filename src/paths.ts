@@ -16,12 +16,16 @@ export const STEP_FILE = /^(\d+)\.([\da-f]{12})\.(old|new|start|back|undo|gone|a
 
 /** Names that Windows reads as something else: a stream of another file, a device, or the same name without its last sign (NTS-154). */
 export const WINDOWS_NAME = /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
-/** Whether a path of a journal can be a place in the collection: from its root, not above it, and not in the work folder. For `windows`, also a name that this system keeps. */
-export function isPlace(path: string, windows = false): boolean {
+/** Whether a path of a journal can be a place in the collection: from its root, not above it, and not in the work folder. */
+export function isPlace(path: string): boolean {
   const segments = path.split("/");
-  if (path.includes("\0") || segments.some((segment) => ["", ".", ".."].includes(segment)) || isWork(segments[0]!.toLowerCase())) return false;
-  return !windows || !segments.some((segment) => segment.includes("\\") || WINDOWS_NAME.test(segment));
+  return !path.includes("\0") && !segments.some((segment) => ["", ".", ".."].includes(segment)) && !isWork(segments[0]!.toLowerCase());
 }
+/**
+ * Whether Windows keeps a name of a journal that no folder lists. `had` says that a file with this name was there before the write: then it can be a name such
+ * as `aux.md`, which Windows 11 keeps, but no path of its own and no stream of another file.
+ */
+export const isName = (name: string, had: boolean) => !/[:\\]/u.test(name) && (had || !WINDOWS_NAME.test(name));
 
 export function exclusionPatterns(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [".git/**"];

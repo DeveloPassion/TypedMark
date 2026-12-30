@@ -1,7 +1,26 @@
 import { expect, test } from "bun:test";
 import { WORK } from "../src/paths";
 import { VaultWriter } from "../src/vault-write";
-import { again, CLEAN, type Copies, copying, DEVICE, DISKS, free, noWork, PERSON, random, recovered, sorted, Vault, type Wish, written } from "./vault-fixture";
+import {
+  again,
+  CLEAN,
+  type Copies,
+  copying,
+  DEVICE,
+  DISKS,
+  free,
+  noWork,
+  PERSON,
+  random,
+  recovered,
+  sorted,
+  Vault,
+  type Wish,
+  written,
+  withoutWaits,
+} from "./vault-fixture";
+
+withoutWaits();
 
 const FOLDERS = ["", "A/", "B/C/", "B/"];
 const NEW_FOLDERS = ["N/", "N/M/", "A/O/"];
@@ -97,9 +116,9 @@ test("random changes with random stops are the old files or the new ones", async
       // A person saves a text in one of the files, or makes one at a place of the change.
       const path = pick([...Object.keys(before), ...Object.keys(files), ...Object.keys(after)]);
       vault.put(path, PERSON);
-      const { recovery } = (await new VaultWriter(vault, DEVICE).look())!;
-      if (recovery!.taken.length) free(vault, recovery!);
-      const { missing } = (await recovered(vault, copies))!;
+      const shown = (await new VaultWriter(vault, DEVICE).look())?.recovery;
+      if (shown?.taken.length) free(vault, shown);
+      const missing = (await recovered(vault, copies))?.missing ?? [];
       const now = vault.files();
       expect({ seed, missing }).toEqual({ seed, missing: [] });
       if (![...Object.values(now), ...Object.values(copies)].includes(PERSON)) throw new Error(JSON.stringify({ seed, path, now, copies }));
@@ -225,15 +244,21 @@ test("random losses, merged folders, late calls, and second writers delete no te
     const [shown, texts] = [JSON.stringify(left.files()), names().filter((path) => /\.(?:old|gone)$/u.test(path))];
     const writer = new VaultWriter(left, DEVICE);
     const found = await writer.look();
-    const result = found && (await writer.recover(found.recovery ?? CLEAN, copying({}), true));
-    if (!result || result.kind === "refused") {
+    if (!found) {
+      // With nothing to put back there is no question, and all files are of one kind.
+      noWork(left);
+      expect({ seed, dropped, files: left.files() }).toEqual({ seed, dropped, files: isComplete ? after : before });
+      count(`${mode}: no question`);
+      continue;
+    }
+    const result = await writer.recover(found.recovery ?? CLEAN, copying({}), true);
+    if (result.kind === "refused") {
       // Nothing changed, and each old text is still in the folder.
       expect({ seed, files: JSON.stringify(left.files()), texts: names().filter((path) => /\.(?:old|gone)$/u.test(path)) }).toEqual({
         seed,
         files: shown,
         texts,
       });
-      if (!result) expect({ seed, dropped, texts }).toEqual({ seed, dropped, texts: [] });
       count(`${mode}: refused`);
       continue;
     }
@@ -256,7 +281,7 @@ test("random losses, merged folders, late calls, and second writers delete no te
   for (const kind of [
     "lost: recovered",
     "lost: refused",
-    "lost: written",
+    "lost: no question",
     "merged: refused",
     "late: written",
     "late: refused",
