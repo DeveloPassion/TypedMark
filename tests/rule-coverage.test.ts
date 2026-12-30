@@ -8,7 +8,7 @@ const golden = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/fix
 /** Rules that the validator or a query can report and that no golden vector can show, or shows yet. */
 const NOT_SHOWN: Record<string, string[]> = {
   "the fixture gate of the specification rejects the artifact, so its shape is tested there": [
-    ...["CM-1", "CM-146", "CM-150", "CM-152", "CM-153", "CM-242", "CM-243", "CM-279", "CM-410", "CM-413", "CM-496", "CM-499"],
+    ...["CM-1", "CM-146", "CM-150", "CM-152", "CM-153", "CM-242", "CM-243", "CM-279", "CM-410", "CM-496", "CM-499"],
     ...["CM-534", "CM-537", "CM-538", "EXT-2", "EXT-4", "EXT-6", "FND-5", "FND-76", "NTS-4", "QRY-2", "RHT-67"],
     ...["SCE-95", "SCE-96", "SCE-97", "SCE-98", "SCE-101", "SCE-102"],
     ...["TRN-3", "TRN-4", "TRN-5", "TRN-6", "TRN-9"],
@@ -17,7 +17,6 @@ const NOT_SHOWN: Record<string, string[]> = {
   "it needs a collection that changes during the read": ["CM-305"],
   "the specification has no vector for it yet": ["CM-32"],
   "it needs two names that some file systems cannot keep apart": ["CM-24", "CM-622"],
-  "the text gives no outcome for an integer that has no binary64 value": ["RHT-117"],
 };
 
 /** The rule identifiers in the modules that validation and queries load. Comments do not count. */

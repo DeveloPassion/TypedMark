@@ -15,7 +15,7 @@ import {
 } from "./query-engine";
 import { equalFieldValues, validateFieldValue, type FieldDefinition } from "./field-values";
 import type { SchemaRegistry } from "./schema-registry";
-import { isBestEffortVersion, isImplementedLine, isImplementedVersion, isSpecificationVersion } from "./specification-lines";
+import { followsLine05, isBestEffortVersion, isImplementedLine, isImplementedVersion, isSpecificationVersion } from "./specification-lines";
 import type { ValidationResult } from "./types";
 import { ORDERED_TYPES } from "./automation-rules";
 
@@ -253,6 +253,13 @@ export function validateViews(files: CollectionFiles, metadata: string, model: C
         if (!contract.columns.has(field.column)) fail("CM-425", `Unknown presented column ${field.column}`);
         if (presented.has(field.column)) fail("CM-426", `Presented column ${field.column} is duplicated`);
         presented.add(field.column);
+        if (field.writable === undefined) continue;
+        // One JSON Schema serves each line, so the key of a newer line is looked at here.
+        if (!followsLine05(artifact.data.specification_version))
+          fail("CM-413", `The key writable of the presented column ${field.column} needs specification line 0.5 or later`);
+        const column = query?.select.find((candidate) => candidate.as === field.column);
+        if (field.writable && !(column?.kind === "item" && ["status", "checked"].includes(column.property)))
+          fail("CM-626", `The presented column ${field.column} cannot be writable: only the status and checked of an item can`);
       }
       // Moves write stored top-level fields that set_field could target (CM-576, CM-579, CM-593, CM-605, MN-163, MN-164).
       const projected = (alias: string) => query?.select.find((column) => column.as === alias);
@@ -264,7 +271,7 @@ export function validateViews(files: CollectionFiles, metadata: string, model: C
           return !!definition && definition.immutable !== true && !Object.hasOwn(definition, "computed") && !Object.hasOwn(definition, "const_value");
         });
       };
-      // Item rows are read-only, so no presentation over them moves rows (ITM-18).
+      // Of an item row only the status can change, in its own column. So no presentation over them moves rows (ITM-18).
       if (query?.rows === "items" && ["board", "tree", "calendar", "timeline"].some((layout) => artifact.data.presentation[layout]?.writable === true))
         fail("ITM-18", "A presentation over item rows cannot be writable");
       if (artifact.data.presentation.layout === "board") {

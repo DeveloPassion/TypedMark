@@ -32,10 +32,11 @@ export class ViewPresentationError extends InputError {
   }
 }
 
-/** One presented row: its note, its item line for item rows, and its presented values. */
+/** One presented row: its note and its presented values. A row of an item has its line and the digest of its note as it was read, so `planItemStatus` can find the item again. */
 export interface PresentedRow {
   path: string;
   line?: number;
+  digest?: string;
   values: Row;
 }
 export interface PresentedTreeNode extends PresentedRow {
@@ -56,7 +57,8 @@ export interface Presentation {
   layout: string;
   /** The collection timezone that calendar days and timeline spans use. */
   timezone: string;
-  fields: Array<{ column: string; label: string }>;
+  /** With `writable`, a person can change the value of an item through the view: its status, or whether it is checked (CM-626). */
+  fields: Array<{ column: string; label: string; writable?: "status" | "checked" }>;
   /** Calendar backlogs in the requested language; without one, the column names them. */
   backlog_labels?: Record<string, string>;
   rows?: PresentedRow[];
@@ -200,11 +202,19 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
   const presentation = data.presentation as Data;
   const timezone = model.config.timezone ?? "UTC";
   // Display names are labels, or the column alias (CM-417, CM-427).
-  const fields = (presentation.fields as Data[]).map((field) => ({ column: field.column as string, label: shown((field.label as string) ?? field.column) }));
+  const fields = (presentation.fields as Data[]).map((field) => {
+    const column = field.writable === true ? query.select.find(({ as }) => as === field.column) : undefined;
+    return {
+      column: field.column as string,
+      label: shown((field.label as string) ?? field.column),
+      ...(column?.kind === "item" ? { writable: column.property as "status" | "checked" } : {}),
+    };
+  });
+  const digests = new Map(evaluation.lines ? model.documents.map((document) => [document.path, document.digest]) : []);
   const presented = (values: Row): Row => Object.fromEntries(fields.map(({ column }) => [column, values[column] ?? null]));
   const rows: PresentedRow[] = evaluation.result.rows.map((values, index) => ({
     path: evaluation.paths[index]!,
-    ...(evaluation.lines ? { line: evaluation.lines[index] } : {}),
+    ...(evaluation.lines ? { line: evaluation.lines[index], digest: digests.get(evaluation.paths[index]!) } : {}),
     values: presented(values),
   }));
   const untyped = untypedNotes(model, query.note_types);
