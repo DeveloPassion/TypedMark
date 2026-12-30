@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cp, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -12,7 +12,7 @@ const goldenDirectory = join(specificationRoot, "schema", "fixtures", "golden");
 
 test("advertises the exact contracts the adapter evaluates", () => {
   expect(getCapabilities()).toEqual({
-    core: { "0.1": "0.1.2", "0.2": "0.2.0", "0.3": "0.3.0", "0.4": "0.4.0" },
+    core: { "0.1": "0.1.2", "0.2": "0.2.0", "0.3": "0.3.0", "0.4": "0.4.0", "0.5": "0.5.0" },
     extensions: {
       "typedmark:template-tracking": "0.1.0",
       "typedmark:authoring": "0.1.0",
@@ -168,7 +168,7 @@ test("expected reports cannot select the actual report edition", async () => {
     expected.specification_version = "0.1.1";
     writeFileSync(expectedPath, JSON.stringify(expected));
     const result = await runConformanceVector({ vectorDirectory, schemaDirectory });
-    expect(result.actual.specification_version).toBe("0.4.0");
+    expect(result.actual.specification_version).toBe("0.5.0");
     expect(result.differences.length).toBeGreaterThan(0);
     expect(result.collectionChanged).toBe(false);
   } finally {
@@ -233,3 +233,31 @@ async function listFiles(root: string): Promise<string[]> {
   await visit(root);
   return result.sort();
 }
+
+test("a writer case that gives another collection is a difference, and so is one that is not refused", async () => {
+  const root = mkdtempSync(join(tmpdir(), "typedmark-write-case-"));
+  try {
+    const vector = join(root, "vector");
+    cpSync(join(goldenDirectory, "task-item-status-valid"), vector, { recursive: true });
+    const run = async (change: Record<string, unknown>) => {
+      const [first] = JSON.parse(readFileSync(join(goldenDirectory, "task-item-status-valid", "write-cases.json"), "utf8"));
+      writeFileSync(join(vector, "write-cases.json"), JSON.stringify([{ ...first, ...change }]));
+      return await runConformanceVector({ vectorDirectory: vector, schemaDirectory });
+    };
+    const good = await run({});
+    expect([good.differences, good.writeResults.map(({ status }) => status), good.collectionChanged]).toEqual([[], ["passed"], false]);
+    const nothing = await run({ expected_files: {} });
+    expect(nothing.differences).toHaveLength(2);
+    expect(nothing.writeResults[0]).toMatchObject({
+      status: "failed",
+      differences: [expect.stringContaining("Daily/Monday.md: expected "), expect.stringContaining("Pages/Open items.md: expected ")],
+    });
+    const refused = await run({ expected_files: undefined, expected_refusal: "ITM-22" });
+    expect(refused.writeResults[0]!.differences.at(-1)).toBe("Expected a refusal with ITM-22");
+    expect(
+      (await run({ operation: { ...good, kind: "set_item", path: "Daily/Monday.md", line: 1, checked: true } }).catch((error) => error)).message,
+    ).toStartWith("Invalid writer cases: ");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

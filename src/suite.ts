@@ -5,6 +5,7 @@ import { getCapabilities, runConformanceVector } from "./adapter";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
 import { readVectorContext, selectVectorCapabilities } from "./vector-context";
 import type { QueryCaseResult } from "./query-vectors";
+import type { WriteCaseResult } from "./writer-vectors";
 import type { AdapterCapabilities, ExtensionMap, ValidationReport } from "./types";
 
 export interface RunSuiteInput {
@@ -27,6 +28,7 @@ export interface ConformanceEvidence {
   capabilities: AdapterCapabilities;
   summary: { discovered: number; executed: number; passed: number; failed: number; skipped: number; changed: number };
   query_summary: { executed: number; passed: number; failed: number; skipped: number };
+  write_summary: { executed: number; passed: number; failed: number };
   vectors: Array<{
     name: string;
     status: "passed" | "failed" | "not_run_unsupported" | "not_run_precondition";
@@ -38,6 +40,7 @@ export interface ConformanceEvidence {
     requested_extensions?: ExtensionMap;
     actual_report?: ValidationReport;
     query_results?: QueryCaseResult[];
+    write_results?: WriteCaseResult[];
   }>;
 }
 
@@ -91,9 +94,11 @@ export async function runConformanceSuite(input: RunSuiteInput): Promise<Conform
       actual_report: result.actual,
       requested_extensions: result.requestedExtensions,
       ...(result.queryResults.length ? { query_results: result.queryResults } : {}),
+      ...(result.writeResults.length ? { write_results: result.writeResults } : {}),
     });
   }
   const queries = vectors.flatMap((vector) => ("query_results" in vector ? (vector.query_results ?? []) : []));
+  const writes = vectors.flatMap((vector) => ("write_results" in vector ? (vector.write_results ?? []) : []));
   return {
     specification_revision: input.specificationRevision,
     ...(input.referenceEdition === undefined ? {} : { reference_edition: input.referenceEdition }),
@@ -115,6 +120,11 @@ export async function runConformanceSuite(input: RunSuiteInput): Promise<Conform
       passed: queries.filter(({ status }) => status === "passed").length,
       failed: queries.filter(({ status }) => status === "failed").length,
       skipped: queries.filter(({ status }) => status === "not_run_precondition").length,
+    },
+    write_summary: {
+      executed: writes.length,
+      passed: writes.filter(({ status }) => status === "passed").length,
+      failed: writes.filter(({ status }) => status === "failed").length,
     },
   };
 }

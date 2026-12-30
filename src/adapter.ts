@@ -12,6 +12,7 @@ import { FrontmatterError, parseMarkdown } from "./frontmatter";
 import { readJson } from "./utf8";
 import { readVectorContext, selectVectorCapabilities } from "./vector-context";
 import { runQueryCases, type QueryCaseResult } from "./query-vectors";
+import { runWriteCases, type WriteCaseResult } from "./writer-vectors";
 import { QUERY_VERSION } from "./query";
 import { EFFECTIVE_SCHEMA_VERSION } from "./effective-schema";
 import type { AdapterCapabilities, ExtensionMap, ValidationReport } from "./types";
@@ -31,6 +32,7 @@ export interface VectorRunResult {
   collectionChanged: boolean;
   requestedExtensions: ExtensionMap;
   queryResults: QueryCaseResult[];
+  writeResults: WriteCaseResult[];
 }
 
 export function getCapabilities(): AdapterCapabilities {
@@ -88,7 +90,8 @@ export async function runConformanceVector(input: RunVectorInput): Promise<Vecto
       reportErrors.length > 0
         ? [`Actual report violates validation-report.schema.json: ${reportErrors.map((error) => `${error.instancePath} ${error.message}`).join("; ")}`]
         : compareValidationReports(expected, actual);
-    for (const query of queryResults) for (const difference of query.differences) differences.push(`${query.name}: ${difference}`);
+    const writeResults = await runWriteCases(input.vectorDirectory, input.schemaDirectory, registry);
+    for (const { name, differences: found } of [...queryResults, ...writeResults]) differences.push(...found.map((difference) => `${name}: ${difference}`));
     return {
       actual,
       expected,
@@ -96,6 +99,7 @@ export async function runConformanceVector(input: RunVectorInput): Promise<Vecto
       collectionChanged: JSON.stringify(before) !== JSON.stringify(after),
       requestedExtensions: selection.supportedExtensions,
       queryResults,
+      writeResults,
     };
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true });
