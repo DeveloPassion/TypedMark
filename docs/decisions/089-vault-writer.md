@@ -116,7 +116,7 @@ The comparison takes 543 of them: one for each note and each folder. With `seen`
 - `tests/vault-sync.test.ts` has one case for each point that the reviews found.
 - `tests/folder-recovery.test.ts` stops the writer at each call on a real disk, and the command recovers. It also ends a command in the middle of a text. An app leaves the write of a command alone, and a command the one of a phone.
 - `tests/planners-on-files.test.ts` writes each plan into a vault and into a folder, and compares the files.
-- 51 parts of the writer were taken out, one at a time, such as a mark, a comparison, and the last look. A test failed for 49 of them. The other two are second guards for two writers at one moment, and the first guards are enough.
+- 74 parts of the writer were taken out, one at a time, such as a mark, a comparison, and the last look. A test failed for 73 of them. The other one is a second guard for two recoveries at one moment, and the first guard is enough.
 
 Sources: [Edits and Renames](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/edits-and-renames.md),
 [Collection Model](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/collection-model.md),

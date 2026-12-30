@@ -879,6 +879,12 @@ test("a write that waits for an answer can be kept after a new start", async () 
   expect(await writer.keep()).toEqual({ kind: "written" });
   expect(kept.files()).toEqual({ ...AFTER, "z.md": "a new note at ten" });
   noWork(kept);
+  // The question stays also when somebody put the old text back, so that there is nothing to do.
+  const same = new Vault(OLD);
+  same.before = (_, name, path) => void (name === "read" && path === "a.md" && same.get("a.md") === "2" && same.put("a.md", OLD["a.md"]!));
+  expect(await written(same, { edit: { "a.md": "2" } }).result).toMatchObject({ kind: "changed" });
+  expect(await new VaultWriter(same, DEVICE).look()).toMatchObject({ waits: true });
+  expect(await new VaultWriter(same, DEVICE).keep()).toEqual({ kind: "written" });
   // Or it goes back, and after the first step of that, nothing can be kept.
   const back = await waiting();
   const other = new VaultWriter(back, DEVICE);
@@ -912,7 +918,7 @@ test("a look during a write of another window gives no false reason", async () =
       const { kind } = await written(vault, WISH).result;
       const found = JSON.stringify(await second);
       expect({ at, turns, found }).not.toMatchObject({
-        found: expect.stringMatching(/yourself|two writes|cannot be read|which device writes|"(?:lost|missing)":\["/u),
+        found: expect.stringMatching(/yourself|two writes|cannot be read|which device writes|changes at this moment|"(?:lost|missing)":\["/u),
       });
       if (await new VaultWriter(vault, DEVICE).look()) await recovered(vault);
       const files = vault.files();
@@ -940,4 +946,30 @@ test("no step begins after somebody else has the lock", async () => {
     expect(calls).not.toContain(`${call} ${path}`);
     expect(vault.files()).toEqual(then);
   }
+});
+
+test("the journal stays while another file of the write is beside it", async () => {
+  const vault = new Vault(OLD);
+  held(vault);
+  const remove = vault.remove.bind(vault);
+  const removed: string[] = [];
+  vault.remove = async (path) => {
+    if (plain(path) === `${WORK}/2.old`) throw new Error("EBUSY: resource busy or locked");
+    removed.push(path);
+    return remove(path);
+  };
+  expect(await written(vault, WISH).result).toEqual({ kind: "written" });
+  expect(removed).not.toContain(`${WORK}/complete`);
+  expect(inWork(vault).sort()).toEqual(["2.old", "complete", "done", "writer"]);
+});
+
+test("a lock that goes between two calls of a look is the one of a write that ended", async () => {
+  const vault = await stopped("create", "z.md");
+  vault.before = (_, name, path) => void (name === "read" && path === `${WORK}/writer` && vault.drop(WORK));
+  expect(await new VaultWriter(vault, DEVICE).look()).toBeUndefined();
+  // A list that stays behind the disk gives no false reason either.
+  const late = await stopped("create", "z.md");
+  const read = late.read.bind(late);
+  late.read = async (path) => (path === `${WORK}/writer` ? undefined : read(path));
+  expect((await new VaultWriter(late, DEVICE).look())!.reason.message).toContain("changes at this moment, because another write or recovery runs; try again");
 });
