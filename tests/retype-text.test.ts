@@ -147,6 +147,12 @@ test("fields change their names in place, also when they change places (RT-2)", 
   );
 });
 
+test("the preservation block has the fields in the order of the note (RT-15)", () => {
+  const text = "---\nnote_type: one\nrank: 1\na: 2\nseen: null\n---\n";
+  expect(retyped(text, "free", { map: { a: "nowhere" } })).toEndWith("  fields:\n    a: 2\n    seen: null\n```\n");
+  expect(retyped(text, "two", { map: { a: "nowhere" }, values: { tags: ["kind/two"] } })).toEndWith("  fields:\n    rank: 1\n    a: 2\n```\n");
+});
+
 test("two values for one field stop the plan, because one of them would be lost (RT-2)", () => {
   const text = "---\nnote_type: one\na: 1\nb: 2\n---\n";
   expect(refused(text, "free", { map: { b: "a" } })).toEqual([{ rule: "RT-2", message: "b and a cannot both become a" }]);

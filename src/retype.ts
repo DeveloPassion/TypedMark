@@ -363,7 +363,9 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
 
   // Preservation block (RT-13..RT-18).
   const entry: PreservedEntry = { from: note.noteType };
-  if (Object.keys(preservedFields).length) entry.fields = { ...preservedFields };
+  // In the order of the note, also when the caller named some fields.
+  const gone = Object.keys(note.stored).filter((name) => Object.hasOwn(preservedFields, name));
+  if (gone.length) entry.fields = Object.fromEntries(gone.map((name) => [name, preservedFields[name]]));
   if (sections.length) entry.sections = sections;
   const remaining = entries.filter((existing) => Object.keys(existing.fields ?? {}).length || (existing.sections ?? []).length);
   if (entry.fields || entry.sections) remaining.push(entry);

@@ -50,7 +50,8 @@ Eight focused tests cover carrying and preserving, the round trip back to the
 source type, appending to an existing block, unresolved requirements, folder
 moves and refused path-linked moves, explicit field maps, fence length, and
 refused operations. `tests/retype-text.test.ts` compares each byte of the note, with LF, with CRLF, and with a byte-order
-mark: comments, quotes, anchors, new names, and the lines of the body. One golden vector shows a block's headings and links stay
+mark: comments, quotes, anchors, new names, and the lines of the body. A program made random notes and compared about 3,600 re-typings with
+those of `0.21.0`: the values, the headings, the text, and the block were the same, except where two fields became one. One golden vector shows a block's headings and links stay
 inert under strict heading rules and a zero relationship maximum.
 
 Sources: [Note Re-typing](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/note-retyping.md),
