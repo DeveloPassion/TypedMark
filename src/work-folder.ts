@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { DONE, elsewhere, INTERRUPTED, isWork, MOVED_ON, WORK, WRITER } from "./paths";
+import { DONE, elsewhere, INTERRUPTED, isWork, MOVED_ON, STEP_FILE, WORK, WRITER } from "./paths";
 import { InputError, messageOf } from "./errors";
 
 /** Longer than any process needs to write its name. */
@@ -16,8 +16,10 @@ interface Owner {
   platform?: string;
   /** The device of an app that writes in a vault. A phone names no process. */
   device?: string;
+  /** The file with this name. */
+  file?: string;
 }
-const token = () => `${process.pid}-${randomUUID().slice(0, 8)}`;
+export const token = () => `${process.pid}-${randomUUID().slice(0, 8)}`;
 const identity = (more = {}) => JSON.stringify({ pid: process.pid, host: hostname(), platform: process.platform, ...more });
 const isOwn = (owner: Owner) => owner.pid === process.pid && owner.host === hostname() && !isUnseen(owner);
 
@@ -46,7 +48,7 @@ function namedIn(work: string, name: string): Owner | undefined {
   }
   try {
     const { pid, host, platform, device, done } = JSON.parse(text) as Omit<Owner, "text"> & { done?: boolean };
-    return done ? { text } : { text, pid, host, platform, device };
+    return done ? { text } : { text, pid, host, platform, device, file: name };
   } catch {
     return { text };
   }
@@ -91,11 +93,11 @@ export function interruption(collectionRoot: string): string | undefined {
   const owner = holder(join(collectionRoot, WORK));
   if (!owner) return undefined;
   if (owner === "nobody") return INTERRUPTED;
-  if (isElsewhere(owner)) return elsewhere(owner.device!);
+  if (isElsewhere(owner)) return elsewhere(owner.device!, owner.file);
   if (isUnseen(owner))
-    return `Another write started in process ${owner.pid} of ${owner.platform}, and this system cannot see whether it still runs; wait for it. If it stopped, recover there, or remove ${WORK}/${WRITER} and recover`;
+    return `Another write started in process ${owner.pid} of ${owner.platform}, and this system cannot see whether it still runs; wait for it. If it stopped, recover there, or remove ${WORK}/${owner.file} and recover`;
   return isAlive(owner)
-    ? `Another write is running in process ${owner.pid}; wait for it. If that process is something else, remove ${WORK}/${WRITER} and recover`
+    ? `Another write is running in process ${owner.pid}; wait for it. If that process is something else, remove ${WORK}/${owner.file} and recover`
     : INTERRUPTED;
 }
 
@@ -182,7 +184,8 @@ function sweep(collectionRoot: string): void {
     for (const name of readdirSync(collectionRoot)) {
       if (name === WORK || !isWork(name)) continue;
       const folder = join(collectionRoot, name);
-      if (existsSync(join(folder, "journal.json"))) continue;
+      // What an app left there can be the only copy of a note.
+      if (readdirSync(folder).some((file) => file === "journal.json" || STEP_FILE.test(file))) continue;
       const owner = namedIn(folder, WRITER);
       const seen = owner?.pid !== undefined && owner.host === hostname() && !isUnseen(owner);
       if (seen ? !isAlive(owner) : Date.now() - statSync(folder).mtimeMs > OLD) remove(folder);

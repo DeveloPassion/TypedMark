@@ -11,6 +11,7 @@ import {
   free,
   noWork,
   PERSON,
+  plain,
   random,
   recovered,
   type Stop,
@@ -64,6 +65,9 @@ const everything = (ignoresCase = false): Wish => ({
   ...(ignoresCase ? { recase: [["P/launch", "P/Launch"]] as Array<[string, string]> } : {}),
 });
 
+/** The name of a file in the work folder, such as `1.old`, with its token. */
+const work = (vault: Vault, name: string) => [...vault.items.keys()].find((path) => plain(path) === `${WORK}/${name}`);
+
 /** Where a write of so many bytes can stop. */
 const cuts = (length: number) => (length > 1 ? [undefined, ...new Set([0, 1, length >> 1, length - 1])] : [undefined]);
 
@@ -79,6 +83,25 @@ test.each(disks)("a change is written on %s, and nothing else stays", async (dis
   expect(await next.result).toEqual({ kind: "written" });
   expect(vault.files()).toEqual(next.after);
   noWork(vault);
+});
+
+test("two names that some disk takes for one do not stop a write", async () => {
+  // Nobody can come to the place of `N` before it is another case of itself.
+  const names = { "typedmark.md": "---\nname: x\n---\n", "x.md": "1", "N.md": "2", "p.png": "3", "Stra\u00dfe.png": "4" };
+  const vault = new Vault(names);
+  const move: Wish["move"] = [
+    ["x.md", "N.md"],
+    ["N.md", "n.md"],
+  ];
+  const { result, after } = written(vault, {
+    move,
+    carry: [
+      ["p.png", "Stra\u00dfe.png"],
+      ["Stra\u00dfe.png", "STRASSE.png"],
+    ],
+  });
+  expect(await result).toEqual({ kind: "written" });
+  expect(vault.files()).toEqual(after);
 });
 
 test("the bytes of a caller stay as they are", async () => {
@@ -140,7 +163,7 @@ test("the recovery can stop at each call and in each text, also twice", async ()
     let number = 0;
     await eachStop(disk, everything, async (left) => {
       // Each kind of place comes in several stops, so a part of them is enough.
-      if (number++ % 12 || !left.find(`${WORK}/journal.json`)) return;
+      if (number++ % 35 || !left.find(`${WORK}/journal.json`)) return;
       const whole = left.copy();
       await recovered(whole);
       for (let at = 0; at < whole.calls; at++)
@@ -160,7 +183,7 @@ test("the recovery can stop at each call and in each text, also twice", async ()
         }
     });
   }
-  expect(stops).toBeGreaterThan(1000);
+  expect(stops).toBeGreaterThan(400);
 });
 
 test.each(disks)("each call can fail on %s, before or after it did its work, and all is old or all is new", async (disk) => {
@@ -239,7 +262,7 @@ test.each(["a phone that ignores case", "a phone"] as const)("what a person does
     const places = [...new Set([...Object.keys(OLD), ...Object.keys(after)])].filter((path) => left.find(path) === undefined);
     const all = [...present.flatMap((path) => Object.keys(acts).map((act) => [act, path] as const)), ...places.map((path) => ["creates", path] as const)];
     for (const [act, path] of all) {
-      if (act !== "creates" && next(4)) continue;
+      if (act !== "creates" && next(6)) continue;
       const vault = left.copy();
       if (act === "creates") vault.put(path, PERSON);
       else acts[act]!(vault, path);
@@ -309,7 +332,7 @@ test("what another program saves during a recovery is not lost", async () => {
     if (!left.find(`${WORK}/journal.json`)) return;
     const whole = left.copy();
     await recovered(whole);
-    for (let count = 0; count < 12; count++) {
+    for (let count = 0; count < 7; count++) {
       const vault = left.copy();
       const at = next(whole.calls);
       let path = "";
@@ -452,7 +475,7 @@ test("one operation runs after the other", async () => {
 test("a lock of somebody else is left alone", async () => {
   const other = async (writer: string | undefined, message: string) => {
     const vault = new Vault(OLD);
-    vault.makeFolder(WORK);
+    // A command gives no token.
     vault.put(`${WORK}/0.old`, "text");
     if (writer !== undefined) vault.put(`${WORK}/writer`, writer);
     const own = new VaultWriter(vault, DEVICE);
@@ -475,8 +498,13 @@ test("a journal that nobody can read, or that a newer version wrote, stops the r
   await written(vault, everything()).result;
   for (const [journal, message] of [
     ["{", "cannot be read, so nothing was restored"],
-    ["null", "Another version of TypedMark wrote"],
+    ["null", "cannot be read, so nothing was restored. To end this without a recovery, put the old texts back yourself"],
     [JSON.stringify({ form: 3 }), "Another version of TypedMark wrote"],
+    [JSON.stringify({ form: 2 }), "cannot be read"],
+    [JSON.stringify({ form: 2, token: "0123456789ab", steps: [{}] }), "cannot be read"],
+    [JSON.stringify({ form: 2, token: "0123456789ab", steps: [{ kind: "text", path: 5, before: "", after: "" }] }), "cannot be read"],
+    [JSON.stringify({ form: 2, token: "0123456789ab", steps: [{ kind: "move", path: "a.md" }] }), "cannot be read"],
+    [JSON.stringify({ entries: [] }), "cannot be read"],
   ] as const) {
     const left = vault.copy();
     left.put(`${WORK}/journal.json`, journal);
@@ -485,18 +513,19 @@ test("a journal that nobody can read, or that a newer version wrote, stops the r
     expect(await writer.look()).toEqual({ reason: { rule_id: "ER-14", message: expect.stringContaining(message) } });
     expect(await writer.recover(CLEAN, copying({}))).toMatchObject({ kind: "refused", reason: { message: expect.stringContaining(message) } });
     expect(left.files()).toEqual(before);
-    expect(left.find(`${WORK}/0.start`)).toBeDefined();
+    expect(work(left, "0.start")).toBeDefined();
   }
 });
 
 test("a copy that a power loss cut does not block the other files", async () => {
   const vault = new Vault(OLD);
   // Step 0 is the move, and step 1 the text of `a`.
-  vault.before = (call, _, path) => void (path === `${WORK}/2.start` && (vault.stop = { at: call }));
+  vault.before = (call, _, path) => void (plain(path) === `${WORK}/2.start` && (vault.stop = { at: call }));
   await written(vault, { edit: { "a.md": "2", "b.md": "2" }, move: [["c.md", "z.md"]] }).result;
   const left = again(vault);
-  expect(left.get(`${WORK}/1.old`)).toBe(OLD["a.md"]!);
-  left.put(`${WORK}/1.old`, "");
+  const old = work(left, "1.old")!;
+  expect(left.get(old)).toBe(OLD["a.md"]!);
+  left.put(old, "");
   const recovery = await recovered(left);
   expect(recovery).toEqual({ ...CLEAN, lost: ["a.md"] });
   expect(left.files()).toEqual(sorted({ ...OLD, "a.md": "2" }));

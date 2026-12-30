@@ -8,10 +8,10 @@ import { digest } from "../src/digest";
 import { diskFiles } from "../src/disk-files";
 import { recoverFolder, vaultOnDisk } from "../src/folder-recovery";
 import { writeFiles } from "../src/journal";
-import { WORK } from "../src/paths";
+import { WORK, WRITER } from "../src/paths";
 import { type Device, VaultWriter } from "../src/vault-write";
 import { interruption } from "../src/work-folder";
-import { bytes, CLEAN, copying, DEVICE, type Stop, sorted, stopping, text, type Wish, wished } from "./vault-fixture";
+import { bytes, CLEAN, copying, DEVICE, plain, type Stop, sorted, stopping, text, type Wish, wished } from "./vault-fixture";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -55,8 +55,15 @@ async function write(root: string, stop?: Stop, device = DESK) {
   const result = await new VaultWriter(files, device).write(change, collectionState(diskFiles(root)));
   return { result, after, written };
 }
-/** An app on this machine that stopped before the journal is complete, in the middle of the change, or later. */
+const stops = new Map<string, Record<string, string>>();
+const begun = (root: string) => state(root)["New/new.md"] !== undefined;
+/** An app that stopped as soon as the folder is so. The same stop is looked for once. */
 async function interrupted(reached: (root: string) => boolean, device = DESK): Promise<string> {
+  const key = `${String(reached)} ${JSON.stringify(device)}`;
+  if (!stops.has(key)) stops.set(key, state(await stoppedWhen(reached, device)));
+  return folder(stops.get(key)!);
+}
+async function stoppedWhen(reached: (root: string) => boolean, device: Device): Promise<string> {
   for (let at = 0; ; at++) {
     const root = folder(OLD);
     const { written } = await write(root, { at }, device);
@@ -79,7 +86,7 @@ test("the command recovers what an app left at each stop", async () => {
         expect(interruption(root)).toContain("--recover");
         const { half, ...recovery } = await recoverFolder(root);
         seen.half += half?.length ?? 0;
-        expect(recovery).toMatchObject({ missing: [], lost: [] });
+        expect(recovery).toMatchObject(state(root)["a.md"] === OLD["a.md"] ? { missing: [], lost: [] } : { complete: true });
       }
       const now = state(root);
       const isNew = now["a.md"] !== OLD["a.md"];
@@ -90,10 +97,10 @@ test("the command recovers what an app left at each stop", async () => {
   expect(seen.old).toBeGreaterThan(50);
   expect(seen.new).toBeGreaterThan(5);
   expect(seen.half).toBe(2);
-});
+}, 60_000);
 
 test("the command stops before an edit, and goes on when it is out of the way", async () => {
-  const root = await interrupted((root) => state(root)["New/new.md"] !== undefined);
+  const root = await interrupted(begun);
   put(root, "a.md", "mine");
   put(root, "b.md.txt", "mine too");
   await expect(recoverFolder(root)).rejects.toThrow("These files changed after the interrupted write: a.md. Move each one out");
@@ -114,7 +121,7 @@ test("the command finds a name that the disk keeps in another form", async () =>
 });
 
 test("a command does not take the lock of another device, or of an app that runs", async () => {
-  const started = (root: string) => fs.existsSync(join(root, WORK, "2.start"));
+  const started = (root: string) => fs.existsSync(join(root, WORK)) && fs.readdirSync(join(root, WORK)).some((name) => plain(name) === "2.start");
   const phone = await interrupted(started, DEVICE);
   const before = state(phone);
   expect(interruption(phone)).toStartWith("Another device writes: Pixel; wait for it. If it stopped, recover there.");
@@ -132,7 +139,7 @@ test("a command does not take the lock of another device, or of an app that runs
   expect(interruption(other)).toContain("Another device writes: Desk");
 
   const running = { ...DESK, process: { ...DESK.process!, pid: process.ppid } };
-  const busy = await interrupted((root) => state(root)["New/new.md"] !== undefined, running);
+  const busy = await interrupted(begun, running);
   expect(interruption(busy)).toContain(`Another write is running in process ${process.ppid}`);
   await expect(recoverFolder(busy)).rejects.toThrow("Another write is running");
   // The app gives up and still runs.
@@ -183,6 +190,138 @@ test("update --recover prints what it did", async () => {
   await write(root, { at, cut: 2 });
   expect(run(root)).toEqual({ exitCode: 0, answer: { recovered: true, half: ["New/new.md"] } });
   expect(state(root)).toEqual(sorted(OLD));
+  // All was written, so nothing goes back.
+  const whole = await interrupted((root) => fs.existsSync(join(root, WORK, "complete")));
+  const now = state(whole);
+  expect(run(whole)).toEqual({ exitCode: 0, answer: { recovered: false, complete: true } });
+  expect(now).toMatchObject(state(whole));
+  expect(state(whole)["a.md"]).toBe(WISH.edit!["a.md"]!);
   const phone = await interrupted((root) => fs.existsSync(join(root, WORK, "journal.json")), DEVICE);
   expect(run(phone)).toEqual({ exitCode: 1, answer: { message: expect.stringContaining("Another device writes: Pixel") } });
+});
+
+test("a folder of an app without its journal, or with one that is no journal, stays as it is", async () => {
+  const root = await interrupted(begun);
+  const journal = join(root, WORK, "journal.json");
+  const text = fs.readFileSync(journal, "utf8");
+  const [before, held] = [state(root), fs.readFileSync(join(root, WORK, WRITER), "utf8")];
+  const refused = async (message: string) => {
+    const files = state(root);
+    await expect(recoverFolder(root)).rejects.toThrow(message);
+    expect(state(root)).toEqual(files);
+    // The app has the lock still, so it can recover too.
+    expect(fs.readFileSync(join(root, WORK, WRITER), "utf8")).toBe(held);
+  };
+  fs.rmSync(journal);
+  await refused("has no journal, so nothing was restored");
+  for (const wrong of ["", "null", "[]", '{"form":2}', '{"form":2,"token":"000000000000","steps":[null]}', text.slice(0, -9)]) {
+    fs.writeFileSync(journal, wrong);
+    await refused("nothing was restored");
+  }
+  fs.writeFileSync(journal, text);
+  expect(state(root)).toEqual(before);
+  await recoverFolder(root);
+  expect(state(root)).toEqual(sorted(OLD));
+});
+
+const noPlace = "is no place in this collection on this system, so nothing was restored";
+/** A path that a sync tool brings, and what it would change. `P` is a link by then. */
+const OUTSIDE = [
+  "../outside.md",
+  "/outside.md",
+  "a//b.md",
+  "./a.md",
+  `${WORK}/writer`,
+  "P/one.png",
+  ...(process.platform === "win32" ? ["a.md:x", "a.md.", "NUL", "P\\one.png"] : []),
+];
+test.each(OUTSIDE)("no recovery follows a journal to %s", async (path) => {
+  const elsewhere = folder({ "one.png": "not yours" });
+  const linked = (root: string) => {
+    if (!path.startsWith("P")) return;
+    fs.renameSync(join(root, "P"), join(root, "Q"));
+    fs.symlinkSync(elsewhere, join(root, "P"), "junction");
+  };
+  const root = await interrupted(begun);
+  const file = join(root, WORK, "journal.json");
+  const journal = JSON.parse(fs.readFileSync(file, "utf8")) as { steps: unknown[] };
+  journal.steps[0] = { kind: "create", path, after: digest(bytes("not yours")) };
+  fs.writeFileSync(file, JSON.stringify(journal));
+  linked(root);
+  const before = state(root);
+  await expect(recoverFolder(root)).rejects.toThrow(noPlace);
+  expect(state(root)).toEqual(before);
+
+  // The journal of a command, with the same path.
+  const entry = { path, old: 0, before: digest(bytes("old")), after: digest(bytes("not yours")) };
+  for (const more of [
+    { entries: [entry], folders: [] },
+    { entries: [], folders: [path] },
+    { entries: [], folders: [], moved: [{ from: "a.md", to: path }] },
+  ]) {
+    const other = folder({
+      ...OLD,
+      [`${WORK}/journal.json`]: JSON.stringify(more),
+      [`${WORK}/0.old`]: "old",
+      [`${WORK}/${WRITER}`]: JSON.stringify(DESK.process),
+    });
+    linked(other);
+    const { [`${WORK}/${WRITER}`]: _, ...then } = state(other);
+    await expect(recoverFolder(other)).rejects.toThrow(noPlace);
+    expect(state(other)).toMatchObject(then);
+  }
+  expect(state(elsewhere)).toEqual({ "one.png": "not yours" });
+});
+
+test("what another program saves while a recovery waits for a file is not overwritten", async () => {
+  const busy = () => Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
+  const root = folder({ "a.md": "old", "b.md": "b" });
+  const files = vaultOnDisk(root);
+  const writes = fs.writeFileSync;
+  const texts = spyOn(fs, "writeFileSync").mockImplementationOnce((...given) => {
+    writes(given[0], "saved");
+    throw busy();
+  });
+  try {
+    expect(await files.replace("a.md", bytes("old"), bytes("new"))).toBe(false);
+  } finally {
+    texts.mockRestore();
+  }
+  const moves = spyOn(fs, "renameSync").mockImplementationOnce((_, to) => {
+    writes(to, "made");
+    throw busy();
+  });
+  try {
+    expect(await files.move("b.md", "c.md")).toBe(false);
+  } finally {
+    moves.mockRestore();
+  }
+  expect(state(root)).toEqual({ "a.md": "saved", "b.md": "b", "c.md": "made" });
+});
+
+test("the lock names the file that says who writes", async () => {
+  const root = await interrupted(begun, DEVICE);
+  // A recovery stopped while it took the lock.
+  fs.renameSync(join(root, WORK, WRITER), join(root, WORK, `${WRITER}-12ab`));
+  expect(interruption(root)).toContain(`remove ${WORK}/${WRITER}-12ab and recover here`);
+  fs.rmSync(join(root, WORK, `${WRITER}-12ab`));
+  await recoverFolder(root);
+  expect(state(root)).toEqual(sorted(OLD));
+});
+
+test("names that only a simple comparison takes for one are two files on this disk", async () => {
+  const old = { ...OLD, "Stra\u00dfe.md": "street", "n.md": "n" };
+  const { change, after } = wished(old, { move: [["n.md", "STRA\u1e9eE.md"]], edit: { "Stra\u00dfe.md": "a road" } });
+  const run = async (stop?: Stop) => {
+    const root = folder(old);
+    const { files, written } = stopping(vaultOnDisk(root), stop);
+    await new VaultWriter(files, DESK).write(change, collectionState(diskFiles(root)));
+    return { root, written };
+  };
+  const { root, written } = await run();
+  expect(state(root)).toEqual(after);
+  const { root: half } = await run({ at: written.lastIndexOf("a road".length) + 1 });
+  expect(state(half)).toMatchObject({ "Stra\u00dfe.md": "a road", "STRA\u1e9eE.md": "n" });
+  await recoverFolder(half);
+  expect(state(half)).toEqual(sorted(old));
 });

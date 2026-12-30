@@ -23,10 +23,22 @@ interface Item {
 const parentOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const under = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+/** A path in the work folder without the token of the write: `1.old`. */
+export const plain = (path: string) => path.replace(/\.[\da-f]{12}(?=\.)/u, "");
+/** How a disk compares names: letter by letter, so `\u00df` and `\u1e9e` are two. Lower case would make them one. */
+export function folded(name: string): string {
+  let own = foldedNames.get(name);
+  if (own === undefined) {
+    own = vaultName(name).replace(/./gsu, (letter) => (letter.toUpperCase().length === letter.length ? letter.toUpperCase() : letter));
+    foldedNames.set(name, own);
+  }
+  return own;
+}
+const foldedNames = new Map<string, string>();
 
 /**
- * A vault as decision 086 describes the one of Obsidian. A file has its name on the disk, and the app shows it in
- * NFC with normal spaces. A rename refuses a target that is there, and on a phone also the file itself in another case. A
+ * A vault as decision 086 describes the one of Obsidian. A file has its name on the disk, and a new name is in NFC with normal
+ * spaces. A phone shows each name in that form and finds it. A desktop lists the name on the disk, and finds only that one. A rename refuses a target that is there, and on a phone also the file itself in another case. A
  * text is written in place. The call for a folder takes everything in it on a phone, and always fails on a desktop.
  */
 export class Vault implements VaultFiles {
@@ -39,8 +51,10 @@ export class Vault implements VaultFiles {
   /** Folders with something in them that the writer asked to remove. Nothing may depend on what a phone does then. */
   readonly wrong: string[] = [];
   stop: Stop | undefined;
-  /** One call fails, before or after it did its work. */
-  failure: { at: number; done: boolean } | undefined;
+  /** One call fails, before or after it did its work, or so many calls `late`. A `silent` one says no after its work. */
+  failure: { at: number; done?: boolean; late?: number; silent?: boolean } | undefined;
+  /** The work of a call that failed, and the call before which it comes. */
+  #late: { at: number; work: () => unknown } | undefined;
   /** Runs before a call. */
   before: ((call: number, name: string, path: string) => void) | undefined;
   #clock = 1;
@@ -103,20 +117,38 @@ export class Vault implements VaultFiles {
     return other;
   }
 
-  /** The name on the disk of what a path finds. */
-  find(path: string): string | undefined {
+  /** Give the names with an accent the decomposed letters that a file from another system can have. */
+  decompose(): void {
+    for (const path of [...this.items.keys()]) {
+      const item = this.items.get(path)!;
+      if (!item.content || path === path.normalize("NFD")) continue;
+      this.#delete(path);
+      this.#set(under(parentOf(path), nameOf(path).normalize("NFD")), item);
+    }
+  }
+
+  /** The name on the disk of what a path finds. For a person, each form of a name is the same. */
+  find(path: string, exact = false): string | undefined {
     if (this.items.has(path)) return path;
     let folder = "";
     for (const name of path ? path.split("/") : []) {
-      const names = [...(this.#names.get(folder) ?? [])];
+      const all = this.#names.get(folder);
+      const names = all?.has(name) ? [] : [...(all ?? [])];
       const found =
-        names.find((other) => other === name) ??
-        names.find((other) => vaultName(other) === vaultName(name)) ??
-        (this.options.ignoresCase ? names.find((other) => vaultName(other).toLowerCase() === vaultName(name).toLowerCase()) : undefined);
+        (all?.has(name) ? name : undefined) ??
+        (exact ? undefined : names.find((other) => vaultName(other) === vaultName(name))) ??
+        (this.options.ignoresCase ? names.find((other) => (exact ? this.#folded(other) === this.#folded(name) : folded(other) === folded(name))) : undefined);
       if (found === undefined) return undefined;
       folder = under(folder, found);
     }
     return folder;
+  }
+  /** What a call of the writer finds. */
+  #find(path: string): string | undefined {
+    return this.find(path, this.options.desktop);
+  }
+  #folded(name: string): string {
+    return `${folded(name)}${this.options.desktop && name !== name.normalize("NFC") ? " decomposed" : ""}`;
   }
   #folder(path: string): string {
     const found = this.find(path);
@@ -139,30 +171,44 @@ export class Vault implements VaultFiles {
     await undefined;
     const call = this.calls++;
     this.written[call] = write?.length ?? 0;
+    if (this.#late && call >= this.#late.at) this.land();
     this.before?.(call, name, path);
     if (this.stop && call >= this.stop.at) {
       if (call === this.stop.at && this.stop.cut !== undefined) write?.part(this.stop.cut);
       throw new Stopped("the app was ended");
     }
-    if (this.failure?.at === call && !this.failure.done) throw new Error("no write");
+    const failure = this.failure?.at === call ? this.failure : undefined;
+    if (failure?.late) this.#late = { at: call + failure.late, work: action };
+    if (failure && !failure.done && !failure.silent) throw new Error("no write");
     const answer = action();
-    if (this.failure?.at === call) throw new Error("no answer");
+    if (failure?.silent) return (answer === true ? false : answer) as T;
+    if (failure) throw new Error("no answer");
     return answer;
+  }
+  /** The work of a call that failed comes now, if it still can. */
+  land(): void {
+    const late = this.#late;
+    this.#late = undefined;
+    try {
+      late?.work();
+    } catch {
+      // What it needs is gone.
+    }
   }
   list(folder: string) {
     return this.#call("list", folder, () => {
-      const found = this.find(folder);
+      const found = this.#find(folder);
       if (found === undefined) return undefined;
       if (this.items.get(found)!.content) throw new Error(`${folder} is no folder`);
       return [...(this.#names.get(found) ?? [])].map((name) => ({
-        name: vaultName(name),
+        name: this.options.desktop ? name : vaultName(name),
         kind: this.items.get(under(found, name))!.content ? ("file" as const) : ("folder" as const),
       }));
     });
   }
   read(path: string) {
     return this.#call("read", path, () => {
-      const found = this.find(path);
+      const found = this.#find(path);
       if (found === undefined) return undefined;
       const { content } = this.items.get(found)!;
       if (!content) throw new Error(`${path} is a folder`);
@@ -171,15 +217,15 @@ export class Vault implements VaultFiles {
   }
   stat(path: string) {
     return this.#call("stat", path, (): Seen | undefined => {
-      const found = this.find(path);
+      const found = this.#find(path);
       const item = found === undefined ? undefined : this.items.get(found);
       return item && { mtime: item.mtime, size: item.content?.length ?? 0 };
     });
   }
   create(path: string, content: Uint8Array) {
-    const taken = () => this.find(path) !== undefined;
+    const taken = () => this.#find(path) !== undefined;
     const write = (part: Uint8Array) => {
-      const folder = this.find(parentOf(path));
+      const folder = this.#find(parentOf(path));
       if (folder === undefined) throw new Error(`there is no folder for ${path}`);
       this.#set(under(folder, vaultName(nameOf(path))), { content: new Uint8Array(part), mtime: this.#clock++ });
     };
@@ -190,11 +236,11 @@ export class Vault implements VaultFiles {
   }
   replace(path: string, old: Uint8Array, next: Uint8Array) {
     const same = () => {
-      const found = this.find(path);
+      const found = this.#find(path);
       const now = found === undefined ? undefined : this.items.get(found)!.content;
       return now !== undefined && Buffer.compare(now, old) === 0;
     };
-    const write = (part: Uint8Array) => void this.#set(this.find(path)!, { content: new Uint8Array(part), mtime: this.#clock++ });
+    const write = (part: Uint8Array) => void this.#set(this.#find(path)!, { content: new Uint8Array(part), mtime: this.#clock++ });
     return this.#call("replace", path, () => same() && (write(next), true), {
       length: next.length,
       part: (length) => void (same() && write(next.subarray(0, length))),
@@ -202,24 +248,25 @@ export class Vault implements VaultFiles {
   }
   move(from: string, to: string) {
     return this.#call("move", from, () => {
-      const found = this.find(from);
-      if (this.find(to) !== undefined && !(this.options.desktop && this.options.ignoresCase && from.toLowerCase() === to.toLowerCase())) return false;
+      const found = this.#find(from);
+      if (this.#find(to) !== undefined && !(this.options.desktop && this.options.ignoresCase && this.#folded(from) === this.#folded(to))) return false;
       if (found === undefined) throw new Error(`${from} does not exist`);
-      if (this.find(parentOf(to)) === undefined) throw new Error(`there is no folder for ${to}`);
+      if (this.#find(parentOf(to)) === undefined) throw new Error(`there is no folder for ${to}`);
       this.#rename(found, to);
       return true;
     });
   }
   remove(path: string) {
     return this.#call("remove", path, () => {
-      const found = this.find(path);
+      const found = this.#find(path);
       if (found === undefined || !this.items.get(found)!.content) throw new Error(`${path} is no file`);
       this.#delete(found);
     });
   }
   removeFolder(path: string) {
     return this.#call("removeFolder", path, () => {
-      const found = this.find(path)!;
+      const found = this.#find(path);
+      if (found === undefined) throw new Error(`${path} does not exist`);
       if ([...this.items.keys()].some((other) => other.startsWith(`${found}/`))) this.wrong.push(path);
       if (this.options.desktop) throw new Error("it is a folder");
       this.drop(found);
@@ -233,7 +280,7 @@ export class Vault implements VaultFiles {
   state() {
     const files = new MemoryFiles([], this.options);
     for (const [path, { content }] of this.items) {
-      const own = vaultName(path);
+      const own = this.options.desktop ? path : vaultName(path);
       if (!path || isWork(path.split("/")[0]!)) continue;
       if (content) files.set(own, content);
       else files.mark(own, "folder");
@@ -294,9 +341,25 @@ export const DISKS = {
   "a desktop": { desktop: true },
 };
 
-export const written = (vault: Vault, wish: Wish, seen?: Parameters<VaultWriter["write"]>[2]) => {
+/** A plan has the names on the disk, and for a new case of a name with decomposed letters it can have those letters too. */
+function byDiskNames({ files, removed, moves, carried, recased }: Change, vault: Vault): void {
+  const names = new Map([...vault.items.keys()].map((path) => [vaultName(path), path]));
+  const own = (path: string): string => {
+    const known = names.get(path);
+    if (known !== undefined) return known;
+    const parent = parentOf(path) && `${own(parentOf(path))}/`;
+    const other = [...names].find(([name]) => folded(name) === folded(path));
+    const isDecomposed = other !== undefined && other[1] !== other[0];
+    return parent + (isDecomposed ? nameOf(path).normalize("NFD") : nameOf(path));
+  };
+  for (const file of [...files, ...removed]) file.path = own(file.path);
+  for (const move of [...moves, ...carried, ...recased]) [move.from, move.to] = [own(move.from), own(move.to)];
+}
+
+export const written = (vault: Vault, wish: Wish, seen?: Parameters<VaultWriter["write"]>[2], device = DEVICE) => {
   const { change, after } = wished(vault.files(), wish);
-  const writer = new VaultWriter(vault, DEVICE);
+  if (vault.options.desktop) byDiskNames(change, vault);
+  const writer = new VaultWriter(vault, device);
   return { writer, after, result: writer.write(change, vault.state(), seen) };
 };
 /** Nothing of a writer is left, except an empty folder where no folder can be removed. */
@@ -325,6 +388,11 @@ export async function recovered(vault: Vault, copies: Copies = {}): Promise<Reco
   if (!found) return undefined;
   expect(found.recovery).toBeDefined();
   const result = await writer.recover(found.recovery!, copying(copies));
+  if (result.kind === "written") {
+    expect(found.reason.message).toContain("is complete");
+    expect(found.recovery).toEqual(CLEAN);
+    return CLEAN;
+  }
   if (result.kind !== "recovered") throw new Error(JSON.stringify(result));
   expect(result.recovery).toEqual(found.recovery!);
   return result.recovery;
@@ -336,7 +404,7 @@ export function free(vault: Vault, { taken }: Recovery): void {
   const own = Object.entries(vault.files())
     .find(([, text]) => text === PERSON)![0]
     .toLowerCase();
-  vault.carry(taken.find((path) => `${own}/`.startsWith(`${path.toLowerCase()}/`))!, "Mine/aside");
+  vault.carry(taken.find((path) => `${own}/`.startsWith(`${path.normalize("NFC").toLowerCase()}/`))!, "Mine/aside");
 }
 
 /** Other files, whose app ends at a call. */

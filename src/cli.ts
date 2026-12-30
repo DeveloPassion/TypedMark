@@ -138,8 +138,9 @@ async function main(): Promise<void> {
     console.log(json(readiness));
     process.exitCode = readiness.status === "ready" ? 0 : 1;
   } else if (command === "update" && has("--recover")) {
-    const recovery = Object.entries(await recoverFolder(folderAt(target))).filter(([, paths]) => paths.length);
-    console.log(json({ recovered: true, ...Object.fromEntries(recovery) }));
+    const { complete, ...recovery } = await recoverFolder(folderAt(target));
+    const named = Object.entries(recovery).filter(([, paths]) => paths.length);
+    console.log(json({ recovered: !complete, ...(complete ? { complete } : {}), ...Object.fromEntries(named) }));
   } else if (command === "update") {
     // Dry run unless --write; prints the ordered plan and exits non-zero while anything is unresolved (SCE-114, SCE-120).
     const plan = planUpdate({

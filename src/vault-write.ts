@@ -1,12 +1,12 @@
 import { bytesOf, sameBytes, textOf } from "./bytes";
 import type { Change } from "./change";
 import { type Entry, MemoryFiles } from "./collection-files";
-import { type CollectionState, collectionState, refuseChanged } from "./collection-state";
+import { type CollectionState, collectionState, isDigest, refuseChanged } from "./collection-state";
 import { digest } from "./digest";
 import { blockedTargets } from "./edits";
 import { type ErrorReason, InputError, reasonOf } from "./errors";
 import { beforeRecasing, namesOf } from "./names";
-import { DONE, elsewhere, INTERRUPTED, isWork, MOVED_ON, WORK, WRITER } from "./paths";
+import { DONE, elsewhere, INTERRUPTED, isPlace, isWork, MOVED_ON, OVERTAKEN, STEP_FILE, WORK, WRITER } from "./paths";
 import { basename, dirname } from "./posix-path";
 import { scopeOf } from "./scope";
 
@@ -72,7 +72,7 @@ export interface Recovery {
   taken: string[];
   /** Files that are gone, and of which no copy is there. */
   missing: string[];
-  /** Notes that keep the text that they have, because the copy of the old one is not complete. */
+  /** Notes that keep the text that they have, because the copy of the old one is not complete. By the place where they come back. */
   lost: string[];
 }
 
@@ -80,6 +80,8 @@ export interface Recovery {
 export interface Interruption {
   reason: ErrorReason;
   recovery?: Recovery;
+  /** Nobody can read who writes. `recover` needs the word of the person that no other device does. */
+  unnamed?: true;
 }
 
 export type WriteResult =
@@ -94,10 +96,12 @@ export type WriteResult =
 export type RecoveryResult =
   /** The old files are back, except the ones that `recovery` names. `copies` says where the edited texts are. */
   | { kind: "recovered"; recovery: Recovery; copies: Array<{ path: string; copy: string }> }
+  /** The write was complete, and only its folder was left. The new files stay. */
+  | { kind: "written" }
   /** It is not what the person saw, or a place is taken. Nothing changed. */
   | { kind: "look"; recovery: Recovery }
-  /** It did not start, or it stopped. It can start again. */
-  | { kind: "refused"; reason: ErrorReason };
+  /** It did not start, or it stopped. It can start again. With `recovery`, all files are back, and only the lock is still there. */
+  | { kind: "refused"; reason: ErrorReason; recovery?: Recovery; copies?: Array<{ path: string; copy: string }> };
 
 /** One file and one change. A removed file moves into the work folder. */
 type Step =
@@ -106,29 +110,50 @@ type Step =
   | { kind: "create"; path: string; after: string };
 
 /**
- * In the work folder, each step has files with its number: `old` and `new` are its two texts, `start` says that it began, and
+ * In the work folder, each step has files with its number and the token of the write: `old` and `new` are its two texts, `start` says that it began, and
  * `back` that it is as if it never began. `undo` says that a recovery writes its old text. `gone` is a removed file, and `away` a new one that a recovery took back.
+ * A sync tool can bring a part of the folder, or files of another write. The token tells them apart, and the name of the journal says how far the write is.
  */
 interface VaultJournal {
   form: number;
+  token: string;
+  /** The device that wrote. A sync tool can bring its journal beside the name of another one. */
+  id: string;
   steps: Step[];
 }
 const FORM = 2;
+/** Nothing has changed yet. It is the first file, so texts without a journal are never the ones of a write that did not begin. */
+const PLANNED = `${WORK}/journal.tmp`;
 const JOURNAL = `${WORK}/journal.json`;
+/** All is written. */
+const COMPLETE = `${WORK}/complete`;
+/** An empty file: the files go back, so a journal that gets the name `complete` late does not count. */
+const UNDOING = `${WORK}/undoing`;
+/** All is back. */
+const UNDONE = `${WORK}/undone`;
+const JOURNALS = [PLANNED, JOURNAL, COMPLETE, UNDONE];
 const LOCK = `${WORK}/${WRITER}`;
+/** The kinds of files in the work folder that are only copies or marks. */
+const TEXTS = ["old", "new", "start", "back", "undo"];
 const EMPTY = new Uint8Array();
 const pathOf = (step: Step) => (step.kind === "move" ? step.from : step.path);
-const inWork = (step: number, kind: string) => `${WORK}/${step}.${kind}`;
+const inWork = (write: string, step: number, kind: string) => `${WORK}/${step}.${write}.${kind}`;
 const stay = "nothing was written";
+const BY_HAND = `To end this without a recovery, put the old texts back yourself: they are in ${WORK}, as <number>.<letters>.old and <number>.<letters>.gone. Then remove that folder`;
+/** A file that the writer of a command puts into the work folder. It has no token. */
+const OF_COMMAND = /^(?:\d+\.\w+|placing)$/u;
 
 /** The name that Obsidian gives to a file: composed letters, and a normal space for one that does not break. */
 const NO_BREAK = /[\u00A0\u202F]/gu;
 export const vaultName = (path: string): string => path.replace(NO_BREAK, " ").normalize("NFC");
-const caseless = (path: string) => vaultName(path).toLowerCase();
+/** Two names that some disk takes for one have one form here, so to compare it is only a guess that is careful. */
+const caseless = (path: string) => vaultName(path).toLowerCase().toUpperCase();
 
 const token = () => [...crypto.getRandomValues(new Uint8Array(6))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const startOf = (part: Uint8Array, whole: Uint8Array | undefined) =>
   whole !== undefined && part.length < whole.length && sameBytes(part, whole.subarray(0, part.length));
+
+const nameOf = (file: string) => file.slice(file.lastIndexOf("/") + 1);
 
 /** An error of a call is a reason of the disk. Every other one is a defect of this tool, and stays one. */
 const asked =
@@ -140,8 +165,20 @@ const asked =
       throw reasonOf(error) ? error : new InputError(error instanceof Error ? error.message : String(error), {}, { cause: error });
     }
   };
+/**
+ * The path by the names that the folders list, and for a new name the one that Obsidian gives. A plan can have decomposed letters for a file that has composed
+ * ones since its last move, and not each disk takes them for one name.
+ */
+async function real(files: VaultFiles, path: string): Promise<string> {
+  if (/^[ -~]*$/u.test(path)) return path;
+  const parent = dirname(path) === "." ? "" : await real(files, dirname(path));
+  const names = (await files.list(parent).catch(() => undefined))?.map(({ name }) => name) ?? [];
+  const name = basename(path);
+  const found = names.includes(name) ? name : names.find((other) => vaultName(other) === vaultName(name));
+  return `${parent && `${parent}/`}${found ?? vaultName(name)}`;
+}
 function answered(files: VaultFiles): VaultFiles {
-  return {
+  const own: VaultFiles = {
     list: asked(files.list, files),
     read: asked(files.read, files),
     stat: asked(files.stat, files),
@@ -151,6 +188,24 @@ function answered(files: VaultFiles): VaultFiles {
     remove: asked(files.remove, files),
     removeFolder: asked(files.removeFolder, files),
     makeFolder: asked(files.makeFolder, files),
+  };
+  const at = (path: string) => real(own, path);
+  /** Almost each path has its real name already, so only one that finds nothing costs a second look. */
+  const found = async <Answer>(path: string, look: (path: string) => Promise<Answer | undefined>) => {
+    const answer = await look(path);
+    if (answer !== undefined) return answer;
+    const other = await at(path);
+    return other === path ? undefined : look(other);
+  };
+  return {
+    ...own,
+    list: (folder) => found(folder, own.list),
+    read: (path) => found(path, own.read),
+    stat: (path) => found(path, own.stat),
+    create: async (path, content) => own.create(await at(path), content),
+    replace: async (path, old, next) => own.replace(await at(path), old, next),
+    move: async (from, to) => own.move(await at(from), await at(to)),
+    makeFolder: async (path) => own.makeFolder(await at(path)),
   };
 }
 
@@ -168,14 +223,18 @@ function told(error: unknown): ErrorReason {
 export class VaultWriter {
   readonly #files: VaultFiles;
   readonly #device: Device;
+  readonly #windows: boolean;
   #queue: Promise<unknown> = Promise.resolve();
-  /** What the last look at a complete write found, until the person decides. */
-  #changed: string[] | undefined;
+  /** What this writer put into the lock. With another text there, somebody else took it. */
+  #name: Uint8Array = EMPTY;
+  /** What the last look at a complete write found, until the person decides, and the token of that write. */
+  #changed: { paths: string[]; write: string } | undefined;
 
   constructor(files: VaultFiles, device: Device) {
     if (!/^[\w-]+$/.test(device.id)) throw new Error(`${device.id} cannot be a part of the name of a folder`);
     this.#files = answered(files);
     this.#device = device;
+    this.#windows = device.process?.platform === "win32";
   }
 
   /**
@@ -184,33 +243,40 @@ export class VaultWriter {
    */
   write(change: Change, state: CollectionState, seen?: ReadonlyMap<string, Seen>): Promise<WriteResult> {
     return this.#next(async () => {
+      const files = this.#files;
       try {
         await this.#lock();
       } catch (error) {
         return { kind: "refused", reason: told(error) };
       }
+      const write = token();
+      const known: Known = { form: FORM, token: write, id: this.#device.id, steps: [], begun: -1 };
       try {
-        const { steps, contents, removed, folders } = await prepared(this.#files, change, state, seen);
+        const { steps, contents, removed, folders } = await prepared(files, change, state, write, seen);
+        known.steps = steps;
+        const { begun: _, ...journal } = known;
+        await this.#work(PLANNED, bytesOf(JSON.stringify(journal satisfies VaultJournal)));
         for (const [name, content] of contents) await this.#work(name, content);
-        await this.#work(`${WORK}/journal.tmp`, bytesOf(JSON.stringify({ form: FORM, steps } satisfies VaultJournal)));
+        await this.#still();
         // Without this name, nothing has changed yet.
-        if (!(await this.#files.move(`${WORK}/journal.tmp`, JOURNAL))) throw new InputError(`${JOURNAL} is taken`);
+        if (!(await files.move(PLANNED, JOURNAL))) throw new InputError(`${JOURNAL} is taken`);
         for (const [index, step] of steps.entries()) {
-          await this.#do(step, index, contents, folders);
+          known.begun = index;
+          await this.#do(step, (kind) => inWork(write, index, kind), contents, folders);
           // A text that was saved at the last moment went along, and goes back with the file.
           const before = removed.get(step);
-          if (before && !sameBytes((await this.#files.read(step.path)) ?? EMPTY, before)) throw new InputError(`${pathOf(step)} changed during the write`);
+          if (before && !sameBytes((await files.read(step.path)) ?? EMPTY, before)) throw new InputError(`${pathOf(step)} changed during the write`);
         }
-        const changed = await lastLook(this.#files, change);
+        const changed = await lastLook(files, change);
         if (changed.length) {
-          this.#changed = changed;
+          this.#changed = { paths: changed, write };
           return { kind: "changed", paths: changed };
         }
         await this.#complete();
       } catch (error) {
-        return await this.#goBack(error);
+        return await this.#goBack(error, known);
       }
-      await this.#release();
+      await this.#release(write);
       return { kind: "written" };
     });
   }
@@ -218,21 +284,24 @@ export class VaultWriter {
   /** Complete a write whose files are not as planned any more. */
   keep(): Promise<WriteResult> {
     return this.#next(async () => {
-      const paths = this.#changed;
-      if (!paths) throw new Error("No write waits for an answer");
+      if (!this.#changed) throw new Error("No write waits for an answer");
+      const { paths, write } = this.#changed;
       try {
-        // A command can have taken the lock from an app that waits.
         const found = await this.#interruption();
-        if (!found?.own || !found.text || !(await this.#files.stat(JOURNAL))) {
+        const names = new Set((await this.#files.list(WORK))?.map(({ name }) => name));
+        if (found?.whose !== "own" || names.has(nameOf(UNDOING)) || names.has(nameOf(UNDONE))) {
           this.#changed = undefined;
-          return { kind: "refused", reason: { rule_id: "ER-14", message: "A recovery came first, and put the old files back" } };
+          const reason = found && found.whose !== "own" ? found.reason : { rule_id: "ER-14", message: "A recovery came first, so there is nothing to keep" };
+          return { kind: found ? "interrupted" : "refused", reason };
         }
+        // A recovery that stopped at the lock changed nothing else.
+        if (!found.text || !sameBytes(found.text, this.#name)) await this.#takeOver();
         await this.#complete();
       } catch (error) {
         return { kind: "changed", paths, reason: told(error) };
       }
       this.#changed = undefined;
-      await this.#release();
+      await this.#release(write);
       return { kind: "written" };
     });
   }
@@ -242,8 +311,15 @@ export class VaultWriter {
     return this.#next(async () => {
       try {
         const found = await this.#interruption();
-        if (!found?.own) return found && { reason: found.reason };
-        return { reason: found.reason, recovery: (await examine(this.#files)).recovery };
+        if (!found || found.whose === "nobody") return undefined;
+        if (found.whose === "other") return { reason: found.reason };
+        const { state, recovery } = await examine(this.#files, this.#windows, found.whose === "own" ? this.#device.id : undefined);
+        const complete = "An earlier write is complete, and only its folder is left. A recovery removes that folder, and the new files stay";
+        return {
+          reason: state === "complete" ? { rule_id: "ER-14", message: complete } : found.reason,
+          recovery,
+          ...(found.whose === "unnamed" ? { unnamed: true } : {}),
+        };
       } catch (error) {
         return { reason: told(error) };
       }
@@ -252,28 +328,34 @@ export class VaultWriter {
 
   /**
    * Put the old files back. `shown` is the recovery that the person saw and accepted: with another half-written or edited note, nothing changes.
-   * `copy` keeps an edited text outside the collection, and gives the name of the copy when that is complete.
+   * `copy` keeps an edited text outside the collection, and gives the name of the copy when that is complete. For an `unnamed` write, `agreed` says that
+   * the person knows of no other device that writes.
    */
-  recover(shown: Recovery, copy: (path: string, content: Uint8Array) => Promise<string>): Promise<RecoveryResult> {
+  recover(shown: Recovery, copy: (path: string, content: Uint8Array) => Promise<string>, agreed = false): Promise<RecoveryResult> {
     return this.#next(async () => {
+      let whose: string;
       try {
-        await this.#takeOver();
+        whose = await this.#takeOver(agreed);
       } catch (error) {
         return { kind: "refused", reason: told(error) };
       }
       try {
-        const { recovery, undo } = await examine(this.#files);
+        const found = await examine(this.#files, this.#windows, whose === "own" ? this.#device.id : undefined);
+        const { state, write, recovery, undo } = found;
         const known = new Set([...shown.half, ...shown.edited].map(({ path, digest }) => `${digest} ${path}`));
         if (recovery.taken.length || [...recovery.half, ...recovery.edited].some(({ path, digest }) => !known.has(`${digest} ${path}`))) {
           await this.#giveUp();
           return { kind: "look", recovery };
         }
+        // Each copy is complete before anything changes.
+        const copies: Array<{ path: string; copy: string }> = [];
+        for (const { copy: edited } of undo) if (edited) copies.push({ path: edited.path, copy: await asked(copy)(edited.path, edited.content) });
         // From here the way goes back, so the write cannot be kept any more.
         this.#changed = undefined;
-        const copies = await putBack(this.#files, undo, asked(copy));
-        await this.#complete();
-        await this.#release();
-        return { kind: "recovered", recovery, copies };
+        await putBack(this.#files, found, () => this.#still());
+        const stuck = await this.#release(write);
+        if (stuck) return { kind: "refused", reason: told(notGone(stuck)), recovery, copies };
+        return state === "complete" ? { kind: "written" } : { kind: "recovered", recovery, copies };
       } catch (error) {
         await this.#giveUp();
         return { kind: "refused", reason: told(error) };
@@ -292,68 +374,92 @@ export class VaultWriter {
     if (!(await this.#files.create(name, content))) throw new InputError(`${name} is taken`);
   }
 
-  async #do(step: Step, index: number, contents: ReadonlyMap<string, Uint8Array>, folders: Set<string>): Promise<void> {
+  /** Stop when the lock has another name now: another writer with this id, or a command, puts the files back. */
+  async #still(message = OVERTAKEN): Promise<void> {
+    if (!sameBytes((await this.#files.read(LOCK)) ?? EMPTY, this.#name)) throw new InputError(message);
+  }
+
+  async #do(step: Step, own: (kind: string) => string, contents: ReadonlyMap<string, Uint8Array>, folders: Set<string>): Promise<void> {
     const files = this.#files;
     const folder = dirname(step.path);
     if (folders.delete(folder)) await files.makeFolder(folder);
-    await this.#work(inWork(index, "start"), EMPTY);
-    const after = contents.get(inWork(index, "new"));
+    await this.#work(own("start"), EMPTY);
+    // Directly before the step, so that only this one call can meet a recovery that starts now.
+    await this.#still();
+    const after = contents.get(own("new"));
     const done =
       step.kind === "move"
         ? await files.move(step.from, step.path)
         : step.kind === "text"
-          ? await files.replace(step.path, contents.get(inWork(index, "old"))!, after!)
+          ? await files.replace(step.path, contents.get(own("old"))!, after!)
           : await files.create(step.path, after!);
-    if (!done) {
+    // A call that tried twice can find its own work, and then it says no.
+    if (!done && !(await isDone(files, step, looker(files)))) {
       // The file there is of somebody else, or has the text of somebody else, so the way back leaves it alone.
-      await this.#work(inWork(index, "back"), EMPTY);
+      await this.#work(own("back"), EMPTY);
       throw new InputError(step.kind === "text" ? `${step.path} changed during the write` : `${step.path} is taken`);
     }
   }
 
-  /** Put all files back after an error, without a question, because this write knows what it did. */
-  async #goBack(error: unknown): Promise<WriteResult> {
-    let recovery: Recovery | undefined;
-    let failure: unknown;
-    try {
-      const found = await examine(this.#files);
-      recovery = found.recovery;
-      if (recovery.taken.length || recovery.edited.length) throw new InputError(`Not all files are back: ${message(recovery)}`);
-      await putBack(this.#files, found.undo);
-      await this.#complete();
-      await this.#release();
-    } catch (other) {
-      failure = other;
-      await this.#giveUp();
-    }
-    // The files that are not back matter also when a defect of this tool stopped the write.
-    if (!failure) return { kind: "refused", reason: told(error), ...(recovery!.missing.length || recovery!.lost.length ? { recovery } : {}) };
-    if (!reasonOf(error) || !reasonOf(failure)) throw new Error(`${String(error)}; ${String(failure)}`, { cause: error });
-    return { kind: "interrupted", reason: { ...told(error), message: `${told(error).message}; ${told(failure).message}` }, ...(recovery ? { recovery } : {}) };
+  /** All is written: from this name on, nothing goes back. */
+  async #complete(): Promise<void> {
+    await this.#still();
+    await named(this.#files, COMPLETE, JOURNAL);
+    await this.#still();
   }
 
-  /** Without its journal, the work folder puts nothing back. */
-  async #complete(): Promise<void> {
-    if (!(await this.#files.stat(JOURNAL))) return;
+  /** Put all files back after an error, without a question, because this write knows what it did. */
+  async #goBack(error: unknown, known: Known): Promise<WriteResult> {
+    let recovery: Recovery | undefined;
+    const stopped = (failure: unknown): WriteResult => {
+      // The files that are not back matter also when a defect of this tool stopped the write.
+      if (!reasonOf(error) || !reasonOf(failure)) throw new Error(`${String(error)}; ${String(failure)}`, { cause: error });
+      const messages = new Set([told(error).message, told(failure).message]);
+      return { kind: "interrupted", reason: { ...told(error), message: [...messages].join("; ") }, ...(recovery ? { recovery } : {}) };
+    };
     try {
-      await this.#files.remove(JOURNAL);
-    } catch (error) {
-      if (await this.#files.stat(JOURNAL)) throw error;
+      await this.#still();
+    } catch (other) {
+      // Somebody else has the files now, and two ways back at one time would mix them.
+      return stopped(other);
     }
+    try {
+      const found = await examine(this.#files, this.#windows, this.#device.id, known);
+      if (found.state !== "complete") {
+        recovery = found.recovery;
+        if (recovery.taken.length || recovery.edited.length) throw new InputError(`Not all files are back: ${message(recovery)}`);
+        await putBack(this.#files, found, () => this.#still());
+      }
+      await this.#release(known.token);
+    } catch (other) {
+      await this.#giveUp();
+      return stopped(other);
+    }
+    // The error came after the last step was done.
+    if (!recovery) return { kind: "written" };
+    return { kind: "refused", reason: told(error), ...(recovery.missing.length || recovery.lost.length ? { recovery } : {}) };
   }
 
   /** Take the lock, or stop. The folder gets its name in one step and with its owner in it. */
   async #lock(): Promise<void> {
+    const files = this.#files;
     const found = await this.#interruption();
-    if (found) throw new InputError(found.reason.message);
-    const own = `${WORK}-${this.#device.id}`;
-    await this.#clear(own);
+    if (found && found.whose !== "nobody") throw new InputError(found.reason.message);
+    const base = `${WORK}-${this.#device.id}`;
+    // A rename that came late can leave an empty folder. No lock is ever empty.
+    if (found) await files.move(WORK, `${base}-${token()}`);
+    const isOwn = (name: string) => name === base || (name.startsWith(`${base}-`) && TOKEN.test(name.slice(base.length + 1)));
+    for (const { name } of (await files.list("")) ?? []) if (isOwn(name)) await clear(files, name);
+    // A file in there that nobody may delete keeps its folder.
+    const own = (await files.list(base))?.length ? `${base}-${token()}` : base;
     try {
-      await this.#files.makeFolder(own);
-      if (!(await this.#files.create(`${own}/${WRITER}`, this.#identity()))) throw new InputError(`${own} still has files; ${stay}`);
-      if (!(await this.#files.move(own, WORK))) throw new InputError(MOVED_ON);
+      await files.makeFolder(own);
+      this.#name = this.#identity();
+      if (!(await files.create(`${own}/${WRITER}`, this.#name))) throw new InputError(`${own} still has files; ${stay}`);
+      await files.move(own, WORK);
+      await this.#still(MOVED_ON);
     } catch (error) {
-      await this.#clear(own);
+      await clear(files, own);
       throw error;
     }
   }
@@ -364,30 +470,32 @@ export class VaultWriter {
   }
 
   /** Why no write can start: another one has the lock, or one of this device did not end. */
-  async #interruption(): Promise<{ own: boolean; reason: ErrorReason; text?: Uint8Array } | undefined> {
+  async #interruption(): Promise<{ whose: "own" | "other" | "unnamed" | "nobody"; reason: ErrorReason; text?: Uint8Array } | undefined> {
     const entries = await this.#files.list(WORK);
     if (!entries) return undefined;
     const reason = (text: string): ErrorReason => ({ rule_id: "ER-14", message: text });
+    if (!entries.length) return { whose: "nobody", reason: reason(INTERRUPTED) };
     // Where a recovery stopped while it took the lock, the old name is beside the new one, which can be incomplete.
     const names = entries.map(({ name }) => name).filter((name) => name === WRITER || name.startsWith(`${WRITER}-`));
-    const own = names.includes(WRITER) ? await this.#files.read(LOCK) : undefined;
+    const text = names.includes(WRITER) ? await this.#files.read(LOCK) : undefined;
     for (const name of names.sort()) {
-      const owner = named(name === WRITER ? own : await this.#files.read(`${WORK}/${name}`));
+      const owner = ownerIn(name === WRITER ? text : await this.#files.read(`${WORK}/${name}`));
       if (!owner) continue;
-      if (owner.id === this.#device.id) return { own: true, reason: reason("An earlier write was interrupted; put the old files back first"), text: own };
-      if (owner.device !== undefined) return { own: false, reason: reason(elsewhere(owner.device)) };
+      if (owner.id === this.#device.id) return { whose: "own", reason: reason("An earlier write was interrupted; put the old files back first"), text };
+      if (owner.device !== undefined) return { whose: "other", reason: reason(elsewhere(owner.device, name)) };
       if (owner.pid === undefined) break;
-      return { own: false, reason: reason(`Process ${owner.pid} of ${owner.host} writes; wait for it. If it stopped: ${INTERRUPTED}`) };
+      return { whose: "other", reason: reason(`Process ${owner.pid} of ${owner.host} writes; wait for it. If it stopped: ${INTERRUPTED}`) };
     }
-    return { own: false, reason: reason(INTERRUPTED) };
+    if (entries.some(({ name }) => OF_COMMAND.test(name))) return { whose: "other", reason: reason(INTERRUPTED) };
+    return { whose: "unnamed", reason: reason(`Nobody can read in ${WORK} which device writes. When no other one does, recover on this device`), text };
   }
 
   /** Take the lock of an earlier write of this device. Of several recoveries, only one can move the name away. */
-  async #takeOver(): Promise<void> {
+  async #takeOver(agreed = false): Promise<string> {
     const files = this.#files;
     const found = await this.#interruption();
-    if (!found) throw new InputError("There is no interrupted write to recover");
-    if (!found.own) throw new InputError(found.reason.message);
+    if (!found || found.whose === "nobody") throw new InputError("There is no interrupted write to recover");
+    if (found.whose === "other" || (found.whose === "unnamed" && !agreed)) throw new InputError(found.reason.message);
     const taken = `${LOCK}-${token()}`;
     if (found.text) {
       if (!(await files.move(LOCK, taken))) throw new InputError(MOVED_ON);
@@ -397,60 +505,111 @@ export class VaultWriter {
       }
     }
     if (await files.stat(`${WORK}/${DONE}`)) await files.remove(`${WORK}/${DONE}`);
-    if (!(await files.create(LOCK, this.#identity()))) throw new InputError(MOVED_ON);
+    this.#name = this.#identity();
+    await files.create(LOCK, this.#name);
+    await this.#still(MOVED_ON);
     if (found.text) await files.remove(taken);
+    return found.whose;
   }
 
-  /** Give the lock back, in one step too. The result is complete here, so nothing that fails is a failure of the write. */
-  async #release(): Promise<void> {
-    const files = this.#files;
-    const aside = `${WORK}-${this.#device.id}`;
+  /** Give the lock back. The files are as they should be, so an error is no failure of the write. The answer says why the lock is still there. */
+  async #release(write: string | undefined): Promise<string | undefined> {
+    let late: string | undefined;
     try {
-      // Obsidian knows a note that moved here by this path, so it goes before the folder gets another name.
-      for (const { name } of (await files.list(WORK)) ?? []) if (/\.(?:gone|away)$/u.test(name)) await files.remove(`${WORK}/${name}`);
-      if (!(await files.move(WORK, aside)) && !(await files.move(WORK, `${aside}-${token()}`))) throw new InputError(`${aside} is taken`);
-    } catch {
-      return this.#giveUp();
+      await this.#still();
+      late = await setAside(this.#files, `${WORK}-${this.#device.id}`, write);
+    } catch (error) {
+      await this.#giveUp();
+      return told(error).message;
     }
-    await this.#clear(aside);
+    if (late) throw notBack(late);
+    return undefined;
   }
 
   /** Say that nobody writes any more, although the lock is there, so that another program can recover while this one still runs. */
   async #giveUp(): Promise<void> {
     try {
+      await this.#still();
       await this.#files.create(`${WORK}/${DONE}`, EMPTY);
     } catch {
       // Then the other program waits for the end of this one.
     }
   }
+}
 
-  /** Remove a folder beside the lock. The name goes last, because it says whose folder this is. What stays only takes some space. */
-  async #clear(folder: string): Promise<void> {
+/** Give the journal another name. It can have it already, because a call with an error can have done its work. */
+async function named(files: VaultFiles, name: string, ...from: string[]): Promise<void> {
+  let failure: unknown = new InputError(`${JOURNAL} cannot become ${name}`);
+  for (const old of from)
     try {
-      const names = (await this.#files.list(folder))?.map(({ name }) => name);
-      if (!names) return;
-      for (const name of names.sort((left, right) => Number(left === WRITER) - Number(right === WRITER))) await this.#files.remove(`${folder}/${name}`);
-      if (!(await this.#files.list(folder))?.length) await this.#files.removeFolder(folder);
-    } catch {
-      // The next write tries again.
+      if ((await files.stat(old)) && (await files.move(old, name))) return;
+    } catch (error) {
+      failure = error;
     }
+  // The file with this name can also be the journal of another write.
+  for (const old of from) if (await files.stat(old)) throw failure;
+  if (!(await files.stat(name))) throw failure;
+}
+
+/**
+ * Give the lock back in one step, and remove what nobody needs. A file that is the only copy of something never goes. A rename that came after the way back
+ * can leave a removed note in the folder. Then the lock stays, and the answer is its name: the next recovery puts it back.
+ */
+export async function setAside(files: VaultFiles, aside: string, write: string | undefined): Promise<string | undefined> {
+  const names = ((await files.list(WORK)) ?? []).map(({ name }) => name);
+  const complete = names.includes(nameOf(COMPLETE)) && !names.includes(nameOf(UNDOING));
+  const isOwn = (name: string, kinds: readonly string[]) => {
+    const [, , own, kind] = STEP_FILE.exec(name) ?? [];
+    return own !== undefined && own === write && kinds.includes(kind!);
+  };
+  const done = [...TEXTS, "away", ...(complete ? ["gone"] : [])];
+  const isNeedless = (name: string) => isOwn(name, done) || name === DONE || name === nameOf(UNDOING) || name.startsWith(`${WRITER}-`);
+  // Obsidian knows a note that moved here by this path. And on Windows a folder gets no other name while a window that was loaded again in the middle of a
+  // write keeps a file in it open. Only the name of the owner and the one that says how far the write is have to stay until then.
+  for (const name of [...names.filter(isNeedless), nameOf(PLANNED)]) if (names.includes(name)) await files.remove(`${WORK}/${name}`).catch(() => undefined);
+  let folder = aside;
+  if (!(await files.move(WORK, folder))) {
+    folder = `${aside}-${token()}`;
+    if (!(await files.move(WORK, folder))) throw new InputError(`${folder} is taken`);
+  }
+  // From here on, no late rename finds the folder.
+  const late = complete ? undefined : (await files.list(folder))?.find(({ name }) => isOwn(name, ["gone"]));
+  if (late) await files.move(folder, WORK);
+  else await clear(files, folder, write);
+  return late?.name;
+}
+export const notGone = (reason: string) =>
+  new InputError(`All files are as they should be, but ${WORK} cannot go away now: ${reason}. Recover again to end this`);
+export const notBack = (name: string) => new InputError(`${WORK}/${name} came there during the recovery, and is not back; start it again`);
+
+/**
+ * Remove a folder beside the lock. The files of a write go when `write` is its token, or when the journal there has it. A removed note, a file of another
+ * write, and a file that nobody knows stay, and the folder with them. The name goes last, because it says whose folder this is.
+ */
+async function clear(files: VaultFiles, folder: string, write?: string): Promise<void> {
+  try {
+    const names = ((await files.list(folder)) ?? []).map(({ name }) => name);
+    const journal = JOURNALS.map(nameOf).find((name) => names.includes(name));
+    const token = write ?? (journal && tokenOf(await files.read(`${folder}/${journal}`)));
+    const isText = (name: string) => {
+      const [, , other, kind] = STEP_FILE.exec(name) ?? [];
+      return other !== undefined && other === token && TEXTS.includes(kind!);
+    };
+    const isMark = (name: string) => [...JOURNALS, UNDOING].map(nameOf).includes(name) || name === DONE || name.startsWith(WRITER);
+    for (const name of names.filter(isText)) await files.remove(`${folder}/${name}`);
+    if (names.some((name) => !isText(name) && !isMark(name))) return;
+    for (const name of names.filter(isMark).sort((left, right) => Number(left === WRITER) - Number(right === WRITER))) await files.remove(`${folder}/${name}`);
+    if ((await files.list(folder))?.length === 0) await files.removeFolder(folder);
+  } catch {
+    // It only takes some space, and the next write tries again.
   }
 }
 
 const message = ({ taken, edited }: Recovery) =>
   [...taken.map((path) => `${path} is taken`), ...edited.map(({ path }) => `${path} has another text`)].join(", ");
 
-function named(text: Uint8Array | undefined): { id?: string; device?: string; pid?: number; host?: string } | undefined {
-  try {
-    const owner = text && (JSON.parse(textOf(text)) as unknown);
-    return typeof owner === "object" && owner ? owner : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Compare the collection with the plan, look at each place, and make the steps. Nothing changes. */
-async function prepared(files: VaultFiles, change: Change, state: CollectionState, seen: ReadonlyMap<string, Seen> = new Map()) {
+async function prepared(files: VaultFiles, change: Change, state: CollectionState, write: string, seen: ReadonlyMap<string, Seen> = new Map()) {
   const moves = [...change.moves, ...change.carried];
   const [olds, sources, targets] = [
     [...change.files, ...change.removed].flatMap(({ path, before }) => (before ? [{ path, before }] : [])),
@@ -462,13 +621,15 @@ async function prepared(files: VaultFiles, change: Change, state: CollectionStat
   if (odd !== undefined) throw new InputError(`Obsidian writes a normal space for the no-break space in ${odd}; ${stay}`);
 
   const ignoresCase = (await files.stat(`${WORK}/${WRITER.toUpperCase()}`)) !== undefined;
-  const { now, known } = await walked(files, ignoresCase, async (path) => {
+  const { now, known, unread } = await walked(files, ignoresCase, async (path) => {
     const [before, digest] = [seen.get(path), state.get(path.normalize("NFC"))];
     // Two files with one path have one entry, which says nothing about each of them.
     if (!before || !digest || digest.includes(" ") || planned.has(path)) return undefined;
     const after = await files.stat(path);
     return after?.mtime === before.mtime && after.size === before.size ? digest : undefined;
   });
+  const [held] = [...unread].filter(([path]) => isDigest(state.get(path.normalize("NFC"))));
+  if (held) throw new InputError(`${held[0]} cannot be read now: ${held[1]}. Another program can have it open, so try again; ${stay}`);
   refuseChanged(state, collectionState(now, { known }));
   for (const { path, before } of olds) if (!now.holds(path, before)) throw new InputError(`${path} changed after the plan; ${stay}`);
   for (const path of sources) if (!now.has(path)) throw new InputError(`${path} is gone since the plan; ${stay}`);
@@ -476,12 +637,12 @@ async function prepared(files: VaultFiles, change: Change, state: CollectionStat
   const places = [...moves, ...targets.map((path) => ({ from: path, to: path }))].map(({ from, to }) => ({ from: from.normalize("NFC"), to }));
   const [blocked] = blockedTargets(now, namesOf(now), places, (path) => leaving.has(path), change.recased);
   if (blocked) throw new InputError(`${blocked}; ${stay}`);
-  return stepsOf(change, now);
+  return stepsOf(change, now, write);
 }
 
-/** The files as they are now, for a comparison with the plan. `known` gives the digest of a note that needs no reading. */
+/** The files as they are now, for a comparison with the plan, and why some cannot be read. `known` gives the digest of a note that needs no reading. */
 async function walked(files: VaultFiles, ignoresCase: boolean, known: (path: string) => Promise<string | undefined>) {
-  const [now, digests] = [new MemoryFiles([], { ignoresCase }), new Map<string, string>()];
+  const [now, digests, unread] = [new MemoryFiles([], { ignoresCase }), new Map<string, string>(), new Map<string, string>()];
   const scope = scopeOf(await files.read("typedmark.md"));
   const walk = async (folder: string): Promise<void> => {
     const entries = (await files.list(folder)) ?? [];
@@ -497,17 +658,17 @@ async function walked(files: VaultFiles, ignoresCase: boolean, known: (path: str
       else {
         const digest = scope.governs(path) ? undefined : await known(path);
         if (digest) digests.set(path, digest);
-        // Of a file that nobody can read, the plan had only the name too.
-        now.set(path, digest ? undefined : await files.read(path).catch(() => undefined));
+        const failed = (error: unknown) => void unread.set(path, told(error).message);
+        now.set(path, digest ? undefined : ((await files.read(path).catch(failed)) ?? undefined));
       }
     }
   };
   await walk("");
-  return { now, known: (path: string) => digests.get(path) };
+  return { now, unread, known: (path: string) => digests.get(path) };
 }
 
 /** The steps of a change, the texts for the work folder, and the folders that a step needs and that are not there. */
-function stepsOf(change: Change, now: MemoryFiles) {
+function stepsOf(change: Change, now: MemoryFiles, write: string) {
   const steps: Step[] = [];
   const contents = new Map<string, Uint8Array>();
   const removed = new Map<Step, Uint8Array>();
@@ -517,7 +678,7 @@ function stepsOf(change: Change, now: MemoryFiles) {
   const moves = [...change.moves, ...change.carried];
   const wanted = new Set([...moves.map(({ to }) => to), ...change.files.map(({ path }) => path)].map(caseless));
   const keep = (kind: string, content: Uint8Array) => {
-    contents.set(inWork(steps.length, kind), content);
+    contents.set(inWork(write, steps.length, kind), content);
     return digest(content);
   };
   /** A place that nothing has and that nothing gets, in the folder of the target. */
@@ -541,7 +702,7 @@ function stepsOf(change: Change, now: MemoryFiles) {
   const left = new Set(moves.map(({ from }) => from));
   for (const { path, before } of change.removed)
     if (!left.has(path)) {
-      move(afterRecasing(path), inWork(steps.length, "gone"));
+      move(afterRecasing(path), inWork(write, steps.length, "gone"));
       removed.set(steps.at(-1)!, before);
     }
   // A disk can take two names in another case for one, so a place is free when no file leaves it under any case.
@@ -556,9 +717,9 @@ function stepsOf(change: Change, now: MemoryFiles) {
       count(from, -1);
       return false;
     });
-    // A circle: one file goes aside, and its place is free.
+    // A circle: a file that is in the way goes aside, and its place is free.
     if (waiting.length === pending.length) {
-      const [first] = waiting;
+      const first = waiting.find(({ from }) => waiting.some(({ to }) => caseless(to) === caseless(from)));
       const place = free(first!.to);
       move(first!.from, place);
       count(first!.from, -1);
@@ -588,24 +749,43 @@ async function lastLook(files: VaultFiles, change: Change): Promise<string[]> {
     const now = await files.read(path);
     if (!now || !sameBytes(now, content)) changed.push(path);
   }
-  const look = looker(files, vaultName);
+  const look = looker(files);
   for (const { to } of change.carried) if (!(await look(to))) changed.push(to);
   return changed;
 }
 
-/** What is at a path. Each folder is listed once. */
-function looker(files: VaultFiles, keyOf: (path: string) => string) {
+/**
+ * What a path finds, with the name that its folder lists. Each folder is listed once, and below a file there is nothing. Only the disk knows which names are
+ * one for it, so with `ignoresCase` it says whether another name finds something.
+ */
+function looker(files: VaultFiles, ignoresCase = false) {
   const folders = new Map<string, Map<string, Entry["kind"]>>();
-  return async (path: string): Promise<Entry["kind"] | undefined> => {
+  const look = async (path: string): Promise<Entry | undefined> => {
     const folder = dirname(path);
     let entries = folders.get(folder);
     if (!entries) {
-      const listed = (await files.list(folder === "." ? "" : folder)) ?? [];
-      entries = new Map(listed.map(({ name, kind }) => [keyOf(name), kind]));
+      const listed = folder === "." ? await files.list("") : (await look(folder))?.kind === "folder" ? await files.list(folder) : [];
+      entries = new Map(listed?.map(({ name, kind }) => [vaultName(name), kind]));
       folders.set(folder, entries);
     }
-    return entries.get(keyOf(basename(path)));
+    const name = vaultName(basename(path));
+    const kind = entries.get(name);
+    if (kind) return { name, kind };
+    if (!ignoresCase || !entries.size || !(await files.stat(path))) return undefined;
+    const same = [...entries.keys()].filter((other) => caseless(other) === caseless(name));
+    const found = same.find((other) => other.toLowerCase() === name.toLowerCase()) ?? same[0] ?? name;
+    return { name: found, kind: entries.get(found) ?? "file" };
   };
+  return look;
+}
+
+/** Whether the files are as a step leaves them. */
+async function isDone(files: VaultFiles, step: Step, look: (path: string) => Promise<Entry | undefined>): Promise<boolean> {
+  const there = await look(step.path);
+  if (step.kind === "move") return there !== undefined && !(await look(step.from));
+  if (there?.kind !== "file") return false;
+  const now = await files.read(step.path);
+  return now !== undefined && digest(now) === step.after;
 }
 
 /** How one step goes back. Without `move` and `text`, it is as if it never began. */
@@ -619,69 +799,195 @@ interface Undo {
   /** Without `now`, the file is gone and comes back. */
   text?: { path: string; now?: Uint8Array; old: Uint8Array };
 }
+/** What is in the work folder. `planned`: nothing has changed. `begun`: files have to go back. `complete` and `undone`: only the folder is left. */
+interface Found {
+  state: "planned" | "begun" | "complete" | "undone";
+  /** The token of the write. A write that stopped before its journal has none. */
+  write?: string;
+  recovery: Recovery;
+  undo: Undo[];
+}
 
-/** Whether a journal is one of this writer. The one of `writeFiles` has no form. */
-export function isVaultJournal(text: Uint8Array): boolean {
+const TOKEN = /^[\da-f]{12}$/u;
+function parsed(text: Uint8Array | undefined): Record<string, unknown> | undefined {
   try {
-    return (JSON.parse(textOf(text)) as { form?: unknown }).form !== undefined;
+    const value = text && (JSON.parse(textOf(text)) as unknown);
+    return typeof value === "object" && value ? (value as Record<string, unknown>) : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
+const ownerIn = (text: Uint8Array | undefined): { id?: string; device?: string; pid?: number; host?: string } | undefined => parsed(text);
+function tokenOf(text: Uint8Array | undefined): string | undefined {
+  const { form, token } = parsed(text) ?? {};
+  return form === FORM && typeof token === "string" && TOKEN.test(token) ? token : undefined;
+}
+
+/** Whether a work folder is one of this writer. A command has no token in its names, and no form in its journal. */
+export async function isOfVault(files: VaultFiles): Promise<boolean> {
+  const names = new Set((await files.list(WORK))?.map(({ name }) => name));
+  if ([...names].some((name) => STEP_FILE.test(name)) || [COMPLETE, UNDOING, UNDONE].some((file) => names.has(nameOf(file)))) return true;
+  const journal = [JOURNAL, PLANNED].find((file) => names.has(nameOf(file)));
+  return journal !== undefined && parsed(await files.read(journal))?.form !== undefined;
+}
+
 function journalOf(text: Uint8Array | undefined): VaultJournal {
-  let journal: VaultJournal | null;
-  try {
-    journal = JSON.parse(textOf(text ?? EMPTY)) as VaultJournal | null;
-  } catch {
-    throw new InputError(`${JOURNAL} cannot be read, so nothing was restored. The old texts are in that folder, as <number>.old and <number>.gone`);
-  }
-  if (journal?.form !== FORM) throw new InputError(`Another version of TypedMark wrote ${JOURNAL}, so nothing was restored. Recover with that version`);
-  return journal;
+  const journal = parsed(text);
+  if (journal && journal.form !== undefined && journal.form !== FORM)
+    throw new InputError(`Another version of TypedMark wrote ${JOURNAL}, so nothing was restored. Recover with that version`);
+  const { steps } = journal ?? {};
+  const isText = (value: unknown) => typeof value === "string";
+  const isStep = (step: unknown) => {
+    const { kind, from, path, before, after } = (typeof step === "object" && step ? step : {}) as Record<string, unknown>;
+    if (!isText(path)) return false;
+    return kind === "move" ? isText(from) : isText(after) && (kind === "create" || (kind === "text" && isText(before)));
+  };
+  if (!tokenOf(text) || !Array.isArray(steps) || !steps.every(isStep)) throw new InputError(`${JOURNAL} cannot be read, so nothing was restored. ${BY_HAND}`);
+  return journal as unknown as VaultJournal;
 }
 
-/** What an interrupted write left, and the way back from the last step that began. It only reads. */
-export async function examine(files: VaultFiles): Promise<{ recovery: Recovery; undo: Undo[] }> {
+/** Stop before anything changes when a journal has a path that is no place in the collection. It can come from a sync tool. */
+async function refuseOutside({ token, steps }: VaultJournal, windows: boolean, look: (path: string) => Promise<Entry | undefined>): Promise<void> {
+  const known = new Set<string>();
+  for (const [index, step] of steps.entries())
+    for (const path of step.kind === "move" ? [step.from, step.path] : [step.path]) {
+      if (known.has(path) || (step.kind === "move" && path === step.path && path === inWork(token, index, "gone"))) continue;
+      known.add(path);
+      let isInside = isPlace(path);
+      for (let above = path; isInside && above !== "."; above = dirname(above)) {
+        const found = await look(above);
+        // A name that its folder lists is one that this system keeps.
+        isInside = (isPlace(basename(above), windows) || found?.name === vaultName(basename(above))) && (above === path || found?.kind !== "link");
+      }
+      if (!isInside)
+        throw new InputError(
+          `${JOURNAL} has the path ${path}, which is no place in this collection on this system, so nothing was restored. Recover on the device that wrote. ${BY_HAND}`,
+        );
+    }
+}
+
+/** What a write that runs knows about itself: its journal, and the step that it began last. */
+interface Known extends VaultJournal {
+  begun: number;
+}
+
+/** What an interrupted write left, and the way back from the last step that began. It only reads. With `id`, the journal has to be the one of that device. */
+export async function examine(files: VaultFiles, windows: boolean, id?: string, known?: Known): Promise<Found> {
   const recovery: Recovery = { half: [], edited: [], taken: [], missing: [], lost: [] };
   const undo: Undo[] = [];
   const names = new Set((await files.list(WORK))?.map(({ name }) => name));
-  if (!names.has(basename(JOURNAL))) return { recovery, undo };
-  const { steps } = journalOf(await files.read(JOURNAL));
-  const has = (step: number, kind: string) => names.has(`${step}.${kind}`);
-  const keyOf = (await files.stat(JOURNAL.toUpperCase())) ? caseless : vaultName;
-  const onDisk = looker(files, keyOf);
+  const journals = new Map<string, Uint8Array>();
+  for (const file of JOURNALS) if (names.has(nameOf(file))) journals.set(file, (await files.read(file)) ?? EMPTY);
+  // For a write that runs, the journal of another one says nothing.
+  const there = (...all: string[]) => all.find((file) => journals.has(file) && (!known || tokenOf(journals.get(file)) === known.token));
+  const parts = [...names].flatMap((name) => {
+    const [, , token, kind] = STEP_FILE.exec(name) ?? [];
+    return token === undefined ? [] : [{ token, kind }];
+  });
+  let state: Found["state"] = "planned";
+  // A removed note that came into the folder after the way back still has to go back.
+  if (there(UNDONE) && !parts.some(({ kind }) => kind === "gone")) state = "undone";
+  else if (there(COMPLETE) && !names.has(nameOf(UNDOING))) state = "complete";
+  else if (there(JOURNAL, COMPLETE, UNDONE) || (known && known.begun >= 0)) state = "begun";
+
+  let journal: VaultJournal | undefined = known;
+  let write = known?.token;
+  if (!known) {
+    const name = there(JOURNAL, COMPLETE, UNDONE, PLANNED);
+    const text = name && journals.get(name);
+    if (state === "begun") journal = journalOf(text || undefined);
+    write = tokenOf(text || undefined);
+    const tokens = [...parts.map(({ token }) => token), ...[...journals.values()].map(tokenOf)];
+    if (parts.length && (!name || (state === "planned" && parts.some(({ kind }) => kind !== "old" && kind !== "new"))))
+      throw new InputError(
+        `${WORK} has no journal, so nothing was restored. When a sync tool brings this folder, wait for the rest of it, and recover again. ${BY_HAND}`,
+      );
+    if (tokens.some((token) => token !== write) || (id !== undefined && [...journals.values()].some((own) => (parsed(own)?.id ?? id) !== id)))
+      throw new InputError(`${WORK} has the files of two writes, so nothing was restored. ${BY_HAND}`);
+  }
+  if (state !== "begun" || !journal || write === undefined) return { state, write, recovery, undo };
+
+  const { steps } = journal;
+  const look = looker(files, (await files.stat(`${WORK}/${WRITER.toUpperCase()}`)) !== undefined);
+  if (!known) await refuseOutside(journal, windows, look);
+  const file = (step: number, kind: string) => inWork(write, step, kind);
+  const has = (step: number, kind: string) => names.has(nameOf(file(step, kind)));
+  /** With this name of the journal, the marks can be gone already. */
+  const allBack = there(UNDONE) !== undefined;
+  const isBack = (step: number) => allBack || has(step, "back");
   /** What the steps before this one leave at a place when they are back. */
   const later = new Map<string, Entry["kind"] | undefined>();
-  const at = async (path: string) => (later.has(keyOf(path)) ? later.get(keyOf(path)) : await onDisk(path));
+  const at = async (path: string) => {
+    const own = vaultName(path);
+    if (later.has(own)) return later.get(own);
+    const found = await look(path);
+    if (!found) return undefined;
+    // The disk can find a file that is gone by then, under another name.
+    const real = dirname(own) === "." ? found.name : `${dirname(own)}/${found.name}`;
+    return later.has(real) ? later.get(real) : found.kind;
+  };
   /** Put something at a place, and give the folder that is missing for it. */
   const place = async (path: string, kind: Entry["kind"]) => {
     const folder = dirname(path);
     const needed = folder !== "." && !(await at(folder)) ? { folder } : {};
-    for (let above = folder; above !== "."; above = dirname(above)) if (!(await at(above))) later.set(keyOf(above), "folder");
-    later.set(keyOf(path), kind);
+    for (let above = folder; above !== "."; above = dirname(above)) {
+      const own = await at(above);
+      if (!own) later.set(vaultName(above), "folder");
+      else if (own !== "folder" && !recovery.taken.includes(above)) recovery.taken.push(above);
+    }
+    later.set(vaultName(path), kind);
     return needed;
   };
-  /** Name a file by its place before the write. */
-  const missing = (path: string, before: number) => {
+  /** Name a file by its place before the write, which it has when all is back. */
+  const name = (list: string[], path: string, before: number) => {
     let old = path;
     for (const step of steps.slice(0, before).reverse())
       if (step.kind === "move" && `${old}/`.startsWith(`${step.path}/`)) old = step.from + old.slice(step.path.length);
-    if (!recovery.missing.includes(old)) recovery.missing.push(old);
+    if (!list.includes(old)) list.push(old);
   };
-  const last = steps.findLastIndex((_, step) => has(step, "start"));
+
+  let last = Math.max(
+    known?.begun ?? -1,
+    steps.findLastIndex((_, step) => has(step, "start") || isBack(step)),
+  );
+  // A power loss or a sync tool can lose a mark. A step that did something although it has none goes back too.
+  const isLost = async (step: number) => {
+    const [own, before] = [steps[step], steps[step - 1]];
+    const there = own && (await look(own.path));
+    if (before && isBack(step - 1)) return false;
+    // A removed note that is in neither place is lost, and somebody has to hear it.
+    if (own?.kind === "move" && !there) return own.path === file(step, "gone") && !(await look(own.from));
+    if (!there) return false;
+    if (before?.kind === "move" && caseless(before.from) === caseless(own.path)) {
+      // The file here can be the one that the step before this one did not move. A change of case goes over a free name, and only the listed names tell then.
+      const isThere = async (path: string) => (await look(path))?.name === vaultName(basename(path));
+      const isRecased = own.kind === "move" && own.from === before.path;
+      if (isRecased ? !(await isThere(own.path)) || (await isThere(before.from)) : !(await look(before.path))) return false;
+    }
+    if (own.kind === "move") return !(await look(own.from));
+    const now = there.kind === "file" ? await files.read(own.path) : undefined;
+    if (!now || (own.kind === "text" && digest(now) === own.before)) return false;
+    return digest(now) === own.after || startOf(now, await files.read(file(step, "new")));
+  };
+  while (!known && (await isLost(last + 1))) last++;
+
+  /** Where the write stopped, or a recovery after it: only of this step can the file be in each of its two places. */
+  const stop = steps.findLastIndex((_, step) => step <= last && !isBack(step));
   for (let step = last; step >= 0; step--) {
-    if (has(step, "back")) continue;
     const own = steps[step]!;
     const { path } = own;
+    // A removed note in the work folder is not back, whatever the marks say.
+    if (isBack(step) && !(path === file(step, "gone") && has(step, "gone"))) continue;
     const kind = await at(path);
     if (own.kind === "move") {
       const { from } = own;
       const before = await at(from);
-      if (kind && before) recovery.taken.push(from, ...(step === last ? [path] : []));
+      if (kind && before) recovery.taken.push(from, ...(step === stop ? [path] : []));
       else if (kind) {
         undo.push({ step, ...(await place(from, kind)), move: { from: path, to: from } });
-        later.set(keyOf(path), undefined);
+        later.set(vaultName(path), undefined);
         continue;
-      } else if (!before) missing(from, step);
+      } else if (!before) name(recovery.missing, from, step);
       undo.push({ step });
       continue;
     }
@@ -689,13 +995,13 @@ export async function examine(files: VaultFiles): Promise<{ recovery: Recovery; 
       recovery.taken.push(path);
       continue;
     }
-    const after = await files.read(inWork(step, "new"));
+    const after = await files.read(file(step, "new"));
     const now = kind && (await files.read(path));
     const seen = now && digest(now);
     // Only the step of the stop can have the start of a text.
     const unfinished = now !== undefined && step === last && startOf(now, after);
     if (own.kind === "create") {
-      const taken = inWork(step, "away");
+      const taken = file(step, "away");
       if (has(step, "away")) {
         // It is back already. Somebody can have saved it at that moment.
         const aside = (await files.read(taken)) ?? EMPTY;
@@ -712,15 +1018,14 @@ export async function examine(files: VaultFiles): Promise<{ recovery: Recovery; 
       const edited = seen !== own.after && !unfinished;
       if (seen !== own.after) recovery[edited ? "edited" : "half"].push({ path, digest: seen! });
       undo.push({ step, ...(edited ? { copy: { path, content: now } } : {}), move: { from: path, to: taken, content: now } });
-      later.set(keyOf(path), undefined);
+      later.set(vaultName(path), undefined);
       continue;
     }
-    const old = await files.read(inWork(step, "old"));
+    const old = await files.read(file(step, "old"));
     if (seen === own.before) undo.push({ step });
     // Only a power loss leaves such a copy. The other files can still go back.
     else if (!old || digest(old) !== own.before) {
-      if (now) recovery.lost.push(path);
-      else missing(path, step);
+      name(now ? recovery.lost : recovery.missing, path, step);
       undo.push({ step });
     } else if (!now) undo.push({ step, ...(await place(path, "file")), text: { path, old } });
     else {
@@ -730,32 +1035,29 @@ export async function examine(files: VaultFiles): Promise<{ recovery: Recovery; 
       undo.push({ step, ...(edited ? { copy: { path, content: now } } : {}), text: { path, now, old } });
     }
   }
-  return { recovery, undo };
+  return { state, write, recovery, undo };
 }
 
-/** Go back, one step after the other. Each one is noted, so that this can stop and start again. */
-export async function putBack(
-  files: VaultFiles,
-  undo: readonly Undo[],
-  copy?: (path: string, content: Uint8Array) => Promise<string>,
-): Promise<Array<{ path: string; copy: string }>> {
-  const copies: Array<{ path: string; copy: string }> = [];
+/**
+ * Go back, one step after the other. Each one is noted, so that this can stop and start again. `still` stops it when somebody else has the lock. The caller
+ * has copied each edited text away before.
+ */
+export async function putBack(files: VaultFiles, { state, write, undo }: Found, still: () => Promise<void> = async () => undefined): Promise<void> {
+  if (state !== "begun" || write === undefined) return;
   const changed = (path: string) => new InputError(`${path} changed during the recovery; start it again`);
-  for (const { step, folder, copy: edited, move, text } of undo) {
-    if (edited) {
-      if (!copy) throw changed(edited.path);
-      copies.push({ path: edited.path, copy: await copy(edited.path, edited.content) });
-    }
+  await still();
+  await files.create(UNDOING, EMPTY);
+  for (const { step, folder, move, text } of undo) {
     if (folder) await files.makeFolder(folder);
-    if (text) {
-      await files.create(inWork(step, "undo"), EMPTY);
-      if (!(await (text.now ? files.replace(text.path, text.now, text.old) : files.create(text.path, text.old)))) throw changed(text.path);
-    }
+    if (text) await files.create(inWork(write, step, "undo"), EMPTY);
+    if (text || move) await still();
+    if (text && !(await (text.now ? files.replace(text.path, text.now, text.old) : files.create(text.path, text.old)))) throw changed(text.path);
     if (move) {
       if (!(await files.move(move.from, move.to))) throw new InputError(`${move.to} is taken`);
       if (move.content && !sameBytes((await files.read(move.to)) ?? EMPTY, move.content)) throw changed(move.from);
     }
-    await files.create(inWork(step, "back"), EMPTY);
+    await files.create(inWork(write, step, "back"), EMPTY);
   }
-  return copies;
+  await still();
+  await named(files, UNDONE, JOURNAL, COMPLETE);
 }

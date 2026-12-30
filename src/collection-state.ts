@@ -17,6 +17,8 @@ export type CollectionState = Map<string, string>;
 const CONFIGURATION = "typedmark.md";
 const NAMED = "a file";
 const UNREADABLE = "unreadable";
+/** Whether the plan read the file of an entry. */
+export const isDigest = (entry: string | undefined) => entry !== undefined && entry !== NAMED && entry !== UNREADABLE;
 /** Folders of the metadata directory that the model reads through a link. */
 const FOLLOWED = ["schemas", "property-sets"];
 
