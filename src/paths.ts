@@ -21,11 +21,13 @@ export function isPlace(path: string): boolean {
   const segments = path.split("/");
   return !path.includes("\0") && !segments.some((segment) => ["", ".", ".."].includes(segment)) && !isWork(segments[0]!.toLowerCase());
 }
+/** A name such as `aux.md`. Windows 11 keeps it, and an older one gives the device. */
+const DEVICE_FILE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])\.[^<>:"|?*\\]*[^<>:"|?*\\. ]$/iu;
 /**
- * Whether Windows keeps a name of a journal that no folder lists. `had` says that a file with this name was there before the write: then it can be a name such
- * as `aux.md`, which Windows 11 keeps, but no path of its own and no stream of another file.
+ * Whether Windows keeps a name of a journal that no folder lists: not a stream of another file, and not another name, which `a.md.` gives. `had` says that
+ * a file with this name was there before the write.
  */
-export const isName = (name: string, had: boolean) => !/[:\\]/u.test(name) && (had || !WINDOWS_NAME.test(name));
+export const isName = (name: string, had: boolean) => (had && DEVICE_FILE.test(name)) || !(name.includes("\\") || WINDOWS_NAME.test(name));
 
 export function exclusionPatterns(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [".git/**"];

@@ -279,9 +279,8 @@ test("what another program saves while a recovery waits for a file is not overwr
   const busy = () => Object.assign(new Error("EBUSY: resource busy or locked"), { code: "EBUSY" });
   const root = folder({ "a.md": "old", "b.md": "b" });
   const files = vaultOnDisk(root);
-  const writes = fs.writeFileSync;
-  const texts = spyOn(fs, "writeFileSync").mockImplementationOnce((...given) => {
-    writes(given[0], "saved");
+  const texts = spyOn(fs, "openSync").mockImplementationOnce((path) => {
+    fs.writeFileSync(path, "saved");
     throw busy();
   });
   try {
@@ -290,7 +289,7 @@ test("what another program saves while a recovery waits for a file is not overwr
     texts.mockRestore();
   }
   const moves = spyOn(fs, "renameSync").mockImplementationOnce((_, to) => {
-    writes(to, "made");
+    fs.writeFileSync(to, "made");
     throw busy();
   });
   try {
@@ -327,3 +326,55 @@ test("names that only a simple comparison takes for one are two files on this di
   await recoverFolder(half);
   expect(state(half)).toEqual(sorted(old));
 });
+
+test("a file whose name Windows gives to a device goes back to it", async () => {
+  // Windows 11 keeps such a file. No plan makes one, but a plan can give it another name.
+  const old = { ...OLD, "aux.md": "aux", "con.md": "con", "nul.md": "nul", "x.md": "x" };
+  const probe = folder(old);
+  if (!fs.readdirSync(probe).includes("aux.md")) return;
+  const { change } = wished(old, { edit: { "nul.md": "new" }, move: [["aux.md", "y.md"]], remove: ["con.md"], create: { "z.md": "z" } });
+  for (let at = 0; ; at++) {
+    const root = folder(old);
+    const { files, written } = stopping(vaultOnDisk(root), { at });
+    const { kind } = await new VaultWriter(files, DESK).write(change, collectionState(diskFiles(root)));
+    if (kind === "written") break;
+    expect(written.length).toBeGreaterThan(at);
+    if (fs.existsSync(join(root, "z.md")) || !fs.existsSync(join(root, WORK, "journal.json"))) continue;
+    await recoverFolder(root);
+    expect({ at, files: state(root) }).toEqual({ at, files: sorted(old) });
+  }
+  // The journal of a command, which took one away and gave the other a new name.
+  const root = folder({
+    ...OLD,
+    "y.md": "con",
+    [`${WORK}/journal.json`]: JSON.stringify({
+      entries: [{ path: "aux.md", before: digest(bytes("aux")) }],
+      folders: [],
+      moved: [{ from: "con.md", to: "y.md" }],
+    }),
+    [`${WORK}/0.gone`]: "aux",
+    [`${WORK}/placing`]: "",
+    [`${WORK}/${WRITER}`]: JSON.stringify(DESK.process),
+  });
+  await recoverFolder(root);
+  expect(state(root)).toEqual(sorted({ ...OLD, "aux.md": "aux", "con.md": "con" }));
+});
+
+test("a command that is ended while it writes over a text leaves the start of one text", async () => {
+  const root = folder({ "a.md": "" });
+  const path = join(root, "a.md");
+  const code = `const { vaultOnDisk } = await import(process.argv[1]);
+    const [files, old, next] = [vaultOnDisk(process.argv[2]), Buffer.alloc(3e6, "O"), Buffer.alloc(2e6, "N")];
+    console.log("go");
+    for (;;) { await files.replace("a.md", old, next); await files.replace("a.md", next, old); }`;
+  for (let times = 0; times < 25; times++) {
+    fs.writeFileSync(path, "O".repeat(3e6));
+    const child = Bun.spawn([process.execPath, "-e", code, resolve(import.meta.dir, "../src/folder-recovery.ts"), root], { stdout: "pipe" });
+    await child.stdout.getReader().read();
+    await Bun.sleep(times);
+    child.kill("SIGKILL");
+    await child.exited;
+    const now = fs.readFileSync(path, "utf8");
+    expect({ times, isOne: now === (now[0] ?? "").repeat(now.length) }).toEqual({ times, isOne: true });
+  }
+}, 60_000);
