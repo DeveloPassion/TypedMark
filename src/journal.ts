@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { WORK } from "./paths";
+import { isPlace, WORK } from "./paths";
 import { digest } from "./digest";
 import { InputError, reasonOf } from "./errors";
 import { diskFiles } from "./disk-files";
@@ -128,7 +128,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     commit(work);
   } catch (error) {
     try {
-      recoverFiles(collectionRoot);
+      restore(collectionRoot);
     } catch (failure) {
       const both = `${message(error)}; ${message(failure)}`;
       // The files that are not back matter also when a defect of this tool stopped the write or the recovery.
@@ -178,6 +178,11 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
  * otherwise the recovery stops before it changes anything.
  */
 export function recoverFiles(collectionRoot: string): Recovery {
+  return restore(collectionRoot, true);
+}
+
+/** `foreign` says that the journal comes from the disk, where a sync tool can have put it, and not from this write. */
+function restore(collectionRoot: string, foreign = false): Recovery {
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
   const content = contentOf(at);
@@ -186,6 +191,7 @@ export function recoverFiles(collectionRoot: string): Recovery {
   const { kept, missing, lost } = result;
   if (existsSync(join(work, "journal.json"))) {
     const journal = readJournal(work);
+    if (foreign) refuseOutside(collectionRoot, journal);
     const problems: string[] = [];
     let defect: { cause: unknown } | undefined;
     const attempt = (path: string, action: () => void) => {
@@ -287,7 +293,11 @@ const contentOf = (at: (path: string) => string) => (path: string) => {
 
 function readJournal(work: string): Journal {
   try {
-    return JSON.parse(readFileSync(join(work, "journal.json"), "utf8")) as Journal;
+    const journal = JSON.parse(readFileSync(join(work, "journal.json"), "utf8")) as Journal;
+    const { entries, moved = [], recased = [], folders } = journal;
+    const texts = [...entries.map(({ path }) => path), ...[...moved, ...recased].flatMap(({ from, to }) => [from, to]), ...folders];
+    if (texts.some((path) => typeof path !== "string")) throw new Error("a path is no text");
+    return journal;
   } catch (error) {
     throw new InputError(
       `${WORK}/journal.json cannot be read, so nothing was restored. The old files are in that folder, as <number>.old and <number>.gone`,
@@ -297,6 +307,30 @@ function readJournal(work: string): Journal {
       },
     );
   }
+}
+
+/** Folders of the metadata directory that the model reads through a link, so a write can go there too. */
+const FOLLOWED = /^[^/]+\/(?:schemas|property-sets)$/u;
+
+/** Stop before anything changes when the journal has a path that is no place in the collection. */
+function refuseOutside(root: string, { entries, moved = [], recased = [], folders }: Journal): void {
+  const windows = process.platform === "win32";
+  const files = diskFiles(root);
+  const isInside = (path: string) => {
+    if (!isPlace(path)) return false;
+    for (let above = path; above !== "."; above = dirname(above)) {
+      if (above !== path && files.kind(above) === "link" && !FOLLOWED.test(above)) return false;
+      // A name that its folder lists is one that this system keeps.
+      if (!isPlace(basename(above), windows) && listedName(files, above) !== basename(above)) return false;
+    }
+    return true;
+  };
+  const paths = [...entries.map(({ path }) => path), ...[...moved, ...recased].flatMap(({ from, to }) => [from, to]), ...folders];
+  const outside = paths.find((path) => !isInside(path));
+  if (outside === undefined) return;
+  throw new InputError(
+    `${WORK}/journal.json has the path ${outside}, which is no place in this collection on this system, so nothing was restored. The old files are in that folder, as <number>.old and <number>.gone`,
+  );
 }
 
 function flush(path: string): void {

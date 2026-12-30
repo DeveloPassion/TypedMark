@@ -8,8 +8,20 @@ export const WRITER = "writer";
 export const DONE = "done";
 export const INTERRUPTED = "An earlier write was interrupted; put the old files back with update <collection> --recover";
 export const MOVED_ON = "Another write or recovery came first. Make the plan again; nothing was written";
-export const elsewhere = (device: string) =>
-  `Another device writes: ${device}; wait for it. If it stopped, recover there. If that is not possible, remove ${WORK}/${WRITER} and recover here`;
+export const OVERTAKEN = "Another start of this app, or a command, took this write over, so it stopped here. Look at what is left";
+export const elsewhere = (device: string, file = WRITER) =>
+  `Another device writes: ${device}; wait for it. If it stopped, recover there. If that is not possible, remove ${WORK}/${file} and recover here`;
+/** A file of the vault writer in the work folder: the number of its step, the token of its write, and its kind. */
+export const STEP_FILE = /^(\d+)\.([\da-f]{12})\.(old|new|start|back|undo|gone|away)$/u;
+
+/** Names that Windows reads as something else: a stream of another file, a device, or the same name without its last sign (NTS-154). */
+export const WINDOWS_NAME = /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
+/** Whether a path of a journal can be a place in the collection: from its root, not above it, and not in the work folder. For `windows`, also a name that this system keeps. */
+export function isPlace(path: string, windows = false): boolean {
+  const segments = path.split("/");
+  if (path.includes("\0") || segments.some((segment) => ["", ".", ".."].includes(segment)) || isWork(segments[0]!.toLowerCase())) return false;
+  return !windows || !segments.some((segment) => segment.includes("\\") || WINDOWS_NAME.test(segment));
+}
 
 export function exclusionPatterns(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [".git/**"];

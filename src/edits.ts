@@ -27,7 +27,7 @@ import {
   storedLinks,
   type ParsedNoteLink,
 } from "./note-links";
-import { exclusionPatterns, isExcluded, WORK } from "./paths";
+import { exclusionPatterns, isExcluded, WINDOWS_NAME, WORK } from "./paths";
 import { withoutProblems, type Cause, type HeldBack, type Issue, type Tried } from "./repair-search";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
 import { followsLine04 } from "./specification-lines";
@@ -565,9 +565,6 @@ function strictly(link: ParsedNoteLink, source: string, model: CollectionModel, 
 }
 
 type Move = EditPlan["moves"][number];
-/** Names that Windows reads as something else: a stream of another file, a device, or the same name without its last sign (NTS-154). */
-const WINDOWS_NAME = /[<>:"|?*]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
-
 /** Why a target is no place of the collection, whatever is on the disk (CM-548). */
 export function outsideCollection({ windows }: Reading, config: Data, path: string, isNote: boolean): string | undefined {
   const segments = path.split("/");
