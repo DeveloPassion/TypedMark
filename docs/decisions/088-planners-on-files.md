@@ -28,6 +28,9 @@ Status: 2026-12-29. Step 4 of the [plugin decision](086-obsidian-plugin.md), for
 - **What writes to a folder is in one module,** `src/folder-writes.ts`. `suggest-types --write` has a plan too: `planSuggestions` chooses the notes, and `applySuggestions` writes them.
 - **`retype` plans on planned files.** The converted note lies over the files of the reading, and the edit planner works on that. The result is validated as it will be after the write. Nothing is copied.
   The planner looks at the files several times. When a later look differs from the first one, the plan stops, as it did when the copy differed.
+- **A form gets a type from the engine** (2026-12-30). `exportEffectiveSchema` gives each field of a type after composition and inheritance, the fields of each note with them.
+  `hintsOf` gives the limits of one definition, with the values of its vocabulary, as `create` shows them in `needs`. `parseNoteLink` and `resolveNoteLink` say which note a link reaches, and
+  `admittedBy` limits that to the `targets` of a field.
 - **The diff is in the engine too,** in `src/diff.ts`, so the plugin shows what the server shows.
 
 ## What a caller does

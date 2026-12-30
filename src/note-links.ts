@@ -260,7 +260,7 @@ function inlineLexer(parser: Marked): Lexer {
   return createNoteLinkLexer(parser.defaults.extensions);
 }
 
-type Resolution = { kind: "note" | "asset"; path: string } | { kind: "unresolved" };
+export type Resolution = { kind: "note" | "asset"; path: string } | { kind: "unresolved" };
 
 // Lookups by path, name, id and alias, built once per model instead of scanning every note for every link.
 interface LinkIndex {

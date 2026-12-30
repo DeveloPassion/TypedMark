@@ -623,7 +623,7 @@ empty validation report.
 A program without Node or a folder, such as an editor on a phone, uses `src/engine.ts`. It
 gets the files as bytes and the JSON Schemas as data. It reads, and it plans what `create`,
 `edit`, `rename`, `repair`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
-`OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `changeOf`
+`OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `exportEffectiveSchema` and `hintsOf` say what a form has to know of a type, and `resolveNoteLink` which note a link reaches. `changeOf`
 gives the files of a plan with their old and new bytes, `VaultWriter` writes such a change through the files of an app, such as
 Obsidian, and puts the old files back after a stop, and `src/folder-writes.ts` writes a plan to a
 folder. `bun run engine` bundles the entry for a browser and runs the golden vectors through the

@@ -29,7 +29,7 @@ import { planAddition } from "./add-system";
 import { applyAdoption, planAdoption } from "./adopt";
 import { findingsOfEdit } from "./added-findings";
 import { planSuggestions, suggestTypes } from "./suggest-types";
-import { exportCollectionEffectiveSchema } from "./effective-schema";
+import { exportEffectiveSchema } from "./effective-schema";
 import { renderPresentation, viewAnswer } from "./present";
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
@@ -210,7 +210,9 @@ async function main(): Promise<void> {
   } else if (command === "effective-schema") {
     // A read-only typedmark:effective-schema export; never stored in the collection (ES-9).
     // Its contract has a number for a limit, so also a large integer is one here.
-    console.log(exactJson(withoutCycles(exportCollectionEffectiveSchema({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }, first)), 2));
+    console.log(
+      exactJson(withoutCycles(exportEffectiveSchema(validatedModel({ collectionRoot: collectionAt(target), schemaDirectory: schemas() }), first)), 2),
+    );
   } else if (command === "suggest-types") {
     // Advice only (#119); --write stores note_type for high-confidence suggestions that then validate.
     const reading = readingOf(collectionAt(target), schemas());

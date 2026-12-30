@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { schemasIn } from "../src/folder";
-import { EffectiveSchemaError, exportCollectionEffectiveSchema } from "../src/effective-schema";
+import { schemasIn, validatedModel } from "../src/folder";
+import { EffectiveSchemaError, exportEffectiveSchema } from "../src/effective-schema";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];
@@ -52,7 +52,7 @@ function collection() {
 }
 
 test("exports effective fields with their origins (ES-1 to ES-8)", () => {
-  const document = exportCollectionEffectiveSchema({ collectionRoot: collection(), schemaDirectory }, "meeting");
+  const document = exportEffectiveSchema(validatedModel({ collectionRoot: collection(), schemaDirectory }), "meeting");
   expect(schemasIn(schemaDirectory).validate("effective-schema.schema.json", document)).toEqual([]);
   expect(document).toMatchObject({ contract: "typedmark:effective-schema", note_type: "meeting", ancestors: ["event"], inputs: ["status"] });
   expect(document.mandatory_tags).toEqual(["work", "event"]);
@@ -70,6 +70,6 @@ test("refuses abstract and unknown types and never writes into the collection (E
   const root = collection();
   const before = readdirSync(join(root, ".typedmark"), { recursive: true }).sort();
   for (const type of ["event", "missing"])
-    expect(() => exportCollectionEffectiveSchema({ collectionRoot: root, schemaDirectory }, type)).toThrow(EffectiveSchemaError);
+    expect(() => exportEffectiveSchema(validatedModel({ collectionRoot: root, schemaDirectory }), type)).toThrow(EffectiveSchemaError);
   expect(readdirSync(join(root, ".typedmark"), { recursive: true }).sort()).toEqual(before);
 });

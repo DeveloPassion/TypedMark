@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { viewInFolder } from "../src/folder-view";
+import { exportEffectiveSchema } from "../src/effective-schema";
 import { bundleEngine, filesBelow, runEngine, schemaData } from "../scripts/check-engine";
 import { schemasIn, validatedModel } from "../src/folder";
 import { parseMarkdown } from "../src/frontmatter";
@@ -87,6 +88,8 @@ test("the engine for a browser gives the answers of a folder, for each note and 
     const language = { language: "fr" };
     expect(answer(() => engine.describeCollection(own, language))).toBe(answer(() => describeCollection(model, language)));
     for (const { path } of model.documents) expect(answer(() => engine.readNote(own, path))).toBe(answer(() => readNote(model, path)));
+    for (const type of model.schemas.keys())
+      expect(answer(() => engine.exportEffectiveSchema(own, type))).toBe(answer(() => exportEffectiveSchema(model, type)));
     for (const file of filesBelow(root).flatMap(([path]) => /^\.typedmark\/views\/(.+)\.md$/u.exec(path)?.[1] ?? [])) {
       const shown = answer(() => open.present(file, "fr"));
       expect(shown).toBe(answer(() => viewInFolder(root, schemaDirectory, file, "fr", undefined, { registry: schemas })));
@@ -94,4 +97,38 @@ test("the engine for a browser gives the answers of a folder, for each note and 
     }
   }
   expect(views).toBeGreaterThan(5);
+});
+
+test("a form gets the fields of a type with their limits, and the note that a link reaches", async () => {
+  const engine = runEngine(await bundleEngine());
+  const fm = (yaml: string) => new TextEncoder().encode(`---\nspecification_version: 0.4.0\ndescription: D.\n${yaml}---\n`);
+  const files = new engine.MemoryFiles([
+    ["typedmark.md", fm("name: form\nextensions: {typedmark:reuse: 0.1.0}\nvocabularies: {levels: {values: [low, high]}}\n")],
+    [".typedmark/schemas/base.md", fm("abstract: true\nfrontmatter: {size: {type: integer, min: 1, max: 5, nullable: true}}\n")],
+    [
+      ".typedmark/schemas/task.md",
+      fm(
+        "extends: base\nstorage: {folder_pattern: Tasks}\nfrontmatter:\n  level: {type: text, allowed_values_from: levels, nullable: true}\n  after: {type: link, format: note_link, targets: [task], nullable: true}\n",
+      ),
+    ],
+    [".typedmark/schemas/idea.md", fm("storage: {folder_pattern: Ideas}\n")],
+    ["Tasks/One.md", new TextEncoder().encode("---\nnote_type: task\n---\n")],
+    ["Ideas/One.md", new TextEncoder().encode("---\nnote_type: idea\n---\n")],
+  ]);
+  const model = new engine.OpenCollection(new engine.SchemaRegistry(schemaData(schemaDirectory)), files).model();
+  const { fields } = engine.exportEffectiveSchema(model, "task");
+  const hints = (name: string) => engine.hintsOf(fields[name].definition, model.config.vocabularies);
+  expect(hints("size")).toEqual({ type: "integer", min: 1, max: 5 });
+  expect(hints("level")).toEqual({ type: "text", allowed_values: ["low", "high"], allowed_values_from: "levels" });
+  expect([fields.size.origin.kind, fields.tags]).toEqual([
+    "ancestor",
+    { definition: { type: "tags", nullable: false, default_value: [] }, origin: { kind: "core" } },
+  ]);
+
+  const link = engine.parseNoteLink("[[One|first]]")!;
+  expect(link).toMatchObject({ target: "One", displayText: "first" });
+  expect(() => engine.resolveNoteLink(link, "Home.md", model)).toThrow("NL-19");
+  const { targets } = fields.after.definition;
+  expect(engine.resolveNoteLink(link, "Home.md", model, engine.admittedBy(model, targets))).toEqual({ kind: "note", path: "Tasks/One.md" });
+  expect(engine.resolveNoteLink(engine.parseNoteLink("[[Nobody]]")!, "Home.md", model)).toEqual({ kind: "unresolved" });
 });

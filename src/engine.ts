@@ -11,10 +11,14 @@ export type { CollectionModel, CollectionNote, ManagedNote, PlannedFiles } from 
 export { type CollectionState, collectionState, refuseChanged } from "./collection-state";
 export { type CreatePlan, type CreateRequest, planCreate } from "./create";
 export { diffOf, type FileDiff, type Part } from "./diff";
+export { EffectiveSchemaError, exportEffectiveSchema } from "./effective-schema";
 export { EditError, type EditPlan, type EditRequest, planEdit } from "./edits";
 export { InputError, reasonOf } from "./errors";
+export { type FieldHints, hintsOf } from "./field-needs";
+export type { FieldDefinition, Vocabularies } from "./field-values";
 export { NoteCache } from "./note-cache";
 export { OpenCollection } from "./open-collection";
+export { admittedBy, NoteLinkError, type ParsedNoteLink, parseNoteLink, type Resolution, resolveNoteLink } from "./note-links";
 export { isWork } from "./paths";
 export { type Presentation, type PresentedRow, type ReadCollection, presentView, renderPresentation, viewAnswer, ViewPresentationError } from "./present";
 export * from "./read";

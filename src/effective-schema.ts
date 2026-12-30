@@ -1,4 +1,3 @@
-import { validatedModel } from "./folder";
 import { InputError } from "./errors";
 import { noteFieldDefinitions, refuseConfiguration, type CollectionModel } from "./collection-model";
 import { DEFAULT_SEVERITIES } from "./validator";
@@ -46,9 +45,4 @@ export function exportEffectiveSchema(model: CollectionModel, type: string): Dat
     unknown_field: schema.unknown_field ?? model.config.validation_defaults?.unknown_field ?? DEFAULT_SEVERITIES.unknown_field ?? "error",
     ...optional,
   };
-}
-
-/** Read one collection snapshot and export one type's document. */
-export function exportCollectionEffectiveSchema(input: { collectionRoot: string; schemaDirectory: string }, type: string): Data {
-  return exportEffectiveSchema(validatedModel(input), type);
 }
