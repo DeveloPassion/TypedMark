@@ -678,14 +678,25 @@ test("a step whose mark is lost goes back too", async () => {
 
 test("a new case of a name with decomposed letters is written, and goes back", async () => {
   // Obsidian writes each new name with composed letters, and NTFS takes the two forms for two names.
-  const files = { ...OLD, "Caf\u00e9.md": "coffee", "D\u00e9/\u00e9.md": "in a folder" };
-  const wish: Wish = {
+  const files = { ...OLD, "Caf\u00e9.md": "coffee", "D\u00e9/\u00e9.md": "in a folder", "D\u00e9/x.md": "x" };
+  const names: Wish = {
     move: [
       ["Caf\u00e9.md", "CAF\u00c9.md", "more coffee"],
       ["D\u00e9/\u00e9.md", "D\u00e9/\u00c9.md", "in a folder"],
     ],
   };
-  for (const options of [DISKS["a desktop that ignores case"], DISKS["a desktop"]]) {
+  const folder: Wish = {
+    move: [
+      ["D\u00e9/\u00e9.md", "D\u00c9/\u00e9.md", "in a folder"],
+      ["D\u00e9/x.md", "D\u00c9/x.md", "x"],
+    ],
+    recase: [["D\u00e9", "D\u00c9"]],
+  };
+  for (const [options, wish] of [
+    [DISKS["a desktop that ignores case"], names],
+    [DISKS["a desktop"], names],
+    [DISKS["a desktop that ignores case"], folder],
+  ] as const) {
     const start = new Vault(files, options);
     start.decompose();
     const vault = start.copy();
@@ -824,4 +835,87 @@ test("one file of another write is enough to stop, and an only copy beside the l
   expect(await written(next, WISH).result).toEqual({ kind: "written" });
   expect(next.get(`${beside}/0.${token}.gone`)).toBe("a text");
   expect(next.get(`${beside}/0.${token}.old`)).toBeUndefined();
+});
+
+test("a journal that a window keeps open does not keep the lock", async () => {
+  // Windows gives the folder no other name while a window that is gone has a file in it open, and that window ends only with this one.
+  const start = await stopped("create", "z.md");
+  for (const name of ["journal.json", "complete"]) {
+    const vault = name === "complete" ? new Vault(OLD) : again(start);
+    const move = vault.move.bind(vault);
+    let open: string | undefined;
+    vault.move = async (from, to) => {
+      if (from === WORK && open && vault.items.has(open)) throw new Error("EPERM: operation not permitted, rename");
+      const isDone = await move(from, to);
+      // The handle goes along with the new name of the file.
+      if (from === `${WORK}/journal.json`) open = to;
+      return isDone;
+    };
+    if (name === "complete") expect(await written(vault, WISH).result).toEqual({ kind: "written" });
+    else expect(await new VaultWriter(vault, DEVICE).recover(CLEAN, copying({}))).toMatchObject({ kind: "recovered" });
+    expect(open).toBe(`${WORK}/${name === "complete" ? "complete" : "undone"}`);
+    expect(vault.files()).toEqual(name === "complete" ? AFTER : BEFORE);
+    noWork(vault);
+  }
+});
+
+test("a write that waits for an answer can be kept after a new start", async () => {
+  const waiting = async () => {
+    const vault = new Vault(OLD);
+    // A plugin writes a time into the last note.
+    vault.before = (_, name, path) => void (name === "read" && path === "z.md" && vault.put("z.md", "a new note at ten"));
+    expect(await written(vault, WISH).result).toEqual({ kind: "changed", paths: ["z.md"] });
+    return again(vault);
+  };
+  const kept = await waiting();
+  const writer = new VaultWriter(kept, DEVICE);
+  const found = await writer.look();
+  expect(found).toMatchObject({
+    reason: { message: expect.stringContaining("All of an earlier write is done") },
+    recovery: { edited: [{ path: "z.md" }] },
+    waits: true,
+  });
+  expect(await written(kept, { edit: { "a.md": "2" } }).result).toMatchObject({ kind: "refused" });
+  expect(await writer.keep()).toEqual({ kind: "written" });
+  expect(kept.files()).toEqual({ ...AFTER, "z.md": "a new note at ten" });
+  noWork(kept);
+  // Or it goes back, and after the first step of that, nothing can be kept.
+  const back = await waiting();
+  const other = new VaultWriter(back, DEVICE);
+  const { recovery } = (await other.look())!;
+  const half = again(back);
+  half.before = (call, name, path) => void (name === "move" && path === "B2.md" && (half.stop = { at: call }));
+  await new VaultWriter(half, DEVICE).recover(recovery!, copying({}));
+  const left = new VaultWriter(again(half), DEVICE);
+  expect((await left.look())!.waits).toBeUndefined();
+  await expect(left.keep()).rejects.toThrow("No write waits for an answer");
+  expect(await other.recover(recovery!, copying({}))).toMatchObject({ kind: "recovered", copies: [{ path: "z.md" }] });
+  expect(back.files()).toEqual(BEFORE);
+  noWork(back);
+});
+
+test("a look during a write of another window gives no false reason", async () => {
+  // Each call of the look and of the recovery can come between two calls of the write.
+  const whole = new Vault(OLD);
+  await written(whole, WISH).result;
+  for (let at = 0; at < whole.calls; at++)
+    for (const turns of [0, 1, 2, 5, 9]) {
+      const vault = new Vault(OLD);
+      let second: Promise<unknown> | undefined;
+      vault.before = (call) => {
+        if (call === at)
+          second ??= (async () => {
+            for (let turn = 0; turn < turns; turn++) await undefined;
+            return new VaultWriter(vault, DEVICE).look();
+          })();
+      };
+      const { kind } = await written(vault, WISH).result;
+      const found = JSON.stringify(await second);
+      expect({ at, turns, found }).not.toMatchObject({
+        found: expect.stringMatching(/yourself|two writes|cannot be read|which device writes|"(?:lost|missing)":\["/u),
+      });
+      if (await new VaultWriter(vault, DEVICE).look()) await recovered(vault);
+      const files = vault.files();
+      expect({ at, turns, files }).toEqual({ at, turns, files: kind === "written" ? AFTER : BEFORE });
+    }
 });

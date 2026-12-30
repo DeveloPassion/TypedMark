@@ -129,12 +129,9 @@ export class Vault implements VaultFiles {
 
   /** Give the names with an accent the decomposed letters that a file from another system can have. */
   decompose(): void {
-    for (const path of [...this.items.keys()]) {
-      const item = this.items.get(path)!;
-      if (!item.content || path === path.normalize("NFD")) continue;
-      this.#delete(path);
-      this.#set(under(parentOf(path), nameOf(path).normalize("NFD")), item);
-    }
+    const odd = [...this.items].filter(([path]) => path !== path.normalize("NFD"));
+    for (const [path] of odd) this.#delete(path);
+    for (const [path, item] of odd) this.#set(path.normalize("NFD"), item);
   }
 
   /** The name on the disk of what a path finds. For a person, each form of a name is the same. */

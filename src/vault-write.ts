@@ -80,6 +80,8 @@ export interface Recovery {
 export interface Interruption {
   reason: ErrorReason;
   recovery?: Recovery;
+  /** All of the write is done, and it waits for an answer, as after `changed`: `keep` completes it, and `recover` goes back. */
+  waits?: true;
   /** Nobody can read who writes. `recover` needs the word of the person that no other device does. */
   unnamed?: true;
 }
@@ -134,6 +136,8 @@ const COMPLETE = `${WORK}/complete`;
 const UNDOING = `${WORK}/undoing`;
 /** All is back. */
 const UNDONE = `${WORK}/undone`;
+/** An empty file beside the journal: all steps are done, and the person has to say whether the new files stay. */
+const WAITS = `${WORK}/waits`;
 const JOURNALS = [PLANNED, JOURNAL, COMPLETE, UNDONE];
 const LOCK = `${WORK}/${WRITER}`;
 /** The kinds of files in the work folder that are only copies or marks. */
@@ -144,6 +148,7 @@ const inWork = (write: string, step: number, kind: string) => `${WORK}/${step}.$
 const stay = "nothing was written";
 const BY_HAND = `To end this without a recovery, put the old texts back yourself: they are in ${WORK}, as <number>.<letters>.old and <number>.<letters>.gone. Then remove that folder`;
 const REST = `When a sync tool brings this folder, wait for the rest of it, and recover again. ${BY_HAND}`;
+const moving = () => new InputError(`${WORK} changes at this moment, because another write or recovery runs; try again`);
 const incomplete = (file: string) => new InputError(`${file} is not there, so nothing was restored. ${REST}`);
 /** A file that the writer of a command puts into the work folder. It has no token. */
 const OF_COMMAND = /^(?:\d+\.\w+|placing)$/u;
@@ -275,6 +280,8 @@ export class VaultWriter {
         const changed = await lastLook(files, change);
         if (changed.length) {
           this.#changed = { paths: changed, write };
+          // A new start of the program can ask again. Without this mark, it can only go back.
+          await files.create(WAITS, EMPTY).catch(() => false);
           return { kind: "changed", paths: changed };
         }
         await this.#complete();
@@ -289,6 +296,11 @@ export class VaultWriter {
   /** Complete a write whose files are not as planned any more. */
   keep(): Promise<WriteResult> {
     return this.#next(async () => {
+      try {
+        this.#changed ??= await this.#waiting();
+      } catch (error) {
+        return { kind: "refused", reason: told(error) };
+      }
       if (!this.#changed) throw new Error("No write waits for an answer");
       const { paths, write } = this.#changed;
       try {
@@ -355,6 +367,17 @@ export class VaultWriter {
     });
   }
 
+  /** The write of an earlier start of this program that waits for an answer, and what is not as planned now. */
+  async #waiting(): Promise<{ paths: string[]; write: string } | undefined> {
+    const names = new Set((await this.#files.list(WORK))?.map(({ name }) => name));
+    if (!names.has(nameOf(WAITS)) || names.has(nameOf(UNDOING)) || (await this.#interruption())?.whose !== "own") return undefined;
+    const { state, write, recovery } = await examine(this.#files, this.#windows, this.#device.id);
+    const { half, edited, taken, missing } = recovery;
+    return state === "begun" && write !== undefined
+      ? { paths: [...half.map(({ path }) => path), ...edited.map(({ path }) => path), ...taken, ...missing], write }
+      : undefined;
+  }
+
   /** Put the files back, and give the lock back. The answer says why the lock is still there. */
   async #end(found: Found): Promise<string | undefined> {
     // From here the way goes back, so the write cannot be kept any more.
@@ -369,7 +392,8 @@ export class VaultWriter {
     try {
       await this.#bringBack();
       let found = await this.#interruption();
-      if (found?.whose === "own" && !this.#changed && !hasQuestion(await look("own"))) {
+      const waits = this.#changed ?? (await this.#waiting());
+      if (found?.whose === "own" && !waits && !hasQuestion(await look("own"))) {
         try {
           await this.#takeOver();
           // It can be another one since then.
@@ -391,8 +415,15 @@ export class VaultWriter {
             ? "All files are as they were before an earlier write, and only its folder is left. A recovery removes that folder"
             : late.length
               ? `${late.join(", ")} went into ${WORK} after the other files were back. A recovery puts it back`
-              : found.reason.message;
-      return { reason: { ...found.reason, message: reason }, recovery, ...(found.whose === "unnamed" ? { unnamed: true } : {}) };
+              : waits
+                ? "All of an earlier write is done, but some files changed after it. Keep the new files, or put the old ones back"
+                : found.reason.message;
+      return {
+        reason: { ...found.reason, message: reason },
+        recovery,
+        ...(waits && state === "begun" ? { waits: true } : {}),
+        ...(found.whose === "unnamed" ? { unnamed: true } : {}),
+      };
     } catch (error) {
       return { reason: told(error) };
     }
@@ -535,7 +566,7 @@ export class VaultWriter {
   }
 
   /** Why no write can start: another one has the lock, or one of this device did not end. */
-  async #interruption(): Promise<{ whose: "own" | "other" | "unnamed" | "nobody"; reason: ErrorReason; text?: Uint8Array } | undefined> {
+  async #interruption(isAgain = false): Promise<{ whose: "own" | "other" | "unnamed" | "nobody"; reason: ErrorReason; text?: Uint8Array } | undefined> {
     const entries = await this.#files.list(WORK);
     if (!entries) return undefined;
     const reason = (text: string): ErrorReason => ({ rule_id: "ER-14", message: text });
@@ -544,7 +575,11 @@ export class VaultWriter {
     const names = entries.map(({ name }) => name).filter((name) => name === WRITER || name.startsWith(`${WRITER}-`));
     const text = names.includes(WRITER) ? await this.#files.read(LOCK) : undefined;
     for (const name of names.sort()) {
-      const owner = ownerIn(name === WRITER ? text : await this.#files.read(`${WORK}/${name}`));
+      const own = name === WRITER ? text : await this.#files.read(`${WORK}/${name}`);
+      // The write ended, or a recovery took the lock, after the list.
+      if (!own && isAgain) throw moving();
+      if (!own) return this.#interruption(true);
+      const owner = ownerIn(own);
       if (!owner) continue;
       if (owner.id === this.#device.id) return { whose: "own", reason: reason("An earlier write was interrupted; put the old files back first"), text };
       if (owner.device !== undefined) return { whose: "other", reason: reason(elsewhere(owner.device, name)) };
@@ -628,14 +663,31 @@ export async function setAside(files: VaultFiles, aside: string, write: string |
     return own !== undefined && own === write && kinds.includes(kind!);
   };
   const done = [...TEXTS, "away", ...(complete ? ["gone"] : [])];
-  const isNeedless = (name: string) => isOwn(name, done) || name === DONE || name === nameOf(UNDOING) || name.startsWith(`${WRITER}-`);
+  const isNeedless = (name: string) => isOwn(name, done) || [DONE, nameOf(UNDOING), nameOf(WAITS)].includes(name) || name.startsWith(`${WRITER}-`);
   // Obsidian knows a note that moved here by this path. And on Windows a folder gets no other name while a window that was loaded again in the middle of a
   // write keeps a file in it open. Only the name of the owner and the one that says how far the write is have to stay until then.
   for (const name of [...names.filter(isNeedless), nameOf(PLANNED)]) if (names.includes(name)) await files.remove(`${WORK}/${name}`).catch(() => undefined);
   let folder = aside;
-  if (!(await files.move(WORK, folder))) {
+  const isMoved = async () => {
+    try {
+      return await files.move(WORK, folder);
+    } catch (error) {
+      // Such a window can also have the journal open. When only the name of the owner is beside it, nobody needs it any more.
+      const left = ((await files.list(WORK)) ?? []).map(({ name }) => name);
+      const journals = left.filter((name) => JOURNALS.map(nameOf).includes(name));
+      if (!journals.length || left.length > journals.length + Number(left.includes(WRITER))) throw error;
+      const texts = await Promise.all(journals.map(async (name) => ({ path: `${WORK}/${name}`, text: (await files.read(`${WORK}/${name}`)) ?? EMPTY })));
+      for (const { path } of texts) await files.remove(path);
+      return files.move(WORK, folder).catch(async (other) => {
+        // Something else is open, and the next look has to know how far the write is.
+        for (const { path, text } of texts) await files.create(path, text);
+        throw other;
+      });
+    }
+  };
+  if (!(await isMoved())) {
     folder = `${aside}-${token()}`;
-    if (!(await files.move(WORK, folder))) throw new InputError(`${folder} is taken`);
+    if (!(await isMoved())) throw new InputError(`${folder} is taken`);
   }
   // From here on, no late rename finds the folder.
   const late = complete ? undefined : (await files.list(folder))?.find(({ name }) => isOwn(name, ["gone"]));
@@ -660,7 +712,7 @@ async function clear(files: VaultFiles, folder: string, write?: string): Promise
       const [, , other, kind] = STEP_FILE.exec(name) ?? [];
       return other !== undefined && other === token && TEXTS.includes(kind!);
     };
-    const isMark = (name: string) => [...JOURNALS, UNDOING].map(nameOf).includes(name) || name === DONE || name.startsWith(WRITER);
+    const isMark = (name: string) => [...JOURNALS, UNDOING, WAITS].map(nameOf).includes(name) || name === DONE || name.startsWith(WRITER);
     for (const name of names.filter(isText)) await files.remove(`${folder}/${name}`);
     if (names.some((name) => !isText(name) && !isMark(name))) return;
     for (const name of names.filter(isMark).sort((left, right) => Number(left === WRITER) - Number(right === WRITER))) await files.remove(`${folder}/${name}`);
@@ -700,7 +752,7 @@ async function prepared(files: VaultFiles, change: Change, state: CollectionStat
   for (const path of sources) if (!now.has(path)) throw new InputError(`${path} is gone since the plan; ${stay}`);
   const leaving = new Set(sources.map((path) => path.normalize("NFC")));
   const places = [...moves, ...targets.map((path) => ({ from: path, to: path }))].map(({ from, to }) => ({ from: from.normalize("NFC"), to }));
-  const [blocked] = blockedTargets(now, namesOf(now), places, (path) => leaving.has(path), change.recased);
+  const [blocked] = blockedTargets(now, namesOf(now), places, (path) => leaving.has(path.normalize("NFC")), change.recased);
   if (blocked) throw new InputError(`${blocked}; ${stay}`);
   return stepsOf(change, now, write);
 }
@@ -946,11 +998,23 @@ interface Known extends VaultJournal {
 
 /** What an interrupted write left, and the way back from the last step that began. It only reads. With `id`, the journal has to be the one of that device. */
 export async function examine(files: VaultFiles, windows: boolean, id?: string, known?: Known): Promise<Found> {
+  const examined = () => examinedOnce(files, windows, id, known);
+  // The write or the recovery of another window can go on between two calls, and then the reason is a wrong one.
+  return known ? examined() : examined().catch(examined);
+}
+
+async function examinedOnce(files: VaultFiles, windows: boolean, id: string | undefined, known: Known | undefined): Promise<Found> {
   const recovery: Recovery = { half: [], edited: [], taken: [], missing: [], lost: [] };
   const undo: Undo[] = [];
   const names = new Set((await files.list(WORK))?.map(({ name }) => name));
+  /** A file of the work folder. */
+  const ownText = async (path: string) => {
+    const text = await files.read(path);
+    if (!text && !known && names.has(nameOf(path))) throw moving();
+    return text;
+  };
   const journals = new Map<string, Uint8Array>();
-  for (const file of JOURNALS) if (names.has(nameOf(file))) journals.set(file, (await files.read(file)) ?? EMPTY);
+  for (const file of JOURNALS) if (names.has(nameOf(file))) journals.set(file, (await ownText(file)) ?? EMPTY);
   // For a write that runs, the journal of another one says nothing.
   const there = (...all: string[]) => all.find((file) => journals.has(file) && (!known || tokenOf(journals.get(file)) === known.token));
   const parts = [...names].flatMap((name) => {
@@ -1074,7 +1138,7 @@ export async function examine(files: VaultFiles, windows: boolean, id?: string, 
     } else {
       const now = found?.kind === "file" ? await files.read(own.path) : undefined;
       if (!now || (own.kind === "text" && digest(now) === own.before)) return false;
-      if (digest(now) !== own.after && !(atStop && startOf(now, await files.read(file(index, "new"))))) return false;
+      if (digest(now) !== own.after && !(atStop && startOf(now, await ownText(file(index, "new"))))) return false;
     }
     const { filledAt, moves } = chainOf(index);
     const filled = filledAt(index + 1);
@@ -1120,7 +1184,7 @@ export async function examine(files: VaultFiles, windows: boolean, id?: string, 
       recovery.taken.push(path);
       continue;
     }
-    const after = await files.read(file(step, "new"));
+    const after = await ownText(file(step, "new"));
     const now = kind && (await files.read(path));
     const seen = now && digest(now);
     // Only the step of the stop can have the start of a text.
@@ -1129,7 +1193,7 @@ export async function examine(files: VaultFiles, windows: boolean, id?: string, 
       const taken = file(step, "away");
       if (has(step, "away")) {
         // It is back already. Somebody can have saved it at that moment.
-        const aside = (await files.read(taken)) ?? EMPTY;
+        const aside = (await ownText(taken)) ?? EMPTY;
         if (digest(aside) !== own.after && !(step === last && startOf(aside, after))) {
           recovery.edited.push({ path, digest: digest(aside) });
           undo.push({ step, copy: { path, content: aside } });
@@ -1146,7 +1210,7 @@ export async function examine(files: VaultFiles, windows: boolean, id?: string, 
       later.set(vaultName(path), undefined);
       continue;
     }
-    const old = await files.read(file(step, "old"));
+    const old = await ownText(file(step, "old"));
     if (seen === own.before) undo.push({ step });
     // Only a power loss leaves such a copy. The other files can still go back.
     else if (!old || digest(old) !== own.before) {
