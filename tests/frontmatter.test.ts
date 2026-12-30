@@ -6,6 +6,7 @@ import { stringify } from "yaml";
 import { validateCollection } from "../src/folder";
 import { FrontmatterError, parseMarkdown } from "../src/frontmatter";
 import { runConformanceSuite } from "../src/suite";
+import { LATEST_VERSION } from "../src/specification-lines";
 
 const excessiveAliases = "---\na: &a [1, 1, 1, 1, 1]\nb: &b [*a, *a, *a, *a, *a]\nc: &c [*b, *b, *b, *b, *b]\nd: [*c, *c, *c, *c, *c]\n---\nBody\n";
 
@@ -108,7 +109,7 @@ test.each(["encoding", "aliases"])("negative configuration %s vectors reach vali
   writeFileSync(
     join(vector, "expected-validation-report.json"),
     JSON.stringify({
-      specification_version: "0.4.0",
+      specification_version: LATEST_VERSION,
       mode: "instantiated_collection",
       evaluation: "complete",
       required_extensions: {},

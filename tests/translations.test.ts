@@ -15,6 +15,7 @@ import { applyUpdate, planUpdate } from "../src/update";
 import { applyUpgrade, planUpgrade } from "../src/upgrade";
 import { composed, folder, instantiated, release, system } from "./compose-fixture";
 import { read, schemaDirectory, write } from "./update-fixture";
+import { LATEST_VERSION } from "../src/specification-lines";
 
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 const EXTENSION = '"typedmark:translations": 0.1.0, ';
@@ -244,9 +245,9 @@ test("upgrade raises the translation files of an earlier line with the rest", as
   const root = await composed([source("garden", "Tâche"), source("meetings", "Réunion")]);
   write(root, `${TRANSLATIONS}/0-mine.md`, OWN.replace("0.3.0", "0.2.0"));
   const plan = planUpgrade(root, schemaDirectory);
-  expect(plan).toMatchObject({ to: "0.4.0", unresolved: [] });
+  expect(plan).toMatchObject({ to: LATEST_VERSION, unresolved: [] });
   applyUpgrade(root, plan);
-  expect(readFileSync(join(root, `${TRANSLATIONS}/0-mine.md`), "utf8")).toContain("specification_version: 0.4.0");
+  expect(readFileSync(join(root, `${TRANSLATIONS}/0-mine.md`), "utf8")).toContain(`specification_version: ${LATEST_VERSION}`);
 });
 
 test("a release that drops the declaration leaves it for a file of the user in a folder of another case", async () => {
