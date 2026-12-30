@@ -633,21 +633,23 @@ function withTarget(link: ParsedNoteLink, raw: string, target: string): string |
   return raw.slice(0, from) + encoded + raw.slice(end);
 }
 
-/** The targets for a link that must now reach `target`, in the order in which they are tried (ER-8, ER-9). A name keeps `.md` only when that was no part of a name or an alias. */
+/** The targets for a link that must now reach `target`, in the order in which they are tried (ER-8, ER-9). A name keeps `.md` only when that was no part of a name or an alias.
+ * A path gets it when the path does not reach the note otherwise: `Memos/AGENTS.md` is not the note `Memos/AGENTS.md.md`, and `x.png` can be an asset (NL-17). */
 function candidates(link: ParsedNoteLink, source: string, target: string, byFileName: boolean): string[] {
   const extension = link.target.endsWith(".md") && (byFileName || !isNamed(link)) ? ".md" : "";
+  const paths = (path: string) => (extension || !target.endsWith(".md") ? [path + extension] : [path, `${path}.md`]);
   const relative = () => {
-    const path = relativePath(source, target) + extension;
-    return path.startsWith("../") ? path : `./${path}`;
+    const path = relativePath(source, target);
+    return paths(path.startsWith("../") ? path : `./${path}`);
   };
-  const rooted = (leading: boolean) => (leading || !stem(target).includes("/") ? "/" : "") + stem(target) + extension;
+  const rooted = (leading: boolean) => paths((leading || !stem(target).includes("/") ? "/" : "") + stem(target));
   if (link.form === "wikilink") {
-    if (!link.target.includes("/")) return [basename(stem(target)) + extension, rooted(false)];
-    if (/^\.\.?\//u.test(link.target)) return [relative()];
-    return [rooted(link.target.startsWith("/"))];
+    if (isNamed(link)) return [basename(stem(target)) + extension, ...rooted(false)];
+    if (/^\.\.?\//u.test(link.target)) return relative();
+    return rooted(link.target.startsWith("/"));
   }
-  if (link.target.startsWith("/")) return [rooted(true)];
-  return [relativePath(source, target) + extension];
+  if (link.target.startsWith("/")) return rooted(true);
+  return paths(relativePath(source, target));
 }
 // A note can be beside the folder that has its name, such as `P.md` and `P/`.
 const relativePath = (source: string, target: string) => join(relative(dirname(source), dirname(target)), basename(stem(target)));

@@ -2,9 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { planCreate } from "../src/create";
 import { planEdit, type EditRequest } from "../src/edits";
 import { readingOf } from "../src/folder";
-import { applyEdit } from "../src/folder-writes";
+import { applyCreate, applyEdit } from "../src/folder-writes";
 import { readNote } from "../src/read";
 import { modelOf } from "../src/reading";
 import { planRetype } from "../src/retype";
@@ -140,4 +141,40 @@ test("a note is found by its file name, after its name and before an alias (NL-1
   const model = modelOf(readingOf(root, schemaDirectory));
   expect(readNote(model, "Hub.md").path).toBe("Memos/Hub.md");
   expect(readNote(model, "Deep.md").path).toBe("Memos/Deep.md.md");
+});
+
+test("a path gets the extension .md only when it does not reach the note without it (ER-8, NL-17)", () => {
+  const free = "[[Memos/Agents|a]] [[./Memos/Agents#P]] [[/Memos/Agents]] [b](Memos/Agents) [c](/Memos/Agents#P) [[Memos/Agents.md]] [[Agents]]\n";
+  const near = `${memo("Near")}[[./Agents]] [d](Agents)\n`;
+  for (const version of ["0.1.0", "0.4.0", "0.5.0"]) {
+    const renamed = (title: string, more: Record<string, string> = {}) => {
+      const root = collection({ "Memos/Agents.md": memo("Agents"), "Free.md": free, "Memos/Near.md": near, ...more }, version);
+      applyEdit(root, plan(root, { path: "Memos/Agents.md", set: { title } }));
+      return ["Free.md", "Memos/Near.md"].map((path) => readFileSync(join(root, path), "utf8"));
+    };
+    const expected = (path: string, name: string) => [
+      `[[Memos/${path}|a]] [[./Memos/${path}#P]] [[/Memos/${path}]] [b](Memos/${path}) [c](/Memos/${path}#P) [[Memos/${name}.md]] [[${name}]]\n`,
+      `${memo("Near")}[[./${path}]] [d](${path})\n`,
+    ];
+    expect(renamed("AGENTS.md")).toEqual(expected("AGENTS.md.md", "AGENTS.md"));
+    // The path without the extension reaches another note, and in the next case a file with that name.
+    expect(renamed("Hub.md", { "Memos/Hub.md": "" })).toEqual(expected("Hub.md.md", "Hub.md"));
+    expect(renamed("x.png", { "Memos/x.png": "" })).toEqual(expected("x.png.md", "x.png"));
+    expect(renamed("x.png")).toEqual(expected("x.png", "x.png"));
+  }
+});
+
+test("a link by a name that ends in .md becomes a path when another note gets that name (ER-9, ER-10)", () => {
+  for (const version of ["0.1.0", "0.4.0", "0.5.0"]) {
+    const root = collection(
+      { "Memos/AGENTS.md.md": memo("AGENTS.md"), "Tops/Other.md": "---\nnote_type: top\ntitle: Other\n---\n", "Free.md": "[[AGENTS.md]]\n" },
+      version,
+    );
+    const edited = plan(root, { path: "Tops/Other.md", set: { title: "AGENTS.md" } });
+    expect(edited.files.find(({ path }) => path === "Free.md")?.content).toBe("[[Memos/AGENTS.md.md]]\n");
+    const created = planCreate(readingOf(root, schemaDirectory), { noteType: "top", values: { title: "AGENTS.md" } });
+    expect(created.unresolved).toEqual([]);
+    applyCreate(root, created);
+    expect(readFileSync(join(root, "Free.md"), "utf8")).toBe("[[Memos/AGENTS.md.md]]\n");
+  }
 });
