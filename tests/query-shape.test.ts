@@ -104,7 +104,7 @@ describe("the shape of a query", () => {
       "CM-301: where needs property, which is one of text, status, checked, line, depth, parent_line, heading, links",
     );
     expect(refusal({ ...query(leaf), specification_version: "0.4" })).toBe(
-      'CM-301: specification_version is "0.4", and must be a version with three numbers, such as 0.4.0',
+      'CM-301: specification_version is "0.4", and must be a version with three numbers, such as 0.5.0',
     );
     const odd = said("query.schema.json", mapped({ type: "object", fields: { [`my\n\u202e${"x".repeat(3000)}`]: { type: "text" } } }));
     expect(odd).toStartWith('select[0].definition.fields has the key "my\\n\\u202e');

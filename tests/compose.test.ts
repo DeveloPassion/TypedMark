@@ -167,7 +167,7 @@ test("a type or a starter note never ends with the template of another source (S
   const without = system("second", { files: { ".typedmark/schemas/person.md": person("phone: {type: text, nullable: true}") } });
   // Line 0.1 stops, and 0.2.0 leaves the template out (FND-97, SCE-188).
   expect(await refused([first(), without])).toBe(
-    "SCE-56 The type person comes from second, but its template .typedmark/templates/person.md comes from first; specification 0.2.0 leaves that template out, so raise one of the sources to 0.4.0 with the upgrade command first",
+    "SCE-56 The type person comes from second, but its template .typedmark/templates/person.md comes from first; specification 0.2.0 leaves that template out, so raise one of the sources to 0.5.0 with the upgrade command first",
   );
   // The same schema in both sources is the one the template was written for.
   const equal = system("second", { files: { ".typedmark/schemas/person.md": person(EMAIL) } });

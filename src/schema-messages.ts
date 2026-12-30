@@ -9,7 +9,7 @@ const MEANINGS: Record<string, string> = {
   dotted_field_path: "must be the name of a field that starts with a lower-case letter, such as due_date, or of one inside an object, such as address.city",
   field_name: "must be a name of lower-case letters, digits, and _ that starts with a letter",
   slug: "must be a name of lower-case letters, digits, and - between them",
-  specification_version: "must be a version with three numbers, such as 0.4.0",
+  specification_version: "must be a version with three numbers, such as 0.5.0",
   non_empty_string: "must be a text that is not empty",
 };
 /** How many different problems one message names. */

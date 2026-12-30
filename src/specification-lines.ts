@@ -4,11 +4,11 @@
  * `specification_version` goes through this module; the versions of extension
  * contracts are other versions.
  */
-export const IMPLEMENTED_LINES = { "0.1": "0.1.2", "0.2": "0.2.0", "0.3": "0.3.0", "0.4": "0.4.0" } as const;
+export const IMPLEMENTED_LINES = { "0.1": "0.1.2", "0.2": "0.2.0", "0.3": "0.3.0", "0.4": "0.4.0", "0.5": "0.5.0" } as const;
 export type SpecificationLine = keyof typeof IMPLEMENTED_LINES;
 
 /** The highest version of the newest line. A report names it when the collection declares nothing that can be used. */
-export const LATEST_VERSION = IMPLEMENTED_LINES["0.4"];
+export const LATEST_VERSION = IMPLEMENTED_LINES["0.5"];
 
 export function isSpecificationVersion(version: unknown): version is string {
   return typeof version === "string" && /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?![\s\S])/u.test(version);
@@ -49,7 +49,13 @@ export function evaluatedVersion(declared: unknown, edition: string = LATEST_VER
  * Whether the rules of line 0.2 decide. The later lines keep these rules. The version is
  * that of the artifact, or of the note type for a note (FND-6, FND-96).
  */
-export const followsLine02 = (version: unknown): boolean => ["0.2", "0.3", "0.4"].includes(specificationLine(version) ?? "");
+export const followsLine02 = (version: unknown): boolean => ["0.2", "0.3", "0.4", "0.5"].includes(specificationLine(version) ?? "");
 
-/** Whether the rules of line 0.4 decide: a storage pattern can use the `safe` format (NTS-127). */
-export const followsLine04 = (version: unknown): boolean => specificationLine(version) === "0.4";
+/** Whether the rules of line 0.4 decide, which 0.5 keeps: a storage pattern can use the `safe` format (NTS-127). */
+export const followsLine04 = (version: unknown): boolean => ["0.4", "0.5"].includes(specificationLine(version) ?? "");
+
+/**
+ * Whether the rules of line 0.5 decide: a wikilink by name can have the extension `.md` (NL-18), a view can
+ * make the status of an item writable (CM-626), and a system can have another metadata directory (SCE-58).
+ */
+export const followsLine05 = (version: unknown): boolean => specificationLine(version) === "0.5";

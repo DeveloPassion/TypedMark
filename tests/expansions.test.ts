@@ -270,7 +270,7 @@ test("path-associated notes inherit schema versions even when frontmatter is inv
 
 test("unsupported transitive dataset versions remain unavailable rather than missing", () => {
   const root = collection();
-  write(root, ".typedmark/datasets/future.md", { ...version, specification_version: "0.5.0", dataset: "future", future_key: true });
+  write(root, ".typedmark/datasets/future.md", { ...version, specification_version: "0.6.0", dataset: "future", future_key: true });
   write(root, ".typedmark/views/future.md", {
     ...version,
     view: "future",

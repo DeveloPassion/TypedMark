@@ -8,7 +8,15 @@ import { viewInFolder } from "../src/folder-view";
 import { validateCollection, readingOf } from "../src/folder";
 import { planEdit } from "../src/edits";
 import { type PresentedTreeNode } from "../src/present";
-import { evaluatedVersion, isBestEffortVersion, isImplementedVersion, specificationLine } from "../src/specification-lines";
+import {
+  evaluatedVersion,
+  followsLine02,
+  followsLine04,
+  followsLine05,
+  isBestEffortVersion,
+  isImplementedVersion,
+  specificationLine,
+} from "../src/specification-lines";
 import { arrangeTree, type TreeNode } from "../src/tree-views";
 
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -32,9 +40,9 @@ const report = (root: string, mode?: "system_definition" | "both") => validateCo
 const link = (extra: Data = {}) => ({ type: "link", format: "note_link", nullable: true, ...extra });
 
 test("a version is implemented, newer in its line, or of a line that this tool does not have (FND-8 to FND-12)", () => {
-  expect(["0.1.0", "0.1.1", "0.1.2", "0.2.0", "0.3.0", "0.4.0"].every(isImplementedVersion)).toBe(true);
+  expect(["0.1.0", "0.1.1", "0.1.2", "0.2.0", "0.3.0", "0.4.0", "0.5.0"].every(isImplementedVersion)).toBe(true);
   expect(["0.1.3", "0.1.9007199254740993", "0.2.1", "0.3.1"].every(isBestEffortVersion)).toBe(true);
-  for (const version of ["0.0.9", "0.5.0", "0.10.0", "1.2.0", "0.1", "0.1.0\n", "0.2.00", null, ["0.1.0"]]) {
+  for (const version of ["0.0.9", "0.6.0", "0.10.0", "1.2.0", "0.1", "0.1.0\n", "0.2.00", null, ["0.1.0"]]) {
     expect(specificationLine(version)).toBeUndefined();
     expect(isImplementedVersion(version) || isBestEffortVersion(version)).toBe(false);
   }
@@ -43,9 +51,14 @@ test("a version is implemented, newer in its line, or of a line that this tool d
     "0.1.2",
     "0.2.0",
     "0.2.0",
-    "0.4.0",
-    "0.4.0",
+    "0.5.0",
+    "0.5.0",
   ]);
+  // A line keeps the rules of the ones before it.
+  const lines = ["0.1.2", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.5.1", "0.6.0"];
+  expect(lines.filter(followsLine02)).toEqual(["0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.5.1"]);
+  expect(lines.filter(followsLine04)).toEqual(["0.4.0", "0.5.0", "0.5.1"]);
+  expect(lines.filter(followsLine05)).toEqual(["0.5.0", "0.5.1"]);
   // The edition of a suite stands for the highest version of its own line only.
   expect(["0.1.1", "0.1.3", "0.2.9", "9.0.0"].map((version) => evaluatedVersion(version, "0.1.0"))).toEqual(["0.1.1", "0.1.0", "0.2.0", "0.1.0"]);
 });

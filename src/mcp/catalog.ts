@@ -392,7 +392,7 @@ interface QueryResult {
 }
 ${REASONS}`,
     example: `${SAMPLE}const { rows } = typedmark.query({
-  specification_version: "0.4.0",
+  specification_version: "0.5.0",
   note_types: ["task"],
   where: { kind: "field", field: "status", operator: "equals", value: "open" },
   select: [{ kind: "path", as: "path" }, { kind: "field", field: "title", as: "title" }],

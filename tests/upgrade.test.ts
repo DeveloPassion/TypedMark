@@ -49,7 +49,7 @@ const everything = (): Record<string, string> => ({
   "typedmark.md": `﻿${configuration.replace("0.1.0", "'0.1.0' # the line")}\nThis collection follows specification_version: 0.1.0.\n`.replaceAll("\n", "\r\n"),
   ".typedmark/schemas/note.md": schema("note", "x_editor: {specification_version: 0.1.0}\n").replace("0.1.0", '"0.1.0"   # quoted'),
   ".typedmark/schemas/other.md": schema("other", "property_sets: [shared]\n").replace("0.1.0", "0.1.2"),
-  ".typedmark/schemas/new.md": schema("new").replace("0.1.0", "0.4.0"),
+  ".typedmark/schemas/new.md": schema("new").replace("0.1.0", "0.5.0"),
   ".typedmark/property-sets/shared.md":
     "---\ndescription: Shared.\nproperty_set: shared\nspecification_version:    0.1.1\nfrontmatter: {source: {type: text, nullable: true}}\n---\nText.",
   ".typedmark/automations/tag.md":
@@ -76,7 +76,7 @@ test("an upgrade changes only the bytes of each version, and a second one change
     results: [expect.objectContaining({ code: "unknown_field" })],
   });
   const planned = plan(root);
-  expect(planned).toMatchObject({ to: "0.4.0", findings: [], unresolved: [] });
+  expect(planned).toMatchObject({ to: "0.5.0", findings: [], unresolved: [] });
   expect(planned.files.map(({ path, versions }) => `${path} ${versions}`)).toEqual([
     ".typedmark/automations/tag.md 1",
     ".typedmark/datasets/others.md 1",
@@ -97,16 +97,16 @@ test("an upgrade changes only the bytes of each version, and a second one change
     Object.entries(before).map(([path, text]) => {
       const count = planned.files.find((file) => file.path === path)?.versions ?? 0;
       let left = count;
-      return [path, text.replace(/(specification_version"?:\s*(?:&line )?["']?)0\.1\.\d/gu, (whole, lead) => (left-- > 0 ? `${lead}0.4.0` : whole))];
+      return [path, text.replace(/(specification_version"?:\s*(?:&line )?["']?)0\.1\.\d/gu, (whole, lead) => (left-- > 0 ? `${lead}0.5.0` : whole))];
     }),
   );
   expect(contents(root)).toEqual(expected);
   expect(validate(root)).toMatchObject({
-    specification_version: "0.4.0",
+    specification_version: "0.5.0",
     evaluation: "complete",
     results: [expect.objectContaining({ code: "unknown_field" })],
   });
-  expect(plan(root)).toMatchObject({ to: "0.4.0", files: [], findings: [], unresolved: [] });
+  expect(plan(root)).toMatchObject({ to: "0.5.0", files: [], findings: [], unresolved: [] });
 });
 
 const part = (parent: string) => `---\nnote_type: part\nparent: "[[${parent}]]"\n---\n`;
@@ -191,7 +191,7 @@ test("the configuration keeps its name on the disk, also after a recovery (ER-14
   expect(contents(root)).toEqual(before);
   applyUpgrade(root, planned);
   expect(readdirSync(root).sort()).toEqual([".typedmark", "TypedMark.md"]);
-  expect(contents(root)["TypedMark.md"]).toContain("specification_version: 0.4.0");
+  expect(contents(root)["TypedMark.md"]).toContain("specification_version: 0.5.0");
   expect(plan(root).files).toEqual([]);
 });
 
@@ -216,7 +216,7 @@ test("a system is evaluated as a system, and what is not of the collection stays
   ).toEqual([".typedmark/history.md", ".typedmark/schemas/note.md", "typedmark.md"]);
   expect(validateCollection({ collectionRoot: root, schemaDirectory, mode: "system_definition" })).toMatchObject({
     valid: true,
-    specification_version: "0.4.0",
+    specification_version: "0.5.0",
   });
 });
 
@@ -274,7 +274,31 @@ test("a write that stops puts every file back, also after a crash", () => {
 
 test("an upgrade raises a collection of line 0.2 too", () => {
   const root = collection({ "typedmark.md": configuration.replace("0.1.0", "0.2.0"), ".typedmark/schemas/note.md": schema("note").replace("0.1.0", "0.2.0") });
-  expect(plan(root)).toMatchObject({ to: "0.4.0", unresolved: [] });
+  expect(plan(root)).toMatchObject({ to: "0.5.0", unresolved: [] });
   applyUpgrade(root, plan(root));
-  expect(validate(root)).toMatchObject({ specification_version: "0.4.0", valid: true });
+  expect(validate(root)).toMatchObject({ specification_version: "0.5.0", valid: true });
+});
+
+test("an upgrade to line 0.5 lists what another reading of [[Name.md]] changes (NL-18)", () => {
+  const raised = (text: string) => text.replaceAll("specification_version: 0.1.0", "specification_version: 0.4.0");
+  const note = (title: string, more = "") => `---\nnote_type: note\ntitle: ${title}\n${more}---\n`;
+  const link = "frontmatter: {up: {type: link, format: note_link, nullable: true}}\n";
+  const own =
+    '<!-- typedmark:expansion {"id":"own","mode":"auto","state":"materialized","source":{"kind":"note_field","note":"[[Hub.md]]","field":"title"},"render":{"item":"${value}"}} -->\nOne\n<!-- /typedmark:expansion -->\n';
+  const root = collection({
+    "typedmark.md": raised(configuration),
+    ".typedmark/schemas/note.md": raised(schema("note", link)),
+    "Hub.md": note("Hub"),
+    "One.md": note("One", "aliases: [Hub.md]\n"),
+    "Text.md": own,
+    "a/B.md": note("B"),
+    "c/B.md": note("B"),
+    "Two.md": note("Two", 'up: "[[B.md]]"\n'),
+  });
+  const planned = plan(root);
+  // The expansion shows another note now, and the link can mean two notes.
+  expect(planned.findings.map(({ path, code, severity }) => [path, code, severity])).toEqual([
+    ["Text.md", "expansion_drift", "error"],
+    ["Two.md", "invalid_note_link", "error"],
+  ]);
 });

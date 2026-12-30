@@ -55,7 +55,7 @@ function reference(token: string, fields: Fields | undefined, position: number, 
   const [field = "", format] = token.split(":");
   if (field.includes(".")) return { rule: "NTS-125", message: "Storage placeholders cannot traverse nested fields" };
   if (!/^[a-z][a-z0-9_]*(?::[^:{}]+)?(?![\s\S])/u.test(token)) return { rule: "NTS-117", message: "Invalid storage placeholder" };
-  if (format === "safe" && !safe) return { rule: "NTS-127", message: "The storage format safe needs a note type of specification line 0.4" };
+  if (format === "safe" && !safe) return { rule: "NTS-127", message: "The storage format safe needs a note type of specification line 0.4 or later" };
   if (format !== undefined && !formats.has(format) && !linkFormats.has(format) && format !== "safe")
     return { rule: "NTS-127", message: `Unknown storage format ${format}` };
   if (format === "folder" && position !== 0) return { rule: "NTS-185", message: "A :folder placeholder can only appear in folder_pattern" };
