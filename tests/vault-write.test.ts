@@ -25,7 +25,7 @@ type Disk = keyof typeof DISKS;
 const disks = Object.keys(DISKS) as Disk[];
 
 const OLD: Record<string, string> = {
-  "typedmark.md": "---\nname: x\nexclude_paths: [Private/**]\n---\n",
+  "typedmark.md": "---\nname: x\nexclude_paths: [Private/**, '*.own.md']\n---\n",
   ".typedmark/schemas/t.md": "schema",
   "Private/x.md": "private",
   "a.md": "d\u00e9j\u00e0 vu",
@@ -403,7 +403,9 @@ test("a write does not start when the collection is not as the plan read it", as
   await refused((vault) => vault.put(".typedmark/schemas/t.md", "2"), "changed after the plan: .typedmark/schemas/t.md");
   await refused((vault) => vault.put("typedmark.md", "2"), "typedmark.md");
   await refused((vault) => vault.drop("H/one.png"), "changed after the plan: H/one.png");
-  // The state does not know a file that the collection excludes, and a rule of the plan does not know a nested collection.
+  // The state does not know a file that the collection excludes.
+  await refused((vault) => vault.put("x.own.md", ""), "x.own.md is taken; nothing was written", { create: { "x.own.md": "2" } });
+  // Nobody lists this folder, so the step itself finds the file.
   await refused(() => undefined, "Private/x.md is taken", { create: { "Private/x.md": "2" } });
   await refused((vault) => vault.put("H/typedmark.md", ""), "changed after the plan");
   await refused(() => undefined, "a normal space for the no-break space in no\u00a0break.md", { create: { "no\u00a0break.md": "2" } });

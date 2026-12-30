@@ -85,6 +85,7 @@ Nobody measured the time on a phone.
 - `tests/vault-random.test.ts` does the same with random files, changes, and stops.
 - `tests/folder-recovery.test.ts` stops the writer at each call on a real disk, and the command recovers. An app leaves the write of a command alone, and a command the one of a phone.
 - `tests/planners-on-files.test.ts` writes each plan into a vault and into a folder, and compares the files.
+- 22 parts of the writer were taken out, one at a time, such as a mark, a comparison, and the last look. A test failed for 21 of them. The last one is a second guard for two recoveries at one moment, and the first guard is enough.
 
 Sources: [Edits and Renames](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/edits-and-renames.md),
 [Collection Model](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/collection-model.md),
