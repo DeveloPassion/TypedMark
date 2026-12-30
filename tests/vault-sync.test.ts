@@ -182,6 +182,26 @@ test("of two writers with one id, the first one stops when the second one takes 
   expect(firsts.get("interrupted")).toBeGreaterThan(50);
 });
 
+test("a recovery stops when another writer recovered and wrote again", async () => {
+  for (const kind of ["undo", "back"]) {
+    const vault = await stopped("create", "z.md");
+    const create = vault.create.bind(vault);
+    let isFirst = true;
+    vault.create = async (path, content) => {
+      const answer = await create(path, content);
+      if (isFirst && path.endsWith(`.${kind}`)) {
+        isFirst = false;
+        expect((await new VaultWriter(vault, DEVICE).recover(CLEAN, copying({}))).kind).toBe("recovered");
+        expect(await written(vault, WISH).result).toEqual({ kind: "written" });
+      }
+      return answer;
+    };
+    expect((await new VaultWriter(vault, DEVICE).recover(CLEAN, copying({}))).kind).toBe("refused");
+    expect(isFirst).toBe(false);
+    expect(vault.files()).toEqual(AFTER);
+  }
+});
+
 test("a removed note that comes late into the work folder is never deleted", async () => {
   const wish: Wish = { edit: { "a.md": "2" }, remove: ["gone.md"] };
   const ends = new Set<string>();
@@ -447,6 +467,10 @@ test("a step whose mark is lost goes back too", async () => {
     expect({ lost, recovery: await recovered(vault) }).toEqual({ lost, recovery: CLEAN });
     expect({ lost, files: vault.files() }).toEqual({ lost, files: BEFORE });
   }
+  // The removed note is lost too, so somebody hears it.
+  const gone = await stopped("create", `${WORK}/1.start`);
+  for (const name of ["0.start", "0.gone"]) gone.drop(work(gone, name));
+  expect(await recovered(gone)).toEqual({ ...CLEAN, missing: ["gone.md"] });
   // The stop was in the middle of the text.
   for (const [step, path, old] of [
     [3, "d.md", BEFORE["d.md"]!],
@@ -562,4 +586,52 @@ test("only the note of the stop can be half-written", async () => {
   expect(recovery).toMatchObject({ half: [], edited: [{ path: "a.md" }] });
   expect(copies).toEqual({ "a.md": shorter });
   expect(vault.files()).toEqual(BEFORE);
+});
+
+test("a new note that somebody saves while it is taken back is not deleted", async () => {
+  const vault = await stopped("move", `${WORK}/journal.json`);
+  vault.before = (_, name, path) => void (name === "move" && path === "z.md" && vault.put("z.md", PERSON));
+  const recover = async () => new VaultWriter(vault, DEVICE).recover((await new VaultWriter(vault, DEVICE).look())!.recovery!, copying(copies));
+  const copies = {};
+  expect(await recover()).toMatchObject({ kind: "refused", reason: { message: "z.md changed during the recovery; start it again" } });
+  vault.before = undefined;
+  expect(await recover()).toMatchObject({ kind: "recovered", recovery: { edited: [{ path: "z.md" }] } });
+  expect(copies).toEqual({ "z.md": PERSON });
+  expect(vault.files()).toEqual(BEFORE);
+});
+
+test("a rename that completes the write after the way back began does not count", async () => {
+  let landed = 0;
+  for (let late = 1; late < 40; late++)
+    for (let more = 1; more < 40; more += 4) {
+      const vault = new Vault(OLD);
+      vault.before = (call, name, path) => {
+        if (name === "move" && path === `${WORK}/journal.json` && !vault.failure) {
+          vault.failure = { at: call, late };
+          vault.stop = { at: call + late + more };
+        }
+      };
+      const { kind } = await written(vault, WISH).result;
+      const left = again(vault);
+      if (left.find(`${WORK}/complete`) && left.find(`${WORK}/undoing`)) landed++;
+      await recovered(left);
+      const files = left.files();
+      expect({ late, more, kind, files }).toEqual({ late, more, kind, files: files["z.md"] === undefined ? BEFORE : AFTER });
+    }
+  expect(landed).toBeGreaterThan(20);
+});
+
+test("one file of another write is enough to stop, and an only copy beside the lock stays", async () => {
+  const vault = await stopped("create", "z.md");
+  vault.put(`${WORK}/0.00000000000a.gone`, "another only copy");
+  await refused(vault, "has the files of two writes");
+
+  const token = "00000000000b";
+  const beside = `${WORK}-${DEVICE.id}`;
+  const next = new Vault(OLD);
+  next.put(`${beside}/undone`, JSON.stringify({ form: 2, token, id: DEVICE.id, steps: [] }));
+  for (const kind of ["gone", "old"]) next.put(`${beside}/0.${token}.${kind}`, "a text");
+  expect(await written(next, WISH).result).toEqual({ kind: "written" });
+  expect(next.get(`${beside}/0.${token}.gone`)).toBe("a text");
+  expect(next.get(`${beside}/0.${token}.old`)).toBeUndefined();
 });
