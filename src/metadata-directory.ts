@@ -67,12 +67,8 @@ export function planMetadataDirectory(reading: Reading, name: string): MetadataP
     return plan;
   }
   const after = modelOf({ ...reading, files: renamed(files, folders[0]!, bytesOf(content)) });
-  const before = model.report.results.map((result) => ({ ...result, path: moved(result.path.normalize("NFC"), old, to) }));
-  const [added] = addedFindings(
-    before,
-    after.report.results.map((result) => ({ ...result, path: result.path.normalize("NFC") })),
-    [],
-  );
+  const before = model.report.results.map((result) => ({ ...result, path: moved(result.path, old, to) }));
+  const [added] = addedFindings(before, after.report.results, []);
   if (added) refuse("ER-14", `${added.path} would have a new problem: ${added.message}`);
   if (added) return plan;
   plan.folders = folders;
