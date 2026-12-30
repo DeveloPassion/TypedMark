@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -39,7 +40,7 @@ interface WriteCase {
   expected_files?: Record<string, string | null>;
   expected_refusal?: string;
 }
-type Files = Record<string, string>;
+type Files = Record<string, Buffer>;
 
 /** Do each writer case of a vector on its own copy of the collection, and compare all files. */
 export async function runWriteCases(vectorDirectory: string, schemaDirectory: string, registry: SchemaRegistry): Promise<WriteCaseResult[]> {
@@ -81,12 +82,13 @@ async function runCase(entry: WriteCase, vectorDirectory: string, root: string, 
   }
   const after = tree(root);
   const refuses = entry.expected_refusal !== undefined;
-  const expected = refuses ? before : withChanges(before, entry.expected_files!);
+  const listed = entry.expected_files ?? {};
+  const expected = withChanges(before, listed);
   const metadata = String(parseMarkdown(readFileSync(join(root, "typedmark.md"))).data.metadata_directory ?? ".typedmark");
   const differences = [...new Set([...Object.keys(expected), ...Object.keys(after)])]
     .sort()
-    .filter((path) => !sameFile(path, expected[path], after[path], metadata))
-    .map((path) => `${path}: expected ${JSON.stringify(expected[path] ?? null)}, received ${JSON.stringify(after[path] ?? null)}`);
+    .filter((path) => !sameFile(path, expected[path], after[path], Object.hasOwn(listed, path) ? { metadata, now: entry.now } : undefined))
+    .map((path) => `${path}: expected ${shown(expected[path])}, received ${shown(after[path])}`);
   if (refuses && refusal === undefined) differences.push(`Expected a refusal with ${entry.expected_refusal}`);
   if (!refuses && refusal !== undefined) differences.push(`Refused: ${refusal}`);
   return { name: entry.name, status: differences.length ? "failed" : "passed", differences, ...(refusal === undefined ? {} : { refusal }) };
@@ -141,24 +143,46 @@ function tree(root: string, folder = ""): Files {
     {},
     ...readdirSync(join(root, folder), { withFileTypes: true }).map((entry) => {
       const path = folder + entry.name;
-      return entry.isDirectory() ? tree(root, `${path}/`) : { [path]: readFileSync(join(root, path)).toString("utf8") };
+      return entry.isDirectory() ? tree(root, `${path}/`) : { [path]: readFileSync(join(root, path)) };
     }),
   );
 }
 
 const withChanges = (files: Files, changes: Record<string, string | null>): Files =>
-  Object.fromEntries(Object.entries({ ...files, ...changes }).filter((entry): entry is [string, string] => entry[1] !== null));
+  Object.fromEntries(
+    Object.entries({ ...files, ...changes }).flatMap(([path, content]) =>
+      content === null ? [] : [[path, typeof content === "string" ? Buffer.from(content) : content] as const],
+    ),
+  );
+const shown = (content: Buffer | undefined): string => JSON.stringify(content?.toString("utf8") ?? null);
 
-/** Notes have equal bytes, and governed artifacts say the same (SCE-71). */
-function sameFile(path: string, expected: string | undefined, received: string | undefined, metadata: string): boolean {
-  if (expected === undefined || received === undefined) return expected === received;
-  if (expected === received || alike(expected) === alike(received)) return true;
-  if (path !== "typedmark.md" && !path.startsWith(`${metadata}/`)) return false;
-  const [one, other] = [expected, received].map((text) => {
-    const { data, body } = parseMarkdown(new TextEncoder().encode(text));
+/** A file keeps its bytes, unless the case lists it. Of those, a governed artifact says the same (SCE-71), and a note can differ in the two choices of a tool. */
+export function sameFile(
+  path: string,
+  expected: Buffer | undefined,
+  received: Buffer | undefined,
+  listed: { metadata: string; now?: string } | undefined,
+): boolean {
+  if (!expected || !received) return expected === received;
+  if (expected.equals(received)) return true;
+  if (!listed || !isUtf8(received)) return false;
+  if (path !== "typedmark.md" && !path.startsWith(`${listed.metadata}/`)) return alike(expected.toString("utf8"), received.toString("utf8"), listed.now);
+  const [one, other] = [expected, received].map((bytes) => {
+    const { data, body } = parseMarkdown(bytes);
     return canonicalArtifact(data, body);
   });
   return one === other;
 }
-/** The two choices that a tool has: the spelling of an instant in UTC, and a `/` at the start of a path from the root. */
-const alike = (text: string): string => text.replace(/(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\+00:00|Z)/gu, "$1Z").replace(/(!?\[\[)\/(?=[^\]|#]*\/)/gu, "$1");
+
+const INSTANT = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)/gu;
+/** The start of a wikilink, with the `/` that a path from the root can have. */
+const WIKILINK = /!?\[\[(\/?)[^\]|#]*/gu;
+/** Whether two texts differ only in the form of the instant of the write, and in a `/` that the tool puts before a path from the root. */
+function alike(expected: string, received: string, now: string | undefined): boolean {
+  const instant = now === undefined ? Number.NaN : Date.parse(now);
+  const [one, other] = [expected, received].map((text) => text.replace(INSTANT, (found) => (Date.parse(found) === instant ? "\0" : found)));
+  const slashes = [one!, other!].map((text) => [...text.matchAll(WIKILINK)].map((match) => match[1] !== ""));
+  if (slashes[0]!.some((slash, index) => slash && !slashes[1]![index])) return false;
+  const plain = (text: string) => text.replace(/(!?\[\[)\/(?=[^\]|#]*\/)/gu, "$1");
+  return plain(one!) === plain(other!);
+}
