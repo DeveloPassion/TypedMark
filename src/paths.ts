@@ -2,6 +2,14 @@
 export const WORK = ".typedmark-update";
 /** Whether an entry of the collection root is this folder, or one that a writer prepares or removes beside it. */
 export const isWork = (name: string): boolean => name === WORK || name.startsWith(`${WORK}-`);
+/** In the work folder: who writes or recovers. */
+export const WRITER = "writer";
+/** In the work folder: the writer that is named there gave up, and its program can still run. */
+export const DONE = "done";
+export const INTERRUPTED = "An earlier write was interrupted; put the old files back with update <collection> --recover";
+export const MOVED_ON = "Another write or recovery came first. Make the plan again; nothing was written";
+export const elsewhere = (device: string) =>
+  `Another device writes: ${device}; wait for it. If it stopped, recover there. If that is not possible, remove ${WORK}/${WRITER} and recover here`;
 
 export function exclusionPatterns(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [".git/**"];

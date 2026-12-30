@@ -2,15 +2,11 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { WORK, isWork } from "./paths";
+import { DONE, elsewhere, INTERRUPTED, isWork, MOVED_ON, WORK, WRITER } from "./paths";
 import { InputError, messageOf } from "./errors";
 
-/** In the work folder: the process that writes or recovers. */
-const WRITER = "writer";
 /** Longer than any process needs to write its name. */
 const OLD = 10 * 60_000;
-const INTERRUPTED = "An earlier write was interrupted; put the old files back with update <collection> --recover";
-const MOVED_ON = "Another write or recovery came first. Make the plan again; nothing was written";
 
 interface Owner {
   text: string;
@@ -18,6 +14,8 @@ interface Owner {
   host?: string;
   /** Windows and Linux on one machine have one host name, and each its own processes. */
   platform?: string;
+  /** The device of an app that writes in a vault. A phone names no process. */
+  device?: string;
 }
 const token = () => `${process.pid}-${randomUUID().slice(0, 8)}`;
 const identity = (more = {}) => JSON.stringify({ pid: process.pid, host: hostname(), platform: process.platform, ...more });
@@ -26,12 +24,13 @@ const isOwn = (owner: Owner) => owner.pid === process.pid && owner.host === host
 /** The process in a work folder; undefined when no file names one. Another text than JSON is an owner that nobody can find. */
 function ownerOf(work: string): Owner | undefined {
   const named = namedIn(work, WRITER);
-  if (named) return named;
+  // An app that gave up can still run.
+  if (named) return existsSync(join(work, DONE)) ? { text: named.text } : named;
   // Written by version 0.6.1, or a recovery took the name away and stopped. It can have been the name of a writer that lives.
   try {
     for (const name of readdirSync(work)) {
       const taken = name.startsWith(`${WRITER}-`) ? namedIn(work, name) : undefined;
-      if (taken && (isAlive(taken) || isUnseen(taken))) return taken;
+      if (taken && (isAlive(taken) || isUnseen(taken) || isElsewhere(taken))) return taken;
     }
   } catch {
     // The folder went away.
@@ -46,8 +45,8 @@ function namedIn(work: string, name: string): Owner | undefined {
     return undefined;
   }
   try {
-    const { pid, host, platform, done } = JSON.parse(text) as Omit<Owner, "text"> & { done?: boolean };
-    return done ? { text } : { text, pid, host, platform };
+    const { pid, host, platform, device, done } = JSON.parse(text) as Omit<Owner, "text"> & { done?: boolean };
+    return done ? { text } : { text, pid, host, platform, device };
   } catch {
     return { text };
   }
@@ -55,6 +54,9 @@ function namedIn(work: string, name: string): Owner | undefined {
 
 /** Whether the owner is on another system of this machine, whose processes this one cannot see. */
 const isUnseen = ({ pid, host, platform }: Owner) => pid !== undefined && host === hostname() && platform !== undefined && platform !== process.platform;
+
+/** Whether the owner is an app on another device. A sync tool brought its folder, and nobody here can see whether it still writes. */
+const isElsewhere = ({ device, pid, host }: Owner) => device !== undefined && (pid === undefined || host !== hostname());
 
 /** Whether another process of this machine has the folder now. */
 function isAlive(owner: Owner): boolean {
@@ -89,6 +91,7 @@ export function interruption(collectionRoot: string): string | undefined {
   const owner = holder(join(collectionRoot, WORK));
   if (!owner) return undefined;
   if (owner === "nobody") return INTERRUPTED;
+  if (isElsewhere(owner)) return elsewhere(owner.device!);
   if (isUnseen(owner))
     return `Another write started in process ${owner.pid} of ${owner.platform}, and this system cannot see whether it still runs; wait for it. If it stopped, recover there, or remove ${WORK}/${WRITER} and recover`;
   return isAlive(owner)
@@ -126,7 +129,7 @@ export function takeOver(collectionRoot: string): void {
   const writer = join(work, WRITER);
   const owner = found === "nobody" ? undefined : found;
   if (owner && isOwn(owner)) return;
-  if (owner && (isAlive(owner) || isUnseen(owner))) throw new InputError(interruption(collectionRoot) ?? MOVED_ON);
+  if (owner && (isAlive(owner) || isUnseen(owner) || isElsewhere(owner))) throw new InputError(interruption(collectionRoot) ?? MOVED_ON);
   const taken = `${writer}-${token()}`;
   const late = (error: unknown) =>
     ["ENOENT", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "") ? new InputError(MOVED_ON, {}, { cause: error }) : error;
@@ -143,6 +146,8 @@ export function takeOver(collectionRoot: string): void {
     }
   }
   try {
+    // It was about the owner before, and with it another recovery could start beside this one.
+    rmSync(join(work, DONE), { force: true });
     writeFileSync(writer, identity(), { flag: "wx" });
   } catch (error) {
     throw late(error);

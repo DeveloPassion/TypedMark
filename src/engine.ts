@@ -29,3 +29,13 @@ export { type Scope, scopeOf } from "./scope";
 export { type AppliedSuggestions, planSuggestions, type SuggestionPlan, suggestTypes, type TypeSuggestion } from "./suggest-types";
 export type { ExtensionMap, FixAction, ValidationMode, ValidationReport, ValidationResult } from "./types";
 export { type ModelOptions, readModel } from "./validator";
+export {
+  type Device,
+  type Interruption,
+  type Recovery,
+  type RecoveryResult,
+  type Seen,
+  type VaultFiles,
+  VaultWriter,
+  type WriteResult,
+} from "./vault-write";

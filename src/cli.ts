@@ -20,7 +20,8 @@ import { planCreate } from "./create";
 import { planEdit } from "./edits";
 import { itemDefinition, type GivenItems } from "./list-items";
 import { planRepair } from "./repair";
-import { interruption, recoverFiles } from "./journal";
+import { recoverFolder } from "./folder-recovery";
+import { interruption } from "./journal";
 import { applyUpdate, planUpdate } from "./update";
 import { applyUpgrade, planUpgrade } from "./upgrade";
 import { planAddition } from "./add-system";
@@ -137,7 +138,7 @@ async function main(): Promise<void> {
     console.log(json(readiness));
     process.exitCode = readiness.status === "ready" ? 0 : 1;
   } else if (command === "update" && has("--recover")) {
-    const recovery = Object.entries(recoverFiles(folderAt(target))).filter(([, paths]) => paths.length);
+    const recovery = Object.entries(await recoverFolder(folderAt(target))).filter(([, paths]) => paths.length);
     console.log(json({ recovered: true, ...Object.fromEntries(recovery) }));
   } else if (command === "update") {
     // Dry run unless --write; prints the ordered plan and exits non-zero while anything is unresolved (SCE-114, SCE-120).

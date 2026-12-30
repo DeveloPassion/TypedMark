@@ -22,9 +22,13 @@ const FOLLOWED = ["schemas", "property-sets"];
 
 /**
  * The state of a collection. A plan takes it before it reads anything else, so each later
- * change makes a difference. With `notes` off, a note has no digest yet: `withNotesOf` gives it.
+ * change makes a difference. With `notes` off, a note has no digest yet: `withNotesOf` gives it. `known` gives the
+ * digest of a note that nobody has to read again.
  */
-export function collectionState(files: CollectionFiles, { notes = true } = {}): CollectionState {
+export function collectionState(
+  files: CollectionFiles,
+  { notes = true, known }: { notes?: boolean; known?: (path: string) => string | undefined } = {},
+): CollectionState {
   const state: CollectionState = new Map();
   const add = (path: string, content: string) => {
     const key = path.normalize("NFC");
@@ -67,7 +71,7 @@ export function collectionState(files: CollectionFiles, { notes = true } = {}): 
           }
         } else if (kind !== "file") return;
         // A lock of a moment must not look like a file that nobody may read.
-        else if (path.endsWith(".md")) add(path, own || notes ? digest(files.read(path, own)) : NAMED);
+        else if (path.endsWith(".md")) add(path, own || notes ? (known?.(path) ?? digest(files.read(path, own))) : NAMED);
         // Git writes its own files all the time. A note there is one for the model, when no pattern excludes it.
         else if (!inGit) add(path, NAMED);
       });
