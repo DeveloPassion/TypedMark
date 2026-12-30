@@ -161,6 +161,7 @@ test("each example runs, and its types name each key of its answer", async () =>
     suggestTypes: "suggestTypes()[0]",
     create: 'create("task", { values: { title: "New" } })',
     edit: 'edit("Tasks/Call Ana.md", { set: { status: "new" } })',
+    setItem: 'setItem("Tasks/Call Ana.md", "", 9, { checked: true })',
     rename: 'rename("Tasks/Call Ana.md", "Tasks/B.md")',
     retype: 'retype("Tasks/Call Ana.md", "project", { map: { note: "description" } })',
     repair: "repair()",
@@ -188,7 +189,7 @@ test("search says what no operation does, and that a name in an example is a sam
     "erase a file": ["edit", "deleted: true"],
     undo: [undefined, "No operation undoes a write"],
     "revert the last change": ["edit", "Plan the opposite change"],
-    "append to the body": ["read", "No operation changes the body"],
+    "append to the body": ["read", "No operation writes text into the body"],
     zzz: [undefined, "No operation matches this need"],
   };
   for (const [need, [name, hint]] of Object.entries(hints)) {
@@ -196,6 +197,7 @@ test("search says what no operation does, and that a name in an example is a sam
     expect([need, operations[0]?.name, notice]).toEqual([need, name, expect.stringContaining(hint)]);
   }
   expect(await search("find notes")).not.toHaveProperty("notice");
+  expect((await search("tick a checkbox")).operations[0]!.name).toBe("setItem");
   for (const { name, example } of OPERATIONS)
     if (/"[^"]*(?:task|Tasks|open)/u.test(example))
       expect([name, example]).toEqual([name, expect.stringMatching(/^\/\/ The names here are samples\..*typedmark\.describe\(\)/u)]);

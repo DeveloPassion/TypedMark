@@ -53,6 +53,10 @@ function valueOf(raw: unknown, place: Place, depth = 0): unknown {
 export const TYPES = {
   text: { typescript: "string", read: textOf },
   flag: { typescript: "boolean", read: (raw: unknown, place: Place) => (typeof raw === "boolean" ? raw : wrong(place, "true or false")) },
+  line: {
+    typescript: "number",
+    read: (raw: unknown, place: Place) => (Number.isSafeInteger(raw) && (raw as number) > 0 ? raw : wrong(place, "the number of a line, from 1")),
+  },
   texts: {
     typescript: "string[]",
     read: (raw: unknown, place: Place) =>

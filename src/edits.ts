@@ -537,6 +537,8 @@ export interface EditRequest {
   before?: CollectionModel;
   created?: CreatedNote;
   typed?: TypedNote;
+  /** One place in the body that gets another text, in units of the text of the body. */
+  inBody?: { start: number; end: number; text: string };
   /** The clock of the write. */
   runtime?: MaterializationRuntime;
 }
@@ -911,6 +913,22 @@ export function planEdit(reading: Reading, asked: EditRequest): EditPlan {
   return planChange(collectionToChange(reading, asked.created ?? asked.typed), asked).plan;
 }
 
+/** Plan a change of one place in the body of a note. `change` gets the bytes of the note, and gives that place, a reason against it, or nothing to change. */
+export function planInBody(
+  reading: Reading,
+  { path, runtime }: Pick<EditRequest, "path" | "runtime">,
+  change: (bytes: Uint8Array | undefined) => NonNullable<EditRequest["inBody"]> | EditIssue | undefined,
+): EditPlan {
+  const collection = collectionToChange(reading);
+  const own = logicalPath(path, reading);
+  const isNote = collection.model.documents.some((document) => document.path === own);
+  const found = change(isNote ? reading.files.read(collection.disk.of(own)) : undefined);
+  if (found && "start" in found) return planChange(collection, { path, runtime, inBody: found }).plan;
+  const plan = emptyPlan(collection.state);
+  if (found) plan.unresolved.push(found);
+  return plan;
+}
+
 /** The collection as if a note was not there, so that the links to it count as new when it gets its first type. */
 const withoutNote = (model: CollectionModel, path: string): CollectionModel => ({
   ...model,
@@ -1145,7 +1163,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
         causes: () => writers(managed.path),
       });
   };
-  const changesNote = Object.keys(set).length > 0;
+  const changesNote = Object.keys(set).length > 0 || request.inBody !== undefined;
   // An assignment that changes nothing can still repair the other side (ER-20).
   const without = typed?.first ? withoutNote(typed.before, path) : created?.before;
   if (note) inverse = planInverse(model, note, request.set, valuesOf(note), without);
@@ -1664,6 +1682,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (changed === undefined) unresolved("ER-14", `${candidate.path}: ${raw} in an expansion must change to ${next}, and the marker would not say the same`);
       else parts.push({ start, end: start + marker.length, text: changed });
     }
+    if (request.inBody && candidate.path === request.path) parts.push(request.inBody);
     const rewrittenBody = parts
       .sort((one, other) => other.start - one.start)
       .reduce((all, { start, end, text: next }) => all.slice(0, start) + next + all.slice(end), body);

@@ -15,6 +15,7 @@ export { diffOf, type FileDiff, type Part } from "./diff";
 export { EffectiveSchemaError, exportEffectiveSchema } from "./effective-schema";
 export { EditError, type EditPlan, type EditRequest, planEdit } from "./edits";
 export { InputError, reasonOf } from "./errors";
+export { CHANGED_ITEM, type ItemStatusRequest, planItemStatus } from "./item-status";
 export { type FieldHints, hintsOf } from "./field-needs";
 export type { FieldDefinition, Vocabularies } from "./field-values";
 export { NoteCache } from "./note-cache";

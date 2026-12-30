@@ -30,6 +30,7 @@ import { applyAdoption, planAdoption } from "./adopt";
 import { findingsOfEdit } from "./added-findings";
 import { planSuggestions, suggestTypes } from "./suggest-types";
 import { exportEffectiveSchema } from "./effective-schema";
+import { planItemStatus } from "./item-status";
 import { renderPresentation, viewAnswer } from "./present";
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
@@ -281,6 +282,22 @@ async function main(): Promise<void> {
     );
     const { files, read, state, before, after, ...summary } = plan;
     console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
+    process.exitCode = plan.unresolved.length ? 1 : 0;
+  } else if (command === "set-item") {
+    // Dry run unless --write. The digest and the line come from `view` or `read`, and say which item is meant (ITM-21).
+    const [checked, line] = [option("--checked"), Number(needed("--line"))];
+    if (!Number.isSafeInteger(line) || line < 1) fail("--line must be the number of a line, from 1");
+    const plan = planItemStatus(readingOf(collectionAt(target), schemas()), {
+      path: first,
+      digest: needed("--digest"),
+      line,
+      status: option("--status"),
+      checked: checked === undefined ? undefined : checked === "true",
+    });
+    const write = has("--write") && !plan.unresolved.length && plan.files.length > 0;
+    if (write) applyEdit(resolve(target), plan);
+    const { files, read, state, before, after, ...summary } = plan;
+    console.log(json({ ...summary, written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "rename-metadata") {
     // Dry run unless --write. The folder and the value in typedmark.md change in one write.

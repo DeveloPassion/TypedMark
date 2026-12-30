@@ -266,6 +266,8 @@ export interface IncomingLink {
 }
 export interface NoteReading {
   path: string;
+  /** The digest of the file as it was read, for a change of an item in it. */
+  digest?: string;
   type: string | null;
   title: string | null;
   archived?: true;
@@ -295,6 +297,7 @@ export function readNote(model: CollectionModel, note: string): NoteReading {
   const title = text(values.title) ?? (managed ? null : basename(document.path, ".md"));
   return present({
     path: document.path,
+    digest: document.digest,
     type: managed?.noteType ?? null,
     title,
     archived: values.archived === true || undefined,

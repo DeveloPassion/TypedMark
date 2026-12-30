@@ -17,6 +17,7 @@ import { applyCreate, applyEdit, applyRepair, applyRetype } from "../folder-writ
 import { planMetadataDirectory } from "../metadata-directory";
 import { sharedNotes } from "../names";
 import type { OpenCollection } from "../open-collection";
+import { planItemStatus } from "../item-status";
 import { viewAnswer } from "../present";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
@@ -303,7 +304,7 @@ interface EffectiveSchema {
     parameters: [{ name: "note", type: "text", about: "the path of the note, or its id, name, or alias when only one note has it" }],
     returns: "Note",
     types: `interface Note {
-  path: string; type: string | null; title: string | null; archived?: true; deleted?: true;
+  path: string; digest: string; type: string | null; title: string | null; archived?: true; deleted?: true;
   problem?: string;                      // why the note is not checked, or not completely
   stored: Record<string, unknown>;       // the frontmatter of the file
   effective: Record<string, unknown>;    // values that count and that the file does not show, such as defaults
@@ -420,10 +421,11 @@ return rows;`,
     options: [{ name: "language", type: "text", about: "the language of the labels, such as fr" }],
     returns: "Presentation",
     types: `${PROJECTED}
-interface Row { path: string; line?: number; values: Record<string, unknown> }
+interface Row { path: string; line?: number; digest?: string; values: Record<string, unknown> } // a row of an item has line and digest, for setItem()
 interface TreeNode extends Row { context: boolean; derived: string[]; children: TreeNode[] }
 interface Presentation {
-  view: string; label: string; layout: string; timezone: string; fields: Array<{ column: string; label: string }>;
+  view: string; label: string; layout: string; timezone: string;
+  fields: Array<{ column: string; label: string; writable?: "status" | "checked" }>; // writable: setItem() may change it through this view
   rows?: Row[]; groups?: Array<{ key: unknown[]; rows: Row[] }>;
   lanes?: Array<{ label: string; value: unknown; columns: Array<{ label: string; value: unknown; unmapped: boolean; rows: Row[] }> }>;
   tree?: TreeNode[]; days?: Array<{ day: string; entries: Array<Row & { dimension: string }> }>;
@@ -537,6 +539,33 @@ return { moves: plan.moves, findings: plan.findings, unresolved: plan.unresolved
       const lists = [...Object.keys(add), ...Object.keys(remove)];
       const items = lists.length ? { items: { add, remove } } : {};
       return edited(session, "edit", { path, set: values, ...items, onlyNote }, [...Object.keys(values), ...lists]);
+    },
+  },
+  {
+    name: "setItem",
+    description:
+      "Plans another status for one checklist item in the text of a note: the character between its brackets. The path, the digest, and the line come from a row of view(), or from read() and the lines of the file. It writes nothing before apply(plan). When the note has another text by now, or no item on the line, unresolved has the rule ITM-22: read it again. An item that has the status already gives no plan.",
+    words: "check tick uncheck toggle checkbox checklist task item todo done complete status body",
+    writes: true,
+    parameters: [
+      { name: "path", type: "text", about: "the path of the note from the root of the collection, with .md" },
+      { name: "digest", type: "text", about: "the digest of the note as it was read" },
+      { name: "line", type: "line", about: "the line of the item in the file, from 1 and with the frontmatter" },
+    ],
+    options: [
+      { name: "checked", type: "flag", about: "true writes x into an open item, and false a space into another one" },
+      { name: "status", type: "text", about: "in place of checked, the new character" },
+    ],
+    returns: "EditPlan",
+    types: EDITED,
+    example: `${SAMPLE}const { path, digest, line } = typedmark.view("open").rows[0];
+const { unresolved, plan } = typedmark.setItem(path, digest, line, { checked: true });
+return { unresolved, plan };`,
+    run: (session, { path, digest, line, checked, status }) => {
+      const { collectionRoot } = session.collection;
+      const plan = planItemStatus(session.reading(), { path, digest, line, checked, status });
+      const { files, read, state, before, after, ...summary } = plan;
+      return session.planned("setItem", summary, { path, ...(files.length ? { edit: plan } : {}), write: () => applyEdit(collectionRoot, plan) });
     },
   },
   {
@@ -658,7 +687,7 @@ return { from, notRewritten, unresolved, plan };`,
   {
     name: "apply",
     description:
-      "Writes a plan of create, edit, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
+      "Writes a plan of create, edit, setItem, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
     words: "write save commit execute confirm plan perform several many",
     writes: true,
     parameters: [{ name: "plan", type: "text", about: "the id in the field plan of a plan. It works once" }],
@@ -697,7 +726,7 @@ const HINTS: ReadonlyArray<readonly [words: string, hint: string]> = [
   ],
   [
     "body content text append paragraph section write",
-    "No operation changes the body of a note. create, edit, rename, retype, and repair change its frontmatter, its path, its type, and its links",
+    "No operation writes text into the body of a note. setItem changes the status of a checklist item there. create, edit, rename, retype, and repair change the frontmatter, the path, the type, and the links",
   ],
   [
     "overdue date today",

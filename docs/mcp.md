@@ -18,7 +18,7 @@ names. The [README](../README.md#mcp-server) says how to add the server to a cli
 
 ```js
 const { rows } = typedmark.query({
-  specification_version: "0.4.0",
+  specification_version: "0.5.0",
   note_types: ["task"],
   select: [{ kind: "path", as: "path" }, { kind: "field", field: "status", as: "status" }],
 }, "0.1.0");
@@ -59,11 +59,12 @@ This table comes from `src/mcp/catalog.ts`. A test compares them, and shows the 
 | `typedmark.suggestTypes(): Suggestion[]` | no | Suggests a note type for each note without one, with a score and the reasons. It is advice only, and it writes nothing. |
 | `typedmark.create(type: string, options?: { values?: Record<string, Value>; name?: string }): CreatePlan` | yes | Plans one new note of a type, with its path, its text, and the changes to other notes. It writes nothing before apply(plan). needs says what to give next. |
 | `typedmark.edit(path: string, options?: { set?: Record<string, Value>; unset?: string[]; add?: Record<string, Value[]>; remove?: Record<string, Value[]>; onlyNote?: boolean }): EditPlan` | yes | Plans new values, or items to add to lists and to remove from them, for the frontmatter of one note, with the move, the links, and the other notes that follow from them. It writes nothing before apply(plan). It does not change the body. |
+| `typedmark.setItem(path: string, digest: string, line: number, options?: { checked?: boolean; status?: string }): EditPlan` | yes | Plans another status for one checklist item in the text of a note: the character between its brackets. The path, the digest, and the line come from a row of view(), or from read() and the lines of the file. It writes nothing before apply(plan). When the note has another text by now, or no item on the line, unresolved has the rule ITM-22: read it again. An item that has the status already gives no plan. |
 | `typedmark.rename(path: string, to: string, options?: { onlyNote?: boolean }): EditPlan` | yes | Plans a new path for one note, and rewrites the links of the other notes to it. It writes nothing before apply(plan). |
 | `typedmark.retype(path: string, to: string, options?: { map?: Record<string, string>; values?: Record<string, Value>; accept?: string[] }): RetypePlan` | yes | Plans another type for one note. Values and sections that the new type does not have stay in the note, in a block. A note without a type gets its first one, and a note that has the type already gets the headings, tags, and place that it lacks. It writes nothing before apply(plan). |
 | `typedmark.repair(options?: { note?: string; type?: string; rules?: string[]; field?: string; tag?: string; skip?: string[] }): RepairPlan` | yes | Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. A fix that would bring a new error or that has no free place is in skipped with the reason, and the other ones are done. It writes nothing before apply(plan). A finding without a fix needs a person, or edit. |
 | `typedmark.renameMetadata(to: string): MetadataPlan` | yes | Plans another name for the metadata directory, which holds the types and the views: the folder with everything in it, and metadata_directory in typedmark.md. A name with a dot at its start is hidden in many programs. No link is rewritten: notRewritten has the files that name the directory by its old path. It writes nothing before apply(plan). |
-| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it. |
+| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, setItem, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it. |
 
 <!-- /operations -->
 
