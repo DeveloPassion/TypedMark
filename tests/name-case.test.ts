@@ -19,7 +19,8 @@ import { read, schemaDirectory, write } from "./update-fixture";
 const probe = folder();
 write(probe, "typedmark.md", "");
 /** On a disk that keeps names of two cases apart, a folder `Views` is not the one of the views. */
-const onThisDisk = test.skipIf(!ignoresCase(diskFiles(probe)));
+const folds = ignoresCase(diskFiles(probe));
+const onThisDisk = test.skipIf(!folds);
 
 const VERSION = "specification_version: 0.3.0\n";
 const EXTENSIONS = ["systems", "reuse", "automation", "queries", "views", "translations"].map((name) => `"typedmark:${name}": 0.1.0`).join(", ");
@@ -197,7 +198,7 @@ test("a note about TypedMark takes no folder out of the collection", () => {
     write(root, `Tasks/${name}`, String(content));
     return root;
   };
-  const folds = ignoresCase(diskFiles(probe));
+  const registry = schemasIn(schemaDirectory);
   /** The notes of the collection from the folder, from a snapshot, and from memory. */
   const seen = (root: string, name: string) => {
     const paths = ["typedmark.md", ".typedmark/schemas/task.md", "Tasks/A.md", `Tasks/${name}`];
@@ -205,7 +206,7 @@ test("a note about TypedMark takes no folder out of the collection", () => {
       paths.map((path) => [path, Buffer.from(read(root, path))] as const),
       { ignoresCase: folds },
     );
-    const models = [diskFiles(root), stableFiles(root).files(), memory].map((files) => readModel(files, schemasIn(schemaDirectory)));
+    const models = [diskFiles(root), stableFiles(root).files(), memory].map((files) => readModel(files, registry));
     const states = [diskFiles(root), memory].map((files) => [...collectionState(files).keys()].filter((path) => path.startsWith("Tasks/")));
     return [...models.map(({ documents }) => documents.map(({ path }) => path).filter((path) => path.startsWith("Tasks/"))), ...states];
   };
