@@ -7,7 +7,7 @@ Status: 2026-12-29. Step 1 of the [plugin decision](086-obsidian-plugin.md), for
 ## Decision
 
 - **`src/engine.ts` is the entry for a program that has no Node and no folder.** It has the model (`readModel` and
-  `OpenCollection`), the functions of `src/read.ts`, and `presentView`. The planners and the writer come with the next steps of 086.
+  `OpenCollection`), the functions of `src/read.ts`, and `presentView`. The planners came with [088](088-planners-on-files.md), and the writer is a later step of 086.
   `package.json` names it `@typedmark/validator/engine`.
 - **What reads a folder is in modules of its own.** `src/folder.ts` has `readCollectionModel`, `validatedModel`, `validateCollection`, and
   `schemasIn`, `src/folder-view.ts` has `viewInFolder`, and `src/disk-files.ts` has `diskFiles`. They get the files and call the engine. So `src/validator.ts`,
@@ -40,4 +40,5 @@ Status: 2026-12-29. Step 1 of the [plugin decision](086-obsidian-plugin.md), for
   `Intl.DurationFormat`, and its package asks first whether it is there.
 - The entry is TypeScript, so a program that imports it checks its source too, with its own options. The plugin gives its worker a `tsconfig.json` with the options of the engine.
 - The golden vectors run in Bun, whose JavaScript engine is the one of WebKit, but not in the version of a phone.
-- A caller gives every file, also excluded ones, and leaves links out, as in 081.
+- A caller gives every file, also excluded ones, and leaves links out, as in 081. Corrected by
+  [decision 088](088-planners-on-files.md): a plan also needs the links, and one call is enough for an excluded folder.

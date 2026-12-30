@@ -608,9 +608,13 @@ contracts with `getCapabilities`, and compare or run vectors through
 empty validation report.
 
 A program without Node or a folder, such as an editor on a phone, uses `src/engine.ts`. It
-gets the files as bytes and the JSON Schemas as data. `bun run engine` bundles it for a
-browser and runs the golden vectors through the bundle. See the
-[engine decision](docs/decisions/087-engine-without-node.md).
+gets the files as bytes and the JSON Schemas as data. It reads, and it plans what `create`,
+`edit`, `rename`, `repair`, `retype`, and `suggest-types` write: a planner takes a reading, from
+`OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `changeOf`
+gives the files of a plan with their old and new bytes, and `src/folder-writes.ts` writes a plan to a
+folder. `bun run engine` bundles the entry for a browser and runs the golden vectors through the
+bundle. See the [engine decision](docs/decisions/087-engine-without-node.md) and the
+[planner decision](docs/decisions/088-planners-on-files.md).
 
 Read-only Systems validation checks scaffold targets
 against the resolved concrete schema inventory (`SCE-17`). Missing or abstract

@@ -58,6 +58,7 @@ One Windows machine, synthetic notes of 2 KB with links in both directions:
 - A program that uses `set` gives all files, also excluded ones, and the paths as the disk lists them. A note that
   changes the case of its name is a `delete` and a `set`.
 - `MemoryFiles` has no links. A caller leaves them out, as the model does.
+- Corrected by [decision 088](088-planners-on-files.md): the planners and `suggestTypes` take files, and `MemoryFiles` has links.
 - `set` takes the bytes of a file. A caller that hears of no change, or too late, gets an old model. `load`
   compares the bytes of each Markdown file, and not its time or its size.
 - The cache holds each note of the last reading in its parsed form.

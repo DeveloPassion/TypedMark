@@ -16,7 +16,8 @@ Extends the [safe-writes decision](068-safe-writes.md).
   needs it stops.
 - **The plan takes the state before it reads anything else.** A change during the plan is then a
   change after it. The digests of the notes come from the model itself. `retype` plans on a copy,
-  and stops when that copy is not what the model read.
+  and stops when that copy is not what the model read. Corrected by [decision 088](088-planners-on-files.md):
+  it looks at the files again in place of a copy, and stops for the same reason.
 - **The write compares when it has the lock.** `writeFiles` calls `check` after the work folder
   keeps each other writer out, and before anything changes. Any difference stops the write with
   `ER-14` and the first five paths, and the message says to make the plan again. This applies to

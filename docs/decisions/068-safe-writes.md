@@ -76,7 +76,8 @@ stops with `ER-14`. Folders that hold only empty folders go with it.
 
 - `rename` moves a note that has no type (`ER-7`). Only an assignment needs one (`ER-12`).
 - The copy that `retype` validates leaves links out, because the model does not follow
-  them (`CM-547`) and Windows asks for a privilege to create one.
+  them (`CM-547`) and Windows asks for a privilege to create one. Corrected by
+  [decision 088](088-planners-on-files.md): `retype` makes no copy any more, and `leftBehind` names a link.
 - Every finding has the normalized path (`CR-33`), and `view` finds a metadata directory
   whose name has the other Unicode form.
 - `leftBehind` of an edit also names excluded files, links, and nested collections that

@@ -106,6 +106,7 @@ with the functions of the [read-commands decision](077-read-commands.md).
   the process. When the server ends by itself, it always ends the sandbox.
 - A server that is killed in the middle of a `retype` can leave a copy of the notes in the temporary folder of the
   system, in `typedmark-retype-*`. Nothing removes it later.
+  Corrected by [decision 088](088-planners-on-files.md): `retype` makes no copy any more.
 - A promise with a name that the code never waits for, such as `const p = change()`, can still fail without a word.
   So can the one of `void change()`, and one that a callback which is not `async` returns to `forEach`.
 - A query compares with the default of a field,

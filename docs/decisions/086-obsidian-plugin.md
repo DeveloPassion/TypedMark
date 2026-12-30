@@ -1,6 +1,7 @@
 # An Obsidian plugin, also on a phone
 
-Status: design, 2026-12-29. Step 1 is built: see the [engine decision](087-engine-without-node.md). Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
+Status: design, 2026-12-29. Step 1 is built: see the [engine decision](087-engine-without-node.md). So is step 4:
+see the [planner decision](088-planners-on-files.md). Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
 [TypedMarkSpecification#185](https://github.com/DeveloPassion/TypedMarkSpecification/issues/185). The rest is not built.
 Extends the [safe-writes decision](068-safe-writes.md), the [planned-state decision](078-the-collection-as-planned.md), and the
 [open-collection decision](081-open-collection.md).
