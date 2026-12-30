@@ -84,10 +84,16 @@ export function composeState(sources: Source[], rooted: string | undefined, meta
 
 export const excludedSets = (data: Data | undefined): string[] => (Array.isArray(data?.exclude_property_sets) ? data.exclude_property_sets : []);
 
+/** The path below the metadata directory of a source, which the collection can name in another way (SCE-198). */
+function insideMetadata(path: string, { metadataDirectory }: Source): string | undefined {
+  const [own, prefix] = [nfc(path), `${nfc(metadataDirectory)}/`];
+  return own.startsWith(prefix) ? own.slice(prefix.length) : undefined;
+}
 function instantiatedFiles(source: Source, metadataDirectory: string): StateFile[] {
   return [...source.files].map(([original, content]) => {
-    const path = nfc(original);
-    const folder = path.startsWith(`${metadataDirectory}/`) ? governedFolder(path.slice(metadataDirectory.length + 1)) : undefined;
+    const inner = insideMetadata(original, source);
+    const path = inner === undefined ? nfc(original) : `${metadataDirectory}/${inner}`;
+    const folder = inner === undefined ? undefined : governedFolder(inner);
     const file: StateFile = { path, content, forms: [content], body: "", winner: source.name, same: [], vendor: [], lost: [], scoped: [] };
     if (!folder) return file;
     try {
@@ -100,7 +106,7 @@ function instantiatedFiles(source: Source, metadataDirectory: string): StateFile
   });
 }
 function composedFiles(source: Source, metadataDirectory: string, unresolved: Unresolved): StateFile[] {
-  const originals = new Map([...source.files].map(([path, content]) => [nfc(path), content]));
+  const originals = new Map([...source.files].map(([path, content]) => [`${metadataDirectory}/${insideMetadata(path, source)}`, content]));
   return contributedFiles(source, metadataDirectory, unresolved).map(({ path, content, folder, data, body }) => {
     const original = folder && originals.get(path);
     return { path, content, forms: original ? [content, original] : [content], data, body, winner: source.name, same: [], vendor: [], lost: [], scoped: [] };

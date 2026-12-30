@@ -43,7 +43,7 @@ import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type Stor
 import { prepareSystem } from "./system-import";
 import { mandatoryTags } from "./templates";
 import type { ValidationResult } from "./types";
-import { LATEST_VERSION } from "./specification-lines";
+import { followsLine05, LATEST_VERSION } from "./specification-lines";
 import { TRANSLATIONS } from "./translations";
 import { atVersion, declaredVersion, followsLine02, highestVersion, newerVersion, sameButVersion, sameText, withoutVersion } from "./version-merge";
 
@@ -104,7 +104,7 @@ export interface UpdatePlan {
 
 export const CONFIG = "typedmark.md";
 /** Identity and publishing fields belong to each collection (SCE-67, SCE-151). */
-const OWN_KEYS = new Set(["name", "description", "version", "scaffold", "composition"]);
+const OWN_KEYS = new Set(["name", "description", "version", "scaffold", "composition", "metadata_directory"]);
 /** Publishing fields that only instantiation copies; a composition authors its own (SCE-67). */
 const PUBLISHING = new Set(["label", "keywords", "audiences", "publisher", "license"]);
 const UNSUPPORTED = new Set(["rename_note_type", "add_property_set", "remove_property_set", "rename_property_set"]);
@@ -180,9 +180,8 @@ export function planUpdate(input: {
   const starters = new Set(old.notes.map((note) => note.path));
   plan.newStarters = next.notes.map((note) => note.path).filter((path) => !starters.has(path));
 
-  const includePaths = [...new Set([old, next, ...others].flatMap((source) => [...source.files.keys()]))].filter(
-    (path) => !path.startsWith(`${old.metadataDirectory}/`),
-  );
+  const outside = (source: Source) => [...source.files.keys()].filter((path) => !path.startsWith(`${source.metadataDirectory}/`));
+  const includePaths = [...new Set([old, next, ...others].flatMap(outside))];
   let declared: string | undefined;
   plan.state = collectionState(diskFiles(collectionRoot));
   const planned = readStableCollection(
@@ -202,7 +201,8 @@ export function planUpdate(input: {
 
       const found = tree(stage);
       // The files of the collection by the names of the format, as those of the sources are.
-      const names = formatPaths(stage, nfc(old.metadataDirectory));
+      const metadataDirectory = metadataOf(local!);
+      const names = formatPaths(stage, metadataDirectory);
       const original: Files = new Map([...found].map(([path, content]) => [names.logical(path), content]));
       const states = recompose(local!, original, old, next, others, unresolved);
       if (plan.unresolved.length) return plan;
@@ -212,7 +212,7 @@ export function planUpdate(input: {
       if (!interpretable(after, plan, unresolved)) return plan;
 
       plan.operations = changes.map((change) => ({ ...change, notes: 0 }));
-      const sources = new RegExp(`^${old.metadataDirectory.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}/(views|datasets)/`, "u");
+      const sources = new RegExp(`^${metadataDirectory.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}/(views|datasets)/`, "u");
       if (
         plan.artifacts.some(({ path, action }) => sources.test(path) && !["add", "keep"].includes(action)) &&
         before.documents.some((note) => parseExpansions(note.body).expansions.length)
@@ -226,7 +226,7 @@ export function planUpdate(input: {
       const disk = namesOnDisk(stage);
       const recorded = String(frontmatter(next.files.get(`${next.metadataDirectory}/history.md`)).specification_version);
       const inherits = followsLine02(recorded);
-      const reach = reachedTypes(plan.operations, before, after, kept, propertySetFields(stage, nfc(old.metadataDirectory)), inherits);
+      const reach = reachedTypes(plan.operations, before, after, kept, propertySetFields(stage, metadataDirectory), inherits);
       for (const name of [...(options.drop ?? []), ...Object.keys(options.values ?? {})]) {
         const [type, field] = name.split(/\.(.*)/su) as [string, string | undefined];
         const known = [before, after].some((model) =>
@@ -395,9 +395,13 @@ function checkLineage(config: Data, old: Source, next: Source, others: Source[],
   for (const needed of sources)
     if (needed.name !== old.name && !others.some(({ name }) => name === needed.name))
       unresolved("SCE-50", `The collection also comes from ${list([needed])}; name the folder of that release with --source`);
-  const metadata = new Set([old, next, ...others].map((system) => nfc(system.metadataDirectory)).concat(nfc(config.metadata_directory ?? ".typedmark")));
+  // The collection keeps its own name, and before line 0.5 no rule says how (SCE-198).
+  if (followsLine05(config.specification_version)) return;
+  const metadata = new Set([old, next, ...others].map((system) => nfc(system.metadataDirectory)).concat(metadataOf(config)));
   if (metadata.size > 1) unresolved("SCE-58", `The metadata directories differ: ${[...metadata].join(", ")}`);
 }
+
+const metadataOf = (config: Data): string => nfc(config.metadata_directory ?? ".typedmark");
 
 interface States {
   base: State;
@@ -408,7 +412,7 @@ interface States {
 }
 /** The state that the sources give with the old release and with the new one (SCE-111). */
 function recompose(local: Data, original: Files, old: Source, next: Source, others: Source[], unresolved: Unresolved): States {
-  const metadataDirectory = nfc(old.metadataDirectory);
+  const metadataDirectory = metadataOf(local);
   const names: string[] = local.composition.sources.map(({ name }: Data) => name);
   const present = new Set([...original.keys()].map(nfc));
   // `compose` and `add` give each source a license folder; instantiation keeps the files of the first one in place.

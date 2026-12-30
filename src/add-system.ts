@@ -51,6 +51,7 @@ import {
   type Files,
   type UpdatePlan,
 } from "./update";
+import { followsLine05 } from "./specification-lines";
 import { atVersion, declaredVersion, followsLine02, newerVersion, sameButVersion, sameText } from "./version-merge";
 
 export interface AddOptions {
@@ -277,7 +278,8 @@ function checkSource(local: Data, system: Source, metadataDirectory: string, unr
   const known = (local.composition?.sources ?? []).find((source: Data) => source.name === system.name);
   if (known) unresolved("CM-130", `The collection already comes from ${known.name} ${known.version}; a newer release is an update, not an addition`);
   if (local.name === system.name) unresolved("CM-131", `${system.name} is the name of the collection; a source needs another one`);
-  if (nfc(system.metadataDirectory) !== metadataDirectory)
+  // From line 0.5, the collection keeps its own name (SCE-198).
+  if (!followsLine05(local.specification_version) && nfc(system.metadataDirectory) !== metadataDirectory)
     unresolved("SCE-58", `The metadata directories differ: ${metadataDirectory}, ${system.metadataDirectory}`);
 }
 

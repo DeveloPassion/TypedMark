@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { validateCollection } from "../src/folder";
 import { getCapabilities } from "../src/adapter";
@@ -154,7 +154,7 @@ test("a collection of line 0.1 stops at the template of a replaced schema, and l
   const next = release("second", { files: { [PERSON]: type("person", [EMAIL]) } }, ["{op: add_field, note_type: person, field: email}"]);
   const root = await composed([first, second]);
   const before = snapshot(root);
-  const way = "specification 0.2.0 leaves that template out, so raise the collection to 0.4.0 with the upgrade command first";
+  const way = "specification 0.2.0 leaves that template out, so raise the collection to 0.5.0 with the upgrade command first";
   expect(problems(plan(root, second, next, [first]))).toBe(
     `SCE-56 The type person comes from second, but its template ${template} comes from first; ${way}; settle it with --replace`,
   );
@@ -394,4 +394,58 @@ test("the defaults of a collection that no source created stay its own (CM-67, C
   update(root, first, next, []);
   expect(data(root, "typedmark.md").exclude_paths).toEqual([".git/**", "Drafts/**"]);
   expect(data(root, "typedmark.md").note_type_mappings).toHaveLength(2);
+});
+
+/** A system or a collection of line 0.5, with another name for its metadata directory. */
+function named(root: string, name: string): string {
+  for (const [path, content] of Object.entries(snapshot(root)))
+    if (path.endsWith(".md")) write(root, path, content.replace(/(specification_version"?: ?"?)0\.\d\.0/gu, "$10.5.0"));
+  const config = read(root, "typedmark.md").replace(/^metadata_directory: .*\n/mu, "");
+  const old = /^metadata_directory: (.*)$/mu.exec(read(root, "typedmark.md"))?.[1] ?? ".typedmark";
+  write(root, "typedmark.md", name === ".typedmark" ? config : config.replace(/^description: /mu, `metadata_directory: ${name}\n$&`));
+  if (old !== name) renameSync(join(root, old), join(root, name));
+  return root;
+}
+
+test("a collection keeps the name of its metadata directory, also when each release has another one (SCE-198)", async () => {
+  const field = (version: string) => ({ [PERSON]: type("person", [version]), ".typedmark/schemas/place.md": type("place", [version]), LICENSE: "Free.\n" });
+  const changes = ["{op: remove_field, note_type: person, field: email}", "{op: add_field, note_type: person, field: phone}"];
+  const all = [...changes, ...changes.map((change) => change.replace("person", "place"))];
+  const [old, next] = [named(release("trip", { files: field(EMAIL) }), ".typedmark"), named(release("trip", { files: field(PHONE) }, all), ".lib")];
+  const other = named(release("book"), "books");
+  const own = (path: string) => path.replace(".typedmark", "_types");
+  const instantiation = named(await instantiated(old, { "persons/Ann.md": note("person", "Ann") }), "_types");
+  add(instantiation, other);
+  const addition = named(await instantiated(other), "_types");
+  add(addition, old);
+  for (const root of [instantiation, addition]) {
+    const paths = Object.keys(snapshot(root));
+    expect(paths.filter((path) => /^(?:\.typedmark|\.lib|books\/schemas)/u.test(path))).toEqual([]);
+    expect(paths).toContain("_types/schemas/book.md");
+    // One artifact is as the release gave it, and the person changed the other one.
+    const mine = read(root, own(PERSON)).replace("description: A person.", "description: Mine.");
+    expect(mine).toContain("Mine.");
+    write(root, own(PERSON), mine);
+    const question = plan(root, old, next, [other]);
+    expect(problems(question)).toContain(own(PERSON));
+    expect(question.artifacts.map(({ path }) => path).filter((path) => /^\.(?:typedmark|lib)/u.test(path))).toEqual([]);
+    expect(actions(question)).toMatchObject({ [own(PERSON)]: "conflict", "_types/schemas/place.md": "replace" });
+    update(root, old, next, [other], { take: [own(PERSON)] });
+    expect(data(root, "typedmark.md")).toMatchObject({ metadata_directory: "_types" });
+    expect(data(root, own(PERSON)).frontmatter).toHaveProperty("phone");
+    expect(data(root, "_types/schemas/place.md").frontmatter).toHaveProperty("phone");
+    expect(Object.keys(snapshot(root)).filter((path) => /^(?:\.typedmark|\.lib)/u.test(path))).toEqual([]);
+  }
+});
+
+test("below line 0.5, a system with another metadata directory is refused (SCE-58)", async () => {
+  const [old, next] = [release("trip"), release("trip", {}, [])];
+  const root = await instantiated(old);
+  write(next, "typedmark.md", read(next, "typedmark.md").replace(/^description: /mu, "metadata_directory: .lib\n$&"));
+  renameSync(join(next, ".typedmark"), join(next, ".lib"));
+  expect(problems(plan(root, old, next, []))).toBe("SCE-58 The metadata directories differ: .typedmark, .lib");
+  const book = release("book");
+  write(book, "typedmark.md", read(book, "typedmark.md").replace(/^description: /mu, "metadata_directory: .lib\n$&"));
+  renameSync(join(book, ".typedmark"), join(book, ".lib"));
+  expect(planAddition({ collectionRoot: root, systemRoot: book, schemaDirectory }).unresolved.map(({ rule }) => rule)).toEqual(["SCE-58"]);
 });
