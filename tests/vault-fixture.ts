@@ -1,8 +1,9 @@
+import { expect } from "bun:test";
 import type { Change } from "../src/change";
 import { MemoryFiles } from "../src/collection-files";
 import { collectionState } from "../src/collection-state";
-import { isWork } from "../src/paths";
-import { type Device, type Seen, type VaultFiles, vaultName } from "../src/vault-write";
+import { isWork, WORK } from "../src/paths";
+import { type Device, type Recovery, type Seen, type VaultFiles, vaultName, VaultWriter } from "../src/vault-write";
 
 export const bytes = (text: string) => new TextEncoder().encode(text);
 export const text = (content: Uint8Array) => new TextDecoder().decode(content);
@@ -31,6 +32,7 @@ const under = (folder: string, name: string) => (folder ? `${folder}/${name}` : 
 export class Vault implements VaultFiles {
   /** By the names on the disk. A folder has no content. */
   readonly items = new Map<string, Item>([["", { mtime: 0 }]]);
+  readonly #names = new Map<string, Set<string>>();
   calls = 0;
   /** The bytes that each call writes. */
   readonly written: number[] = [];
@@ -50,11 +52,21 @@ export class Vault implements VaultFiles {
     for (const [path, content] of Object.entries(files)) this.put(path, content);
   }
 
+  #set(path: string, item: Item): void {
+    this.items.set(path, item);
+    const names = this.#names.get(parentOf(path)) ?? new Set();
+    this.#names.set(parentOf(path), names.add(nameOf(path)));
+  }
+  #delete(path: string): void {
+    this.items.delete(path);
+    this.#names.get(parentOf(path))?.delete(nameOf(path));
+  }
+
   /** What a person or another program does. */
   put(path: string, content: string | Uint8Array): void {
     this.#folder(parentOf(path));
     const known = this.find(path);
-    this.items.set(known ?? under(this.find(parentOf(path))!, nameOf(path)), {
+    this.#set(known ?? under(this.find(parentOf(path))!, nameOf(path)), {
       content: typeof content === "string" ? bytes(content) : content,
       mtime: this.#clock++,
     });
@@ -66,7 +78,7 @@ export class Vault implements VaultFiles {
   }
   drop(path: string): void {
     const found = this.find(path);
-    for (const other of [...this.items.keys()]) if (other === found || other.startsWith(`${found}/`)) this.items.delete(other);
+    for (const other of [...this.items.keys()]) if (other === found || other.startsWith(`${found}/`)) this.#delete(other);
   }
   carry(from: string, to: string): void {
     const found = this.find(from)!;
@@ -86,7 +98,7 @@ export class Vault implements VaultFiles {
   }
   copy(): Vault {
     const other = new Vault({}, this.options);
-    for (const [path, item] of this.items) other.items.set(path, { ...item });
+    for (const [path, item] of this.items) if (path) other.#set(path, { ...item });
     other.#clock = this.#clock;
     return other;
   }
@@ -96,7 +108,7 @@ export class Vault implements VaultFiles {
     if (this.items.has(path)) return path;
     let folder = "";
     for (const name of path ? path.split("/") : []) {
-      const names = [...this.items.keys()].filter((other) => other && parentOf(other) === folder).map(nameOf);
+      const names = [...(this.#names.get(folder) ?? [])];
       const found =
         names.find((other) => other === name) ??
         names.find((other) => vaultName(other) === vaultName(name)) ??
@@ -110,15 +122,15 @@ export class Vault implements VaultFiles {
     const found = this.find(path);
     if (found !== undefined) return found;
     const own = under(this.#folder(parentOf(path)), vaultName(nameOf(path)));
-    this.items.set(own, { mtime: this.#clock++ });
+    this.#set(own, { mtime: this.#clock++ });
     return own;
   }
   #rename(found: string, to: string): void {
     const target = under(this.find(parentOf(to))!, vaultName(nameOf(to)));
     for (const [path, item] of [...this.items])
       if (path === found || path.startsWith(`${found}/`)) {
-        this.items.delete(path);
-        this.items.set(target + path.slice(found.length), item);
+        this.#delete(path);
+        this.#set(target + path.slice(found.length), item);
       }
   }
 
@@ -142,9 +154,10 @@ export class Vault implements VaultFiles {
       const found = this.find(folder);
       if (found === undefined) return undefined;
       if (this.items.get(found)!.content) throw new Error(`${folder} is no folder`);
-      return [...this.items]
-        .filter(([path]) => path && parentOf(path) === found)
-        .map(([path, { content }]) => ({ name: vaultName(nameOf(path)), kind: content ? ("file" as const) : ("folder" as const) }));
+      return [...(this.#names.get(found) ?? [])].map((name) => ({
+        name: vaultName(name),
+        kind: this.items.get(under(found, name))!.content ? ("file" as const) : ("folder" as const),
+      }));
     });
   }
   read(path: string) {
@@ -168,7 +181,7 @@ export class Vault implements VaultFiles {
     const write = (part: Uint8Array) => {
       const folder = this.find(parentOf(path));
       if (folder === undefined) throw new Error(`there is no folder for ${path}`);
-      this.items.set(under(folder, vaultName(nameOf(path))), { content: new Uint8Array(part), mtime: this.#clock++ });
+      this.#set(under(folder, vaultName(nameOf(path))), { content: new Uint8Array(part), mtime: this.#clock++ });
     };
     return this.#call("create", path, () => !taken() && (write(content), true), {
       length: content.length,
@@ -181,7 +194,7 @@ export class Vault implements VaultFiles {
       const now = found === undefined ? undefined : this.items.get(found)!.content;
       return now !== undefined && Buffer.compare(now, old) === 0;
     };
-    const write = (part: Uint8Array) => void this.items.set(this.find(path)!, { content: new Uint8Array(part), mtime: this.#clock++ });
+    const write = (part: Uint8Array) => void this.#set(this.find(path)!, { content: new Uint8Array(part), mtime: this.#clock++ });
     return this.#call("replace", path, () => same() && (write(next), true), {
       length: next.length,
       part: (length) => void (same() && write(next.subarray(0, length))),
@@ -201,7 +214,7 @@ export class Vault implements VaultFiles {
     return this.#call("remove", path, () => {
       const found = this.find(path);
       if (found === undefined || !this.items.get(found)!.content) throw new Error(`${path} is no file`);
-      this.items.delete(found);
+      this.#delete(found);
     });
   }
   removeFolder(path: string) {
@@ -271,4 +284,86 @@ export function random(seed: number) {
     return ((mixed ^ (mixed >>> 14)) >>> 0) % below;
   };
   return { next, pick: <T>(all: readonly T[]) => all[next(all.length)]! };
+}
+
+export const CLEAN: Recovery = { half: [], edited: [], taken: [], missing: [], lost: [] };
+export const DISKS = {
+  "a phone that ignores case": { ignoresCase: true },
+  "a phone": {},
+  "a desktop that ignores case": { ignoresCase: true, desktop: true },
+  "a desktop": { desktop: true },
+};
+
+export const written = (vault: Vault, wish: Wish, seen?: Parameters<VaultWriter["write"]>[2]) => {
+  const { change, after } = wished(vault.files(), wish);
+  const writer = new VaultWriter(vault, DEVICE);
+  return { writer, after, result: writer.write(change, vault.state(), seen) };
+};
+/** Nothing of a writer is left, except an empty folder where no folder can be removed. */
+export function noWork(vault: Vault) {
+  const left = [...vault.items.keys()].filter((path) => isWork(path.split("/")[0]!));
+  expect(vault.options.desktop ? left.filter((path) => path !== `${WORK}-${DEVICE.id}`) : left).toEqual([]);
+  expect(vault.wrong).toEqual([]);
+}
+/** The app starts again. */
+export const again = (vault: Vault) => {
+  const next = vault.copy();
+  expect(vault.wrong).toEqual([]);
+  return next;
+};
+export interface Copies {
+  [path: string]: string;
+}
+export const copying = (copies: Copies) => async (path: string, content: Uint8Array) => {
+  copies[path] = text(content);
+  return `copy of ${path}`;
+};
+/** What a person does after a start: look, and let the files go back. Undefined when nothing was interrupted. */
+export async function recovered(vault: Vault, copies: Copies = {}): Promise<Recovery | undefined> {
+  const writer = new VaultWriter(vault, DEVICE);
+  const found = await writer.look();
+  if (!found) return undefined;
+  expect(found.recovery).toBeDefined();
+  const result = await writer.recover(found.recovery!, copying(copies));
+  if (result.kind !== "recovered") throw new Error(JSON.stringify(result));
+  expect(result.recovery).toEqual(found.recovery!);
+  return result.recovery;
+}
+/** What a person does to a file while a write or a recovery is interrupted. */
+export const PERSON = "the text of a person";
+/** Move what the person made away from a place that a file needs. It can be a folder that came back with that file. */
+export function free(vault: Vault, { taken }: Recovery): void {
+  const own = Object.entries(vault.files())
+    .find(([, text]) => text === PERSON)![0]
+    .toLowerCase();
+  vault.carry(taken.find((path) => `${own}/`.startsWith(`${path.toLowerCase()}/`))!, "Mine/aside");
+}
+
+/** Other files, whose app ends at a call. */
+export function stopping(files: VaultFiles, stop?: Stop) {
+  const written: number[] = [];
+  const call =
+    <Given extends unknown[], Answer>(name: keyof VaultFiles, content?: number) =>
+    async (...given: Given): Promise<Answer> => {
+      const action = files[name] as unknown as (...given: unknown[]) => Promise<Answer>;
+      const number = written.push(content === undefined ? 0 : (given[content] as Uint8Array).length) - 1;
+      if (stop && number >= stop.at) {
+        if (number === stop.at && stop.cut !== undefined && content !== undefined)
+          await action(...given.map((one, index) => (index === content ? (one as Uint8Array).subarray(0, stop.cut) : one)));
+        throw new Stopped("the app was ended");
+      }
+      return action(...given);
+    };
+  const own: VaultFiles = {
+    list: call("list"),
+    read: call("read"),
+    stat: call("stat"),
+    create: call("create", 1),
+    replace: call("replace", 2),
+    move: call("move"),
+    remove: call("remove"),
+    removeFolder: call("removeFolder"),
+    makeFolder: call("makeFolder"),
+  };
+  return { files: own, written };
 }

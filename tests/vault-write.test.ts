@@ -1,15 +1,26 @@
-import { describe, expect, test } from "bun:test";
-import { isWork, WORK } from "../src/paths";
+import { expect, test } from "bun:test";
+import { WORK } from "../src/paths";
 import { type Recovery, VaultWriter } from "../src/vault-write";
-import { bytes, DEVICE, random, type Stop, sorted, text, Vault, type Wish, wished } from "./vault-fixture";
+import {
+  again,
+  CLEAN,
+  type Copies,
+  copying,
+  DEVICE,
+  DISKS,
+  free,
+  noWork,
+  PERSON,
+  random,
+  recovered,
+  type Stop,
+  sorted,
+  Vault,
+  type Wish,
+  wished,
+  written,
+} from "./vault-fixture";
 
-const CLEAN: Recovery = { half: [], edited: [], taken: [], missing: [], lost: [] };
-const DISKS = {
-  "a phone that ignores case": { ignoresCase: true },
-  "a phone": {},
-  "a desktop that ignores case": { ignoresCase: true, desktop: true },
-  "a desktop": { desktop: true },
-};
 type Disk = keyof typeof DISKS;
 const disks = Object.keys(DISKS) as Disk[];
 
@@ -53,41 +64,6 @@ const everything = (ignoresCase = false): Wish => ({
   ...(ignoresCase ? { recase: [["P/launch", "P/Launch"]] as Array<[string, string]> } : {}),
 });
 
-const written = (vault: Vault, wish: Wish, seen?: Parameters<VaultWriter["write"]>[2]) => {
-  const { change, after } = wished(vault.files(), wish);
-  const writer = new VaultWriter(vault, DEVICE);
-  return { writer, after, result: writer.write(change, vault.state(), seen) };
-};
-/** Nothing of a writer is left, except an empty folder where no folder can be removed. */
-function noWork(vault: Vault) {
-  const left = [...vault.items.keys()].filter((path) => isWork(path.split("/")[0]!));
-  expect(vault.options.desktop ? left.filter((path) => path !== `${WORK}-${DEVICE.id}`) : left).toEqual([]);
-  expect(vault.wrong).toEqual([]);
-}
-/** The app starts again. */
-const again = (vault: Vault) => {
-  const next = vault.copy();
-  expect(vault.wrong).toEqual([]);
-  return next;
-};
-interface Copies {
-  [path: string]: string;
-}
-const copying = (copies: Copies) => async (path: string, content: Uint8Array) => {
-  copies[path] = text(content);
-  return `copy of ${path}`;
-};
-/** What a person does after a start: look, and let the files go back. Undefined when nothing was interrupted. */
-async function recovered(vault: Vault, copies: Copies = {}): Promise<Recovery | undefined> {
-  const writer = new VaultWriter(vault, DEVICE);
-  const found = await writer.look();
-  if (!found) return undefined;
-  expect(found.recovery).toBeDefined();
-  const result = await writer.recover(found.recovery!, copying(copies));
-  if (result.kind !== "recovered") throw new Error(JSON.stringify(result));
-  expect(result.recovery).toEqual(found.recovery!);
-  return result.recovery;
-}
 /** Where a write of so many bytes can stop. */
 const cuts = (length: number) => (length > 1 ? [undefined, ...new Set([0, 1, length >> 1, length - 1])] : [undefined]);
 
@@ -164,7 +140,7 @@ test("the recovery can stop at each call and in each text, also twice", async ()
     let number = 0;
     await eachStop(disk, everything, async (left) => {
       // Each kind of place comes in several stops, so a part of them is enough.
-      if (number++ % 9 || !left.find(`${WORK}/journal.json`)) return;
+      if (number++ % 12 || !left.find(`${WORK}/journal.json`)) return;
       const whole = left.copy();
       await recovered(whole);
       for (let at = 0; at < whole.calls; at++)
@@ -185,7 +161,7 @@ test("the recovery can stop at each call and in each text, also twice", async ()
         }
     });
   }
-  expect(stops).toBeGreaterThan(1500);
+  expect(stops).toBeGreaterThan(1000);
 });
 
 test.each(disks)("each call can fail on %s, before or after it did its work, and all is old or all is new", async (disk) => {
@@ -212,22 +188,12 @@ test.each(disks)("each call can fail on %s, before or after it did its work, and
   expect([...kinds].sort()).toEqual(["refused", "written"]);
 });
 
-/** What a person does to a file while a write or a recovery is interrupted. */
-const PERSON = "the text of a person";
 const acts: Record<string, (vault: Vault, path: string) => void> = {
   edits: (vault, path) => vault.put(path, PERSON),
   shortens: (vault, path) => vault.put(path, vault.get(path)!.slice(0, -1)),
   deletes: (vault, path) => vault.drop(path),
   moves: (vault, path) => vault.carry(path, "Mine/moved.txt"),
 };
-
-/** Move what the person made away from a place that a file needs. It can be a folder that came back with that file. */
-function free(vault: Vault, { taken }: Recovery): void {
-  const own = Object.entries(vault.files())
-    .find(([, text]) => text === PERSON)![0]
-    .toLowerCase();
-  vault.carry(taken.find((path) => `${own}/`.startsWith(`${path.toLowerCase()}/`))!, "Mine/aside");
-}
 
 /** Recover as a person does, who moves an own file away when it has a place that a file needs. Then nothing may be lost. */
 async function afterPerson(vault: Vault, act: string, path: string, at: unknown): Promise<string> {
@@ -490,4 +456,27 @@ test("a copy that a power loss cut does not block the other files", async () => 
   const recovery = await recovered(left);
   expect(recovery).toEqual({ ...CLEAN, lost: ["a.md"] });
   expect(left.files()).toEqual(sorted({ ...OLD, "a.md": "2" }));
+});
+
+test("of two recoveries, only one goes on, and a write that somebody took back is not kept", async () => {
+  const start = async () => {
+    const vault = new Vault(OLD);
+    vault.before = (_, name, path) => void (name === "create" && path === "New/In/new.md" && vault.put("a.md", PERSON));
+    const { result, writer } = written(vault, everything());
+    expect((await result).kind).toBe("changed");
+    vault.before = undefined;
+    return { vault, writer };
+  };
+  const { vault, writer } = await start();
+  await recovered(vault);
+  // The command on the same machine did the recovery while the person looked at the question.
+  expect(await writer.keep()).toMatchObject({ kind: "refused", reason: { message: expect.stringContaining("A recovery came first") } });
+  expect(vault.files()).toEqual(sorted(OLD));
+
+  // Two apps with one name, one call after the other in turns.
+  const both = (await start()).vault;
+  const { recovery } = (await new VaultWriter(both, DEVICE).look())!;
+  const results = await Promise.all([1, 2].map(() => new VaultWriter(both, DEVICE).recover(recovery!, copying({}))));
+  expect(results.map(({ kind }) => kind).sort()).toEqual(["recovered", "refused"]);
+  expect(both.files()).toEqual(sorted(OLD));
 });

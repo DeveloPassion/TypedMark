@@ -26,7 +26,7 @@ export interface Seen {
  * disk when a call ends, but a later call must see it.
  */
 export interface VaultFiles {
-  /** What is in a folder, by the names that `read` finds. Undefined when there is no folder, and an error when nobody can say. */
+  /** What is in a folder, by the same names that the files of the plan had. Undefined when there is no folder, and an error when nobody can say. */
   list(folder: string): Promise<Entry[] | undefined>;
   /** The bytes of a file as they are, also of wrong UTF-8. Undefined only when there is nothing. */
   read(path: string): Promise<Uint8Array | undefined>;

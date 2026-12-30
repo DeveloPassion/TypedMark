@@ -10,6 +10,8 @@ import { readingOf, schemasIn } from "../src/folder";
 import { applyEdit, applyRetype, applySuggestions } from "../src/folder-writes";
 import { ignoresCase } from "../src/names";
 import { WORK } from "../src/paths";
+import { MemoryFiles, VaultWriter } from "../src/engine";
+import { DEVICE, sorted, Vault } from "./vault-fixture";
 
 type Engine = typeof onDisk;
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
@@ -218,6 +220,27 @@ test("the change of a plan is what the writer leaves on the disk", () => {
   );
   expect(plan.applied).toEqual(["People/Loose.md"]);
   check(root, onDisk, plan.write, () => applySuggestions(root, plan));
+});
+
+test("a vault and a folder have the same files after the same plan", async () => {
+  let written = 0;
+  for (const planned of Object.values(plans)) {
+    const root = collection();
+    const vault = new Vault({}, { ignoresCase: ignoresCase(diskFiles(root)) });
+    for (const [path, content] of filesBelow(root)) vault.put(path, content);
+    // The app shows a name in NFC, and the plan has it from there.
+    const files = new MemoryFiles([], vault.options);
+    for (const [path, { content }] of vault.items) if (path) content ? files.set(path.normalize("NFC"), content) : files.mark(path.normalize("NFC"), "folder");
+    const reading = new onDisk.OpenCollection(registry, files).reading({ windows, folder: root });
+    const [plan, own] = [planned(onDisk, reading), planned(onDisk, readingOf(root, schemaDirectory, { registry }))];
+    if (!plan || !own || own.unresolved.length) continue;
+    applyEdit(root, own);
+    expect(await new VaultWriter(vault, DEVICE).write(onDisk.changeOf(reading, plan), plan.state)).toEqual({ kind: "written" });
+    const texts = filesBelow(root).map(([path, content]) => [path.normalize("NFC"), new TextDecoder().decode(content)] as const);
+    expect(vault.files()).toEqual(sorted(Object.fromEntries(texts)));
+    written++;
+  }
+  expect(written).toBeGreaterThan(6);
 });
 
 test("a change stops when a file is not the one of the plan", () => {
