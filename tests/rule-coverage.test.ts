@@ -15,6 +15,7 @@ const NOT_SHOWN: Record<string, string[]> = {
   ],
   "another check reports the case first": ["CM-301", "FDR-7", "FDR-29", "FDR-142", "FND-71", "NTS-47"],
   "it needs a collection that changes during the read": ["CM-305"],
+  "the specification has no vector for it yet": ["CM-32"],
   "it needs two names that some file systems cannot keep apart": ["CM-24", "CM-622"],
   "the text gives no outcome for an integer that has no binary64 value": ["RHT-117"],
 };

@@ -162,3 +162,15 @@ test("a template field has no list positions", () => {
   const list = { frontmatter: { l: { type: "list" as const, items: { type: "object" as const, fields: { a: { type: "text" as const } } } } } };
   expect(validateTemplateFields({ l: [{ a: "x" }, { z: 1 }] }, list, {}, "note").map((failure) => failure.field)).toEqual(["l.z"]);
 });
+
+test("the assets directory is another folder than the metadata directory (CM-32)", () => {
+  const rules = (more: string, directory = ".typedmark") =>
+    validate({
+      "typedmark.md": `---\nspecification_version: 0.4.0\nname: mine\ndescription: D.\n${more}---\n`,
+      [`${directory}/schemas/task.md`]: "---\nspecification_version: 0.4.0\nnote_type: task\ndescription: D.\nstorage: {folder_pattern: Tasks}\n---\n",
+    }).results.map(({ rule_id }) => rule_id);
+  expect(rules("assets_directory: .typedmark\n")).toEqual(["CM-32"]);
+  expect(rules("metadata_directory: caf\u00e9\nassets_directory: cafe\u0301\n", "caf\u00e9")).toEqual(["CM-32"]);
+  expect(rules("assets_directory: .typedmark/files\n")).toEqual([]);
+  expect(rules("metadata_directory: types\nassets_directory: .typedmark\n", "types")).toEqual([]);
+});

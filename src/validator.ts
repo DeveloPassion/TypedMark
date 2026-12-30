@@ -273,6 +273,8 @@ export function readModel(files: CollectionFiles, registry: SchemaRegistry, opti
   if (Object.hasOwn(config, "automation_defaults")) requireExtension("typedmark:automation", "typedmark.md", requiredExtensions, config, results);
   // Archive markers apply only under their declared extension (ARC-3).
   if (Object.hasOwn(config, "archive_markers")) requireExtension(ARCHIVE_MARKERS, "typedmark.md", requiredExtensions, config, results);
+  if (typeof config.assets_directory === "string" && config.assets_directory.normalize("NFC") === declaredMetadata.normalize("NFC"))
+    add(results, config, "invalid_collection_configuration", "typedmark.md", "CM-32", "assets_directory is the metadata directory");
   // Reuse consumes collection-controlled names, vocabularies and severities.
   // Invalid shapes are not safe inputs to composition or semantic evaluation.
   if (configurationIssue) return model(report(version, mode, requiredExtensions, evaluatedExtensions, evaluation, results));
