@@ -16,6 +16,7 @@ import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expa
 import { compareFieldValues, type FieldDefinition } from "./field-values";
 import { collectionState, refuse, withNotesOf, type CollectionState } from "./collection-state";
 import { digest } from "./digest";
+import { partsOf } from "./diff";
 import {
   admittedBy,
   bodyLinksOf,
@@ -68,6 +69,12 @@ export class EditError extends InputError {
   }
 }
 
+interface Line {
+  text: string;
+  eol: string;
+  /** Where the next line starts, from behind a byte-order mark. */
+  end: number;
+}
 interface Entry {
   key: string;
   /** The end of the key in its first line. */
@@ -80,7 +87,10 @@ interface Entry {
 }
 interface SplitNote {
   bom: string;
+  /** The end of the opening line. */
   eol: string;
+  /** The lines as the note has them, each with its own end. */
+  lines: Line[];
   head: string[];
   entries: Entry[];
   tail: string[];
@@ -119,19 +129,19 @@ function keyLines(lines: readonly string[]): Map<number, KeyLine> {
   return keys;
 }
 
-/** The frontmatter block of a note, as lines that are not interpreted yet. `end` counts from behind a byte-order mark. */
-export function locate(text: string): { split: SplitNote; lines: Array<{ text: string; end: number }> } | undefined {
+/** The frontmatter block of a note, as lines that are not interpreted yet. */
+export function locate(text: string): { split: SplitNote; lines: Line[] } | undefined {
   const bom = text.startsWith("﻿") ? "﻿" : "";
   const rest = text.slice(bom.length);
   const opening = /^---(\r\n|\r|\n)/u.exec(rest);
   if (!opening) return undefined;
   const eol = opening[1]!;
-  const lines: Array<{ text: string; end: number }> = [];
+  const lines: Line[] = [];
   const pattern = /([^\r\n]*)(\r\n|\r|\n|$)/gu;
   pattern.lastIndex = opening[0].length;
-  let close: { text: string; end: number } | undefined;
+  let close: Omit<Line, "eol"> | undefined;
   for (let match = pattern.exec(rest); match && match.index < rest.length; match = pattern.exec(rest)) {
-    const line = { text: match[1]!, end: match.index + match[0].length };
+    const line = { text: match[1]!, eol: match[2]!, end: match.index + match[0].length };
     if (line.text === "---" || line.text === "...") {
       close = { text: rest.slice(match.index, line.end), end: line.end };
       break;
@@ -140,7 +150,7 @@ export function locate(text: string): { split: SplitNote; lines: Array<{ text: s
     if (match[0] === "") break;
   }
   if (!close) return undefined;
-  return { split: { bom, eol, head: [], entries: [], tail: [], close: close.text, body: rest.slice(close.end) }, lines };
+  return { split: { bom, eol, lines, head: [], entries: [], tail: [], close: close.text, body: rest.slice(close.end) }, lines };
 }
 
 /** Where the body of a note starts in its text, also when its frontmatter cannot be read. */
@@ -186,7 +196,24 @@ function splitNote(text: string): SplitNote | undefined {
 
 function joinNote(split: SplitNote): string {
   const lines = [...split.head, ...split.entries.flatMap((entry) => [...entry.comments, ...entry.lines, ...entry.after]), ...split.tail];
-  return `${split.bom}---${split.eol}${lines.map((line) => line + split.eol).join("")}${split.close}${split.body}`;
+  const ends = lineEnds(split, lines);
+  return `${split.bom}---${split.eol}${lines.map((line, index) => line + ends[index]!).join("")}${split.close}${split.body}`;
+}
+
+/** The end of each line. A line that stays or changes keeps its own one, and a new line gets the one of the line above it. */
+function lineEnds({ lines: old, eol }: SplitNote, lines: readonly string[]): string[] {
+  if (!lines.length || old.every((line) => line.eol === eol)) return lines.map(() => eol);
+  const ends: string[] = [];
+  let next = 0;
+  const keep = (to: number) => ends.push(...old.slice(next, to).map((line) => line.eol));
+  for (const part of partsOf(old.map(({ text }) => text).join("\n"), lines.join("\n"))) {
+    const start = part.line - 1;
+    keep(start);
+    part.new.forEach((_, index) => ends.push((index < part.old.length ? old[start + index]?.eol : ends.at(-1)) ?? eol));
+    next = start + part.old.length;
+  }
+  keep(old.length);
+  return ends;
 }
 
 const rendered = (text: string) => text.replace(/\n$/u, "").split("\n");
@@ -362,12 +389,15 @@ export function hasComment(text: string, key: string): boolean {
   return entry !== undefined && [...entry.comments, ...entry.lines].some((line) => /(?:^|\s)#/u.test(line));
 }
 
-/** Set or remove one frontmatter field of a note that can have no frontmatter yet. */
-export function setNoteField(content: string, field: string, value: unknown, order: string[]): string {
+/** The note with an empty frontmatter block when it has none. */
+export function withFrontmatter(content: string): string {
   const eol = /\r\n|\r|\n/u.exec(content)?.[0] ?? "\n";
-  const text = hasFrontmatter(content) ? content : content.replace(/^(\uFEFF?)/u, `$1---${eol}---${eol}`);
-  return editFrontmatter(text, { [field]: value }, order);
+  return hasFrontmatter(content) ? content : content.replace(/^(\uFEFF?)/u, `$1---${eol}---${eol}`);
 }
+
+/** Set or remove one frontmatter field of a note that can have no frontmatter yet. */
+export const setNoteField = (content: string, field: string, value: unknown, order: string[]): string =>
+  editFrontmatter(withFrontmatter(content), { [field]: value }, order);
 
 /** Rename top-level keys in place, all at once: the value, comments, and position of each one stay as they were (ME-5). */
 export function renameFrontmatterKeys(text: string, names: ReadonlyMap<string, string>): string {

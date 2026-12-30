@@ -90,7 +90,6 @@ question for the type that the note had, so a re-typing to a type without `note_
 
 - `adopt` cannot leave out a part of a system. `add` can, with `--keep`, in a collection that exists.
 - `retype` takes one note. For many notes, a program of the MCP server can call it for each.
-- A write of the frontmatter gives all its lines the line end of the first one, also in a note that only follows.
 - `suggest-types --write` can leave out two notes that link to each other, when a third one stopped them first. A second
   run gives them their types.
 - An empty folder of `scaffold.folders` is not created.

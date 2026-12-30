@@ -43,3 +43,14 @@ test("a list that loses, gains, or moves items keeps the comments of the items t
   expect(editFrontmatter(block, { tags: ["z", "b"] })).toBe('---\ntags:\n  - z\n  # why\n  - "b" # since 2024\nx: 1\n---\n');
   expect(editFrontmatter("---\ntags: [a, b] # mine\nx: 1\n---\n", { tags: ["b", "c"] })).toContain("# mine\nx: 1\n");
 });
+
+test("each line keeps its own line end when a frontmatter mixes them (ER-1)", () => {
+  const mixed = "---\r\na: 1\nb: 2\r\nlist:\n  - x\r\n  - y\nlast: 1\r\n---\nBody\r\n";
+  expect(editFrontmatter(mixed, { b: 3 })).toBe(mixed.replace("b: 2", "b: 3"));
+  expect(editFrontmatter(mixed, { a: undefined })).toBe(mixed.replace("a: 1\n", ""));
+  // A new line gets the end of the line above it, and the first one that of the opening line.
+  expect(editFrontmatter(mixed, { list: ["x", "z", "y"] })).toBe(mixed.replace("  - x\r\n", "  - x\r\n  - z\r\n"));
+  expect(editFrontmatter(mixed, { list: ["y"], c: 1 }, ["a", "c"])).toBe(mixed.replace("a: 1\n", "a: 1\nc: 1\n").replace("  - x\r\n", ""));
+  expect(renameFrontmatterKey(mixed, "a", "z")).toBe(mixed.replace("a: 1", "z: 1"));
+  expect(editFrontmatter("---\n# only\r\n---\r\n", { a: 1 })).toBe("---\na: 1\n# only\r\n---\r\n");
+});

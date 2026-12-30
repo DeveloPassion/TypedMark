@@ -53,7 +53,6 @@ collection has no types.
 ## Limits
 
 - A key that had no comment and was written with the default value is gone after a way there and back. A key with a visible name can come back at another place, and without its quotes.
-- When the frontmatter of `typedmark.md` mixes two kinds of line ends, each line gets the first kind. The editor of `edit` does that for each note.
 - A path in the text of a note, or in code, is not in `notRewritten`. Neither is one that a program makes.
 - A type whose first folder comes from a value can still give this name later. `create` and `edit` refuse that place then.
 - A new name with only another case or only other Unicode letters: the case works on each disk, and the Unicode form is the same name, so it is refused.
