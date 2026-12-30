@@ -54,6 +54,9 @@ bun run validate add <collection-directory> --system <system-directory> --schema
 # Plan raising a collection or a system from an earlier line of the specification to 0.4; add --write to apply
 bun run validate upgrade <collection-or-system> --schemas <specification-schema-directory>
 
+# Plan another name for the metadata directory, such as a visible one; add --write to apply
+bun run validate rename-metadata <collection-directory> <new-name> --schemas <specification-schema-directory>
+
 # List what a translation file of a language still needs
 bun run validate translations <collection> --language <tag> --schemas <specification-schema-directory>
 
@@ -311,6 +314,13 @@ place, or that would bring a new error, is in `skipped`, and the other ones are 
 not repaired itself, and can still move with a note that it depends on. A rule in `--rule` that has no fix
 gives an empty repair. See the
 [repairs decision](docs/decisions/084-repairs.md).
+`bun src/cli.ts rename-metadata <collection> <new-name> --schemas <dir> [--write]` gives the metadata directory
+another name: the folder with everything in it, and `metadata_directory` in `typedmark.md`. Obsidian and some sync tools
+leave out a folder whose name starts with a dot, so `typedmark` shows the types there, and `.typedmark` hides them again.
+Without `--write` it prints the plan. No link is rewritten, because the format resolves none into this directory. `notRewritten`
+lists each note, canvas, and base with a link to the old place. For the default `.typedmark`, the key goes away, or
+stays when it has a comment. A later `update` or `add` needs a system whose metadata directory has the same name. See the
+[metadata-directory decision](docs/decisions/090-name-of-the-metadata-directory.md).
 In these commands, a value that is not YAML and a field that is given twice end with exit code 2.
 In every command, so do an option that the command does not have, an option without its value, an
 option with one value that is given twice, and an argument too much. One line says which one, with the
@@ -320,7 +330,7 @@ a path that starts with `--` is written the same way, or goes after a separate `
 `bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`. All options go before that `--`.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`create`, `edit`, `rename`, `retype`, `repair`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
+`create`, `edit`, `rename`, `retype`, `repair`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. It also does so for a write that an app
 in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. When that
@@ -612,7 +622,7 @@ empty validation report.
 
 A program without Node or a folder, such as an editor on a phone, uses `src/engine.ts`. It
 gets the files as bytes and the JSON Schemas as data. It reads, and it plans what `create`,
-`edit`, `rename`, `repair`, `retype`, and `suggest-types` write: a planner takes a reading, from
+`edit`, `rename`, `repair`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
 `OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `changeOf`
 gives the files of a plan with their old and new bytes, `VaultWriter` writes such a change through the files of an app, such as
 Obsidian, and puts the old files back after a stop, and `src/folder-writes.ts` writes a plan to a

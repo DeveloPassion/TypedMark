@@ -77,7 +77,7 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
 - **The choice is `metadata_directory` in `typedmark.md`,** which can be any name. The plugin has no value of its own for it, because the CLI, the MCP server, and each device
   must find the same directory.
 - **The settings of the plugin show the name and change it.** A change renames the directory and writes the new value, in one write with a preview. It works in both directions. The engine gets a small planner
-  for it, which refuses a name that is taken. Until that release, the person does both by hand.
+  for it, which refuses a name that is taken. Until that release, the person does both by hand. The engine has it now: see the [decision about this name](090-name-of-the-metadata-directory.md).
 - **What the choice changes.** Obsidian Sync does not copy a folder whose name starts with a dot, except its own. So with Obsidian Sync, a phone gets the
   notes and no types from a hidden directory. A sync tool that copies hidden folders has no such problem. A visible directory shows the types as notes in Obsidian, and its excluded files can hide them.
 - **When `typedmark.md` is there and the directory is not,** the plugin gives no findings, and says why, with both ways out: another sync tool, or a visible name. It changes nothing by itself.
