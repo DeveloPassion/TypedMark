@@ -200,6 +200,25 @@ test.each(disks)("the calls that run at the same time can each stop somewhere el
   expect(copies).toBeGreaterThan(50);
 });
 
+test("the way back waits for the calls that still run after an error", async () => {
+  const vault = new Vault(OLD);
+  const create = vault.create.bind(vault);
+  let running = 0;
+  vault.create = async (path, content) => {
+    if (plain(path).endsWith(".old") && !running) {
+      running++;
+      for (let turn = 0; turn < 500; turn++) await undefined;
+      running--;
+    } else if (plain(path).endsWith(".new")) throw new Error("the disk is full");
+    return create(path, content);
+  };
+  const { result } = written(vault, everything());
+  expect(await result).toMatchObject({ kind: "refused", reason: { message: "the disk is full" } });
+  expect(running).toBe(0);
+  expect(vault.files()).toEqual(sorted(OLD));
+  noWork(vault);
+});
+
 test("a caller hears how far a write and a recovery are, and cannot break them", async () => {
   const silent = new Vault(OLD);
   expect((await written(silent, everything()).result).kind).toBe("written");

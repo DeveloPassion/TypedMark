@@ -111,6 +111,13 @@ test("a preservation block with nothing new keeps its text below new sections", 
   expect(retyped(text, "two")).toBe(`---\nnote_type: two\ntags: [kind/two]\n---\nText\n\n## Summary\n\n${block}`);
 });
 
+test("new text begins on a line of its own when the note ends without a line end", () => {
+  const start = "---\r\nnote_type: one\r\ntags: [kind/two]\r\n---";
+  const second = start.replace("one", "two");
+  expect(retyped(start, "two")).toBe(`${second}\r\n## Summary\r\n`);
+  expect(retyped(`${start}\r\nLast`, "two")).toBe(`${second}\r\nLast\r\n\r\n## Summary\r\n`);
+});
+
 test("sections and lines at the end of the body leave no empty lines behind", () => {
   const start = "---\nnote_type: one\ntags: [kind/two]\n---\n";
   const there = retyped(`${start}\n## Summary\n\nS\n\n\n## Steps\n\n- x`, "two");
