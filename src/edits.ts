@@ -219,6 +219,72 @@ function lineEnds({ lines: old, eol }: SplitNote, lines: readonly string[]): str
 const rendered = (text: string) => text.replace(/\n$/u, "").split("\n");
 const serialize = (key: string, value: unknown): string[] => rendered(stringify({ [key]: value }, { version: "1.2", lineWidth: 0 }));
 
+/** What tells how a value changes: `follows` is set when each item of a list has the place that it had, as in a change of links. */
+interface Rewrite {
+  key: string;
+  value: unknown;
+  /** The end of the key in the first line. */
+  width: number;
+  follows: boolean;
+}
+/**
+ * The lines with only the texts of the changed values in them changed, so comments, spaces, and the style of a list or an object stay.
+ * Undefined when a part comes or goes, when an anchor or a tag belongs to a changed value, or when a text needs more than one line.
+ */
+function withValues(lines: readonly string[], { key, value, width, follows }: Rewrite): string[] | undefined {
+  const source = lines.join("\n");
+  const parts: Array<{ start: number; end: number; text: string }> = [];
+  const read = (text: string): { node: unknown; value: unknown } | undefined => {
+    const document = parseDocument(text, YAML);
+    if (document.errors.length || !isMap(document.contents)) return undefined;
+    return { node: document.contents.items[0]?.value, value: Object.values(exactData(document) as Data)[0] };
+  };
+  const walk = (node: unknown, old: unknown, next: unknown, inFlow: boolean): boolean => {
+    if (sameData(old, next)) return true;
+    if (isScalar(node)) {
+      if (!node.range || node.anchor || node.tag || /^BLOCK_/u.test(String(node.type)) || (next !== null && typeof next === "object")) return false;
+      const text = scalarText(key, next, follows ? node.type : undefined, inFlow);
+      const [start, end] = node.range;
+      if (text.includes("\n")) return false;
+      if (end > start) return parts.push({ start, end, text }) > 0;
+      // A key without a value: the new one follows the colon.
+      const colon = lines[0]!.startsWith(":", width) && node === found?.node;
+      return colon && parts.push({ start: width + 1, end: width + 1, text: ` ${text}` }) > 0;
+    }
+    if (isSeq(node) && Array.isArray(old) && Array.isArray(next))
+      return follows && old.length === next.length && node.items.every((item, index) => walk(item, old[index], next[index], inFlow || !!node.flow));
+    if (!isMap(node) || !isObject(old) || !isObject(next) || Object.keys(old).length !== Object.keys(next).length) return false;
+    return node.items.every((pair) => {
+      const name = isScalar(pair.key) ? String(pair.key.value) : "";
+      return Object.hasOwn(next, name) && walk(pair.value, old[name], next[name], inFlow || !!node.flow);
+    });
+  };
+  let found: ReturnType<typeof read>;
+  try {
+    found = read(source);
+    if (!found || !walk(found.node, found.value, value, false)) return undefined;
+    const text = parts.reduceRight((all, part) => all.slice(0, part.start) + part.text + all.slice(part.end), source);
+    // An alias can repeat a value that changed.
+    return sameData(read(text)?.value, value) ? text.split("\n") : undefined;
+  } catch {
+    // An alias of another entry.
+    return undefined;
+  }
+}
+const isObject = (value: unknown): value is Data => value !== null && typeof value === "object" && !Array.isArray(value);
+/** A single value as YAML, in the quotes of `type` when it is a text and has some. */
+function scalarText(key: string, value: unknown, type: unknown, inFlow: boolean): string {
+  if (typeof value === "string" && !/\p{Cc}/u.test(value)) {
+    if (type === "QUOTE_SINGLE") return `'${value.replaceAll("'", "''")}'`;
+    if (type === "QUOTE_DOUBLE") return JSON.stringify(value);
+  }
+  if (!inFlow)
+    return serialize(key, value)
+      .join("\n")
+      .slice(serialize(key, 0)[0]!.length - 1);
+  return stringify([value], { version: "1.2", lineWidth: 0, collectionStyle: "flow", flowCollectionPadding: false }).trimEnd().slice(1, -1);
+}
+
 /** The comment on the line of the key, when the value starts on the next line. */
 const keyComment = (line: string, width: number): string | undefined => /^\s*:\s+#(.*)$/u.exec(line.slice(width))?.[1];
 
@@ -310,9 +376,15 @@ export const hasFrontmatter = (text: string): boolean => locate(text) !== undefi
 /**
  * Assign (a value) or remove (undefined) top-level frontmatter keys, leaving
  * every other byte of the note as it was (ER-1 to ER-6). Added keys follow the
- * nearest present key before them in `order`, or end the frontmatter (ER-3).
+ * nearest present key before them in `order`, or end the frontmatter (ER-3). Each item of a list in
+ * `followed` has the place that it had, so only the text of a changed item is another one.
  */
-export function editFrontmatter(text: string, changes: Record<string, unknown>, order: string[] = []): string {
+export function editFrontmatter(
+  text: string,
+  changes: Record<string, unknown>,
+  order: readonly string[] = [],
+  followed: ReadonlySet<string> = new Set(),
+): string {
   const split = splitNote(text);
   if (!split) throw new EditError("ER-5", "The note has no frontmatter block");
   const original = valuesByKey(split);
@@ -327,7 +399,7 @@ export function editFrontmatter(text: string, changes: Record<string, unknown>, 
     const lines = serialize(key, value);
     if (index >= 0) {
       const entry = split.entries[index]!;
-      const larger = grown(entry.lines, key, value, entry.width);
+      const larger = withValues(entry.lines, { key, value, width: entry.width, follows: followed.has(key) }) ?? grown(entry.lines, key, value, entry.width);
       if (larger) {
         entry.lines = larger;
         continue;
@@ -1468,6 +1540,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     // Frontmatter link values, as whole strings or list items.
     const own = assigned.get(candidate.path) ?? {};
     const changes: Data = { ...own };
+    /** The stored fields in which only links change. */
+    const followed = new Set<string>();
     /** Whether a given value has old items of the note in it. */
     const holdsOld = (key: string) => (candidate.path === request.path ? given.lists.has(key) : Array.isArray(own[key]));
     const synced = [...(inverse?.changes.get(candidate.path)?.values() ?? [])];
@@ -1530,6 +1604,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (isNew && !moves.size)
         unresolved("ER-10", `${candidate.path}: a link in ${key} would not reach the same note any more. Give ${exactJson(next)} instead`);
       changes[key] = next;
+      followed.add(key);
     }
     // A note archived only by a marker stays archived when it leaves every marker (ARC-12).
     if (managedNote && valuesOf(managedNote).archived === true && mapped(candidate.path) !== candidate.path && !Object.hasOwn(changes, "archived")) {
@@ -1559,7 +1634,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     if (Object.keys(changes).length) {
       const order = Object.keys(note && candidate.path === request.path ? note.fields : (managedNote?.fields ?? {}));
       try {
-        content = editFrontmatter(text, changes, order);
+        content = editFrontmatter(text, changes, order, followed);
       } catch (error) {
         if (!(error instanceof EditError)) throw error;
         unresolved(error.rule_id, `${candidate.path}: ${error.message.replace(`${error.rule_id}: `, "")}`, {

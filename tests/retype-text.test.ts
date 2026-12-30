@@ -60,6 +60,7 @@ const FORMS = [(text: string) => text, (text: string) => text.replaceAll("\n", "
 const HEAD = `---
 # What it is
 note_type: one   # the type
+  # and more of it
 c: &list ["x",   'y'] # in one line
 `;
 const TAIL = `b: *list
@@ -81,7 +82,7 @@ test.each(FORMS)("a re-typing changes only the lines that it has to change (RT-3
   expect(retyped(text, "two")).toBe(
     form(
       `${HEAD}${TAIL}## Notes\n\nKeep  this.  \n\n## Summary\n\n\`\`\`${block}\`\`\`\n`
-        .replace("note_type: one   #", "note_type: two #")
+        .replace("note_type: one", "note_type: two")
         .replace("  - work   # mine\n", "  - work # mine\n  - kind/two\n"),
     ),
   );
@@ -92,7 +93,7 @@ test.each(FORMS)("a note that gets its first type, and one that keeps its type, 
   const done = `${own.replace("  - work   # mine\n", "  - work # mine\n  - kind/two\n")}\n## Summary\n`;
   const second = (text: string) => text.replace("note_type: one", "note_type: two");
   expect(retyped(form(second(own)), "two")).toBe(form(second(done)));
-  const none = (text: string) => text.replace("note_type: one   # the type\n", "");
+  const none = (text: string) => text.replace("note_type: one   # the type\n  # and more of it\n", "");
   expect(retyped(form(none(own)), "two")).toBe(form(none(done).replace('a: "12"\n', 'a: "12"\nnote_type: two\n')));
   expect(retyped(form("Only text.\n"), "free")).toBe(form("---\nnote_type: free\n---\nOnly text.\n"));
 });

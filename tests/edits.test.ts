@@ -123,7 +123,7 @@ test("a value that is not a number stays, on each note that the edit does not ch
   const text = "---\nnote_type: task\nscore: .NaN    # mine\nlist: [.NaN, 1.0]\nmap: {a: .NaN}\nproject: '[[Launch]]'\n---\n";
   write(root, "Tasks/Odd.md", text);
   const { files } = planEdit(readingOf(root, schemaDirectory), { path: "Projects/Launch.md", set: { title: "Go-live" } });
-  expect(files.find(({ path }) => path === "Tasks/Odd.md")?.content).toBe(text.replace("'[[Launch]]'", '"[[Projects/Go-live]]"'));
+  expect(files.find(({ path }) => path === "Tasks/Odd.md")?.content).toBe(text.replace("[[Launch]]", "[[Projects/Go-live]]"));
   expect(planEdit(readingOf(root, schemaDirectory), { path: "Tasks/Write.md", set: { title: "W" } }).files.map(({ path }) => path)).not.toContain(
     "Tasks/Odd.md",
   );

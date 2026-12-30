@@ -305,7 +305,7 @@ test("a time inside an object changes only its own text (ER-1, FDR-69)", () => {
     set: { meta: { serial: 2, rate: 1.5, at: "2026-12-27" } },
     runtime: { ...runtime, instant: () => "2026-12-28T10:00:00Z" },
   });
-  expect(read(root, "Logs/Two.md")).toContain("at: 2026-12-28\n");
+  expect(read(root, "Logs/Two.md")).toContain("meta: &m {serial: 2, rate: 1.5, at: 2026-12-28}\n");
 });
 
 test("a value that its type cannot read blocks no other edit (FDR-98, MN-302)", () => {

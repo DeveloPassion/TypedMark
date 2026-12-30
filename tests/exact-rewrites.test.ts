@@ -89,7 +89,7 @@ test.each(holders)("a new link in %s keeps the integers beside it, for each writ
 test("a flow value, a list that gets a back-link, and an object that gets a time keep their integers (ER-1)", () => {
   const flow = collection({ "M/X.md": "---\nnote_type: plain\n---\n", "N/A.md": `---\nnote_type: one\nv: {ref: "[[X]]", id: ${big}}\n---\n` });
   edit(flow, { path: "M/X.md", renameTo: "M/Y.md" });
-  expect(read(flow, "N/A.md")).toContain(`ref: "[[Y]]"\n  id: ${big}\n`);
+  expect(read(flow, "N/A.md")).toContain(`\nv: {ref: "[[Y]]", id: ${big}}\n`);
 
   const linked = collection({
     "N/A.md": "---\nnote_type: one\n---\n",

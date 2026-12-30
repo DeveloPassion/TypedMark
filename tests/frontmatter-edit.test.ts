@@ -25,6 +25,31 @@ test("a list or mapping that grows keeps its comments and style (ER-1, ER-2)", (
   );
 });
 
+test("a single value changes without the rest of its line, and without the comments below it (ER-2)", () => {
+  const text = page("type:   card  # t", "  # below", "a:", "b: # none", "\"c d\": 'x' #y", "e: long", "  text # end", "f: {x: 1,  y: [a]} # map", "  # below");
+  const changes = { type: "note", a: 1, b: null, "c d": "a: b", e: "[x", f: { x: 2, y: ["a"] } };
+  expect(editFrontmatter(text, changes)).toBe(
+    page("type:   note  # t", "  # below", "a: 1", "b: # none", '"c d": "a: b" #y', 'e: "[x" # end', "f: {x: 2,  y: [a]} # map", "  # below"),
+  );
+  expect(editFrontmatter(page("b: # none", "  # below"), { b: "x" })).toBe(page("b: x # none", "  # below"));
+});
+
+test("a followed list changes only the text of an item, in each style (ER-1, ER-7)", () => {
+  const follow = (key: string, lines: string[], value: unknown) => editFrontmatter(page(...lines), { [key]: value }, [], new Set([key]));
+  const block = ["l:", "# above", "- 'a' # one", "    # between", "", '-   "b"', "-", "- c d", "  # behind", "x: 1"];
+  expect(follow("l", block, ["it's", 'b"', null, "e"])).toBe(
+    page("l:", "# above", "- 'it''s' # one", "    # between", "", '-   "b\\""', "-", "- e", "  # behind", "x: 1"),
+  );
+  expect(follow("l", ["l: [a,  'b', # why", "  c ]   # end", "x: 1"], ["a, b", "z", "c"])).toBe(page("l: [\"a, b\",  'z', # why", "  c ]   # end", "x: 1"));
+  expect(follow("m", ["m:", "    n: # deep", "      - {o: [a,b], p: 0x10} # flow", "      # behind"], { n: [{ o: ["a", "z"], p: 16 }] })).toBe(
+    page("m:", "    n: # deep", "      - {o: [a,z], p: 0x10} # flow", "      # behind"),
+  );
+  // An alias of a changed item, or another number of items: the list is written again.
+  expect(follow("l", ["l: [&a x, *a]"], ["y", "x"])).toContain("l:\n  - y\n");
+  expect(follow("l", ["l: [a, b]"], ["a"])).toBe(page("l:", "  - a"));
+  expect(() => editFrontmatter(page("l: [&a x]", "k: *a"), { l: ["y"] }, [], new Set(["l"]))).toThrow("ER-1");
+});
+
 test("blank lines that belong to a value stay with it (ER-1)", () => {
   expect(editFrontmatter(page("summary: |+", "  text", ""), { tags: ["a"] })).toBe(page("summary: |+", "  text", "", "tags:", "  - a"));
   expect(editFrontmatter(page("summary: |", "  text", "", "last: 1"), { tags: ["a"] }, ["summary", "tags"])).toBe(
