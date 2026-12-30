@@ -91,6 +91,7 @@ The comparison takes 543 of them: one for each note and each folder. With `seen`
 - **A folder of a command without its journal still counts as complete,** as in 068, because a command removes the journal to complete a write. A recovery on another machine, before a sync tool brought the journal, deletes the old files. So recover a write of a command where it ran.
 - **Marks that a power loss or a sync tool takes away.** The marks and the copies are not flushed to the disk, as in 068. The recovery finds one lost mark, because it compares the files of the next step, also with the start of a text. Of two lost marks in a chain of moves, it can miss the first one. It also misses a text that is
   neither the old one nor a start of the new one. When all but the name of the writer is lost, the new files stay, and nobody can say more.
+- A recovery that stops after all files are back does not name again what is missing. The `look` before it named it.
 - **Canvases that Obsidian changes.** About half a second after a move, the core plugin Canvas writes the new path into each `.canvas` of the vault that names the file. So a canvas in `notRewritten` of the plan is changed in Obsidian. A recovery with the app moves the file back, which is a move for Canvas too. After one with the command, the canvas can keep the path of the
   new place. The preview of the plugin says that Obsidian changes canvases.
 - **Another plugin that writes on each change** gives `changed` when it writes at once. *Keep* and *Go back* both work then.
