@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { type NamesOnDisk, obstacles, sharedPaths } from "./names";
 import { diskFiles } from "./disk-files";
 import { plainData, readArtifact, sameData, type Data } from "./canonical";
@@ -23,7 +23,7 @@ import {
   type Unresolved,
   NOT_INHERITED,
 } from "./compose";
-import { editFrontmatter, exactFrontmatter, setNoteField, type EditIssue } from "./edits";
+import { editFrontmatter, exactFrontmatter, outsideCollection, setNoteField, type EditIssue } from "./edits";
 import { messageOf } from "./errors";
 import { parseExpansions } from "./expansion-markers";
 import { isMapping, type FieldDefinition } from "./field-values";
@@ -31,7 +31,6 @@ import { interruption } from "./journal";
 import { MaterializationError } from "./materialization";
 import { admittedBy, extractBodyLinks, resolveNoteLink, type FieldLink, storedLinks } from "./note-links";
 import { formatPaths, namesOnDisk, occupied } from "./names-on-disk";
-import { exclusionPatterns, isExcluded } from "./paths";
 import { collectionState } from "./collection-state";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./frontmatter";
@@ -587,7 +586,8 @@ function checkStarters(
   for (const { path, note_type: type } of starters) {
     const stop = (reason: string) => unresolved("SCE-44", `The starter note ${path} cannot be created: ${reason}; run without --starters`);
     if (!schemas.has(type)) stop(`the type ${type} is left out`);
-    if (isExcluded(path, exclusionPatterns(excluded))) stop("the collection excludes its path");
+    const outside = outsideCollection({ windows: sep === "\\" }, { metadata_directory: metadataDirectory, exclude_paths: excluded }, nfc(path), true);
+    if (outside) stop(outside);
     const problem = obstacle(String(path));
     if (problem) stop(problem);
   }

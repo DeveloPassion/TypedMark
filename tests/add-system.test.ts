@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, symlinkSync } from "node:fs";
+import { existsSync, renameSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { validateCollection } from "../src/folder";
 import { type AddOptions, planAddition } from "../src/add-system";
@@ -258,8 +258,15 @@ test("a starter note never lands outside the collection, and its type must be th
   expect(await stop((root) => symlinkSync(folder(), join(root, "nexts"), "junction"))).toContain("nexts is a link to another folder; run without --starters");
   expect(await stop((root) => write(root, "nexts/typedmark.md", "---\nname: other\n---\n"))).toContain("nexts is a collection of its own");
   const hide = (root: string) => write(root, "typedmark.md", read(root, "typedmark.md").replace("name: mine\n", "name: mine\nexclude_paths: [nexts/**]\n"));
-  expect(await stop(hide)).toContain("the collection excludes its path");
+  expect(await stop(hide)).toContain("the collection excludes this path");
   expect(await stop(() => undefined, { keep: [".typedmark/schemas/next.md"] })).toContain("the type next is left out");
+  // The collection has another name for the metadata directory than the system (SCE-198).
+  const rename = (root: string) => {
+    renameSync(join(root, ".typedmark"), join(root, "nexts"));
+    const config = read(root, "typedmark.md").replace(/^specification_version: .*$/mu, "specification_version: 0.5.0");
+    write(root, "typedmark.md", config.replace("name: mine\n", "name: mine\nmetadata_directory: nexts\n"));
+  };
+  expect(await stop(rename)).toContain("SCE-44 The starter note nexts/Bob.md cannot be created: nexts does not hold notes; run without --starters");
 });
 
 test("a link of an existing note keeps its target, or the plan stops (ER-10)", async () => {
