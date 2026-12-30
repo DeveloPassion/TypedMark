@@ -28,7 +28,8 @@ export class ViewPresentationError extends InputError {
     readonly rule_id: string,
     message: string,
   ) {
-    super(`${rule_id}: ${message}`, { rule_id });
+    // The message of a finding about a view starts with its rule already.
+    super(message.startsWith(`${rule_id}: `) ? message : `${rule_id}: ${message}`, { rule_id });
   }
 }
 

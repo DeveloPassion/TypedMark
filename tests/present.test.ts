@@ -137,8 +137,10 @@ test("calendars and timelines read in the collection timezone, and item rows sta
 });
 
 test("an invalid or unknown view is reported, not partly shown", () => {
-  expect(() => viewInFolder(golden("task-items-invalid"), schemaDirectory, "energy-board")).toThrow("ITM-18");
-  expect(() => viewInFolder(golden("task-items-valid"), schemaDirectory, "missing")).toThrow("CM-409");
+  expect(() => viewInFolder(golden("task-items-invalid"), schemaDirectory, "energy-board")).toThrow(
+    /^ITM-18: A presentation over item rows cannot be writable$/u,
+  );
+  expect(() => viewInFolder(golden("task-items-valid"), schemaDirectory, "missing")).toThrow(/^CM-409: No saved view missing$/u);
 });
 
 test("a tree of checklist items is invalid from line 0.5, and is not presented in an older line (ITM-18)", () => {
@@ -151,7 +153,7 @@ test("a tree of checklist items is invalid from line 0.5, and is not presented i
     { kind: "item", property: "text", as: "text" },
     { kind: "field", field: "up", as: "up" },
   ];
-  const instead = /ITM-18: A tree cannot show checklist items, .* Use the layout table, list, or board$/u;
+  const instead = /^ITM-18: A tree cannot show checklist items, .* Use the layout table, list, or board$/u;
   for (const version of ["0.1.0", "0.4.0", "0.5.0"]) {
     const own = { query: { specification_version: version, note_types: ["task"], rows: "items", select } };
     const root = collection({
