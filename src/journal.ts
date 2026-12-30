@@ -18,7 +18,7 @@ import { isName, isPlace, WORK } from "./paths";
 import { digest } from "./digest";
 import { InputError, reasonOf } from "./errors";
 import { diskFiles } from "./disk-files";
-import { beforeRecasing, listedName, obstacles, type Recased } from "./names";
+import { beforeRecasing, folderObstacle, isSameName, listedName, obstacles, type Recased } from "./names";
 import { occupied } from "./names-on-disk";
 import { interruption, lock, release, retry, takeOver } from "./work-folder";
 
@@ -35,6 +35,8 @@ export interface FileChange {
   moved?: Array<{ from: string; to: string }>;
   /** Folders that change only their case, on a disk that ignores it. The outer one comes first. */
   recased?: Recased[];
+  /** Folders of the root that get another name with everything in them. */
+  folders?: Recased[];
   /** Runs when no other writer can start any more, and before anything changes. It throws when the plan is out of date. */
   check?: () => void;
 }
@@ -48,6 +50,7 @@ interface Journal {
   entries: Array<{ path: string; before?: string; after?: string; mode?: number }>;
   /** Moved files wait as `<index>.moved`, so that two of them can swap places. */
   moved?: Array<{ from: string; to: string }>;
+  /** Folders that get another name, also the ones that change more than their case: the way back is the same. */
   recased?: Recased[];
   folders: string[];
 }
@@ -73,7 +76,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
   const at = (path: string) => join(collectionRoot, path);
   const work = at(WORK);
   const inWork = (index: number, kind: string) => join(work, `${index}.${kind}`);
-  const { removed, moved = [], recased = [] } = change;
+  const { removed, moved = [], recased = [], folders: renamed = [] } = change;
   // A disk that ignores case finds `TypedMark.md` under the name of the format, and a rename onto it would change its name.
   const files = change.files.map((file) =>
     file.path === CONFIGURATION ? { ...file, path: listedName(diskFiles(collectionRoot), CONFIGURATION) ?? CONFIGURATION } : file,
@@ -105,6 +108,12 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
         renameSync(source, at(path));
       });
     };
+    for (const { from, to } of renamed)
+      retry(() => {
+        // Some systems put a folder in the place of an empty one without a word.
+        if (!isSameName(from, to) && occupied(at(to))) throw new InputError(`${to} is taken`);
+        renameSync(at(from), at(to));
+      });
     // Such a disk finds each file under both names of the folder, so the rest of the change does not notice.
     for (const { from, to } of recased) retry(() => renameSync(at(from), at(to)));
     removeOnes(true);
@@ -144,6 +153,10 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
     for (const { path, before } of [...files, ...removed])
       if (before !== undefined && content(path) !== before) throw new InputError(`${path} changed after the plan; nothing was written`);
     for (const { from } of moved) if (!occupied(at(from))) throw new InputError(`${from} is gone since the plan; nothing was written`);
+    for (const folder of renamed) {
+      const reason = folderObstacle(diskFiles(collectionRoot), folder);
+      if (reason) throw new InputError(`${reason}; nothing was written`);
+    }
     // On a case-insensitive disk, a file that only changes case finds itself at its target.
     const freed = new Set([...removed.map(({ path }) => path), ...moved.map(({ from }) => from)].map((path) => path.toLowerCase()));
     const created = [...files.filter(({ before }) => before === undefined).map(({ path }) => path), ...moved.map(({ to }) => to)];
@@ -166,7 +179,7 @@ export function writeFiles(collectionRoot: string, change: FileChange): void {
         ...(entry.before === undefined ? {} : { mode: statSync(at(entry.path)).mode }),
       })),
       moved,
-      recased,
+      recased: [...renamed, ...recased],
       folders: [...folders].sort((left, right) => right.length - left.length),
     };
   }
@@ -229,13 +242,17 @@ function restore(collectionRoot: string, foreign = false): Recovery {
       else if (source && (kind === "removed" || placed)) conflicts.push(path);
       else kept.push(path);
     }
+    const isListed = (path: string) => listedName(diskFiles(collectionRoot), path) === basename(path);
+    const renamed = [...(journal.recased ?? [])].reverse();
+    // The folders come first, so with another file in its place each one has its new name, and a folder with the old name belongs to somebody else.
+    if (entries.some(({ kind, placed }) => kind === "changed" && placed))
+      conflicts.push(...renamed.flatMap(({ from, to }) => (isListed(from) && isListed(to) ? [from] : [])));
     if (conflicts.length)
       throw new InputError(
         `These files changed after the interrupted write: ${conflicts.join(", ")}. Move each one out of the collection, recover again, and then bring your changes back; nothing was restored`,
       );
     // The inner folder first, because the outer one is in its path. A folder that has its old name already stays.
-    for (const { from, to } of [...(journal.recased ?? [])].reverse())
-      if (listedName(diskFiles(collectionRoot), to) === basename(to)) attempt(to, () => renameSync(at(to), join(dirname(at(to)), basename(from))));
+    for (const { from, to } of renamed) if (isListed(to) && !isListed(from)) attempt(to, () => renameSync(at(to), join(dirname(at(to)), basename(from))));
     // Moved files go back the way they came: first all into the work folder, then each to its old place.
     const moved = (journal.moved ?? []).map((move, index) => ({ ...move, waiting: join(work, `${index}.moved`) }));
     if (existsSync(join(work, PLACING))) {

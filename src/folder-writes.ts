@@ -16,7 +16,7 @@ import type { AppliedSuggestions, SuggestionPlan } from "./suggest-types";
 import { interruption } from "./work-folder";
 
 /** Write a plan with nothing unresolved, all or nothing (ER-14). */
-export function applyEdit(collectionRoot: string, plan: EditPlan): void {
+export function applyEdit(collectionRoot: string, plan: PlannedWrite & Pick<EditPlan, "unresolved">): void {
   if (plan.unresolved.length) throw new EditError("ER-14", "The edit plan has unresolved issues");
   try {
     write(collectionRoot, plan);
@@ -75,6 +75,7 @@ function write(collectionRoot: string, plan: PlannedWrite): void {
     // Carried files move as they are, so binary files stay intact (ER-16).
     moved: change.carried,
     recased: change.recased,
+    folders: change.folders,
     check: () => refuseChanged(plan.state, collectionState(diskFiles(collectionRoot))),
   });
 }

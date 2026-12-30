@@ -6,7 +6,11 @@ import { InputError, reasonOf } from "./errors";
 import { namesOf, type Recased } from "./names";
 
 /** The part of a plan that says what to write. */
-export type PlannedWrite = Pick<EditPlan, "moves" | "files" | "removed" | "carried" | "recased" | "read" | "state"> & Partial<Pick<EditPlan, "unresolved">>;
+export type PlannedWrite = Pick<EditPlan, "moves" | "files" | "removed" | "carried" | "recased" | "read" | "state"> &
+  Partial<Pick<EditPlan, "unresolved">> & {
+    /** Folders of the root that get another name with everything in them, also what the model does not read. By the names that the root lists. */
+    folders?: Recased[];
+  };
 
 /** What a plan does to the files, by their names as the folders list them. A writer needs nothing else of the plan but its state. */
 export interface Change {
@@ -20,6 +24,8 @@ export interface Change {
   carried: Array<{ from: string; to: string }>;
   /** Folders that only change their case, on a disk that ignores it. The outer one comes first. */
   recased: Recased[];
+  /** Folders of the root that get another name with everything in them. No other part of the change is about a file in one. */
+  folders?: Recased[];
 }
 
 /** The change of a plan. It stops when something is unresolved, when a file is not as the plan read it, or when a path stands for several files. */
@@ -44,6 +50,7 @@ export function changeOf({ files }: { files: CollectionFiles }, plan: PlannedWri
     moves: plan.moves.map(pathsOf),
     carried: plan.carried.map(pathsOf),
     recased: (plan.recased ?? []).map(({ from, to }) => ({ from: names.forms(from, "folder")[0]!, to: names.forms(to, "folder")[0]! })),
+    ...(plan.folders ? { folders: plan.folders } : {}),
   };
 }
 

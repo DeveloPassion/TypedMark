@@ -103,6 +103,10 @@ export const logicalPath = (path: string, { windows }: { windows: boolean }): st
 const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
 const caseless = (name: string) => name.normalize("NFC").toLowerCase();
 
+/** The name that Obsidian gives to a file: composed letters, and a normal space for one that does not break. */
+export const NO_BREAK = /[\u00A0\u202F]/gu;
+export const vaultName = (path: string): string => path.replace(NO_BREAK, " ").normalize("NFC");
+
 /**
  * Why a file cannot go to a path: a folder on the way takes it out of the
  * collection, is no folder, or has another name on a disk that ignores case.
@@ -136,6 +140,19 @@ export function obstacles(files: CollectionFiles, named = (folder: string) => fo
 export interface Recased {
   from: string;
   to: string;
+}
+/** Whether two names differ at most in their case and in their Unicode form, so that some disk or app takes them for one. */
+export const isSameName = (one: string, other: string): boolean => caseless(vaultName(one)) === caseless(vaultName(other));
+
+/** Why a folder of the root cannot get another name with everything in it. `from` is the name that the root lists. */
+export function folderObstacle(files: CollectionFiles, { from, to }: Recased): string | undefined {
+  const entries = files.list("");
+  const kind = entries.find(({ name }) => name === from)?.kind;
+  if (kind !== "folder") return kind ? `${from} is a ${kind === "link" ? "link to another folder" : "file"}` : `the collection has no folder ${from}`;
+  const taken = entries.find(({ name }) => name !== from && isSameName(name, to));
+  // The disk can find something that the root lists under another name, such as by the short names of Windows.
+  if (!taken && (isSameName(from, to) || !files.kind(to))) return undefined;
+  return `${taken && taken.name !== to ? `${to} is taken by ${taken.name}` : `${to} is taken`}`;
 }
 /** From a path in folders that change only their case to the path that they have now. */
 export function beforeRecasing(recased: readonly Recased[]): (path: string) => string {

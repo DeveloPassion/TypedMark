@@ -5,7 +5,7 @@ import { type CollectionState, collectionState, isDigest, refuseChanged } from "
 import { digest } from "./digest";
 import { blockedTargets } from "./edits";
 import { type ErrorReason, InputError, reasonOf } from "./errors";
-import { beforeRecasing, CONFIGURATION, isConfiguration, namesOf } from "./names";
+import { beforeRecasing, CONFIGURATION, folderObstacle, isConfiguration, isSameName, namesOf, NO_BREAK, vaultName } from "./names";
 import { DONE, elsewhere, INTERRUPTED, isName, isPlace, isWork, MOVED_ON, OVERTAKEN, STEP_FILE, WORK, WRITER } from "./paths";
 import { basename, dirname } from "./posix-path";
 import { scopeOf } from "./scope";
@@ -153,9 +153,7 @@ const incomplete = (file: string) => new InputError(`${file} is not there, so no
 /** A file that the writer of a command puts into the work folder. It has no token. */
 const OF_COMMAND = /^(?:\d+\.\w+|placing)$/u;
 
-/** The name that Obsidian gives to a file: composed letters, and a normal space for one that does not break. */
-const NO_BREAK = /[\u00A0\u202F]/gu;
-export const vaultName = (path: string): string => path.replace(NO_BREAK, " ").normalize("NFC");
+export { vaultName };
 /** Two names that some disk takes for one have one form here, so to compare it is only a guess that is careful. */
 const caseless = (path: string) => vaultName(path).toLowerCase().toUpperCase();
 
@@ -734,7 +732,8 @@ async function prepared(files: VaultFiles, change: Change, state: CollectionStat
     [...change.files.filter(({ before }) => !before).map(({ path }) => path), ...moves.map(({ to }) => to)],
   ];
   const planned = new Set([...olds.map(({ path }) => path), ...sources]);
-  const odd = [...planned, ...targets].find((path) => path.search(NO_BREAK) >= 0);
+  const renamed = change.folders ?? [];
+  const odd = [...planned, ...targets, ...renamed.flatMap(({ from, to }) => [from, to])].find((path) => path.search(NO_BREAK) >= 0);
   if (odd !== undefined) throw new InputError(`Obsidian writes a normal space for the no-break space in ${odd}; ${stay}`);
 
   const ignoresCase = (await files.stat(`${WORK}/${WRITER.toUpperCase()}`)) !== undefined;
@@ -754,6 +753,10 @@ async function prepared(files: VaultFiles, change: Change, state: CollectionStat
   const places = [...moves, ...targets.map((path) => ({ from: path, to: path }))].map(({ from, to }) => ({ from: from.normalize("NFC"), to }));
   const [blocked] = blockedTargets(now, namesOf(now), places, (path) => leaving.has(path.normalize("NFC")), change.recased);
   if (blocked) throw new InputError(`${blocked}; ${stay}`);
+  for (const folder of renamed) {
+    const reason = folderObstacle(now, folder);
+    if (reason) throw new InputError(`${reason}; ${stay}`);
+  }
   return stepsOf(change, now, write);
 }
 
@@ -813,6 +816,12 @@ function stepsOf(change: Change, now: MemoryFiles, write: string) {
     }
   };
   const move = (from: string, path: string) => void steps.push({ kind: "move", from, path });
+  for (const { from, to } of change.folders ?? []) {
+    // A phone refuses a new case as a place that is taken.
+    const place = isSameName(from, to) ? free(to) : from;
+    if (place !== from) move(from, place);
+    move(place, to);
+  }
   // The outer folder comes first, so each one is in a folder that has its new name already.
   for (const { from, to } of change.recased) {
     const parent = dirname(to);
@@ -872,7 +881,7 @@ async function lastLook(files: VaultFiles, change: Change): Promise<string[]> {
     if (!now || !sameBytes(now, content)) changed.push(path);
   }
   const look = looker(files);
-  for (const { to } of change.carried) if (!(await look(to))) changed.push(to);
+  for (const { to } of [...change.carried, ...(change.folders ?? [])]) if (!(await look(to))) changed.push(to);
   return changed;
 }
 
