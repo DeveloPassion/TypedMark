@@ -93,7 +93,6 @@ export interface RetypePlan {
   /** Expansions that the re-typing refreshes, and those that it could not evaluate (ER-47). */
   refreshed: EditPlan["refreshed"];
   notEvaluated: EditPlan["notEvaluated"];
-  /** Links of `note_field` expansions that do not keep their note. */
   /** Links added and removed on the other side of inverse fields, when the note gets its first type or keeps its type. */
   inverse: EditPlan["inverse"];
   /** Other files that go along with the folder of a note (ER-16). */
