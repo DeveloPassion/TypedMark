@@ -629,13 +629,13 @@ export function isVaultJournal(text: Uint8Array): boolean {
   }
 }
 function journalOf(text: Uint8Array | undefined): VaultJournal {
-  let journal: VaultJournal | undefined;
+  let journal: VaultJournal | null;
   try {
-    journal = JSON.parse(textOf(text ?? EMPTY)) as VaultJournal;
+    journal = JSON.parse(textOf(text ?? EMPTY)) as VaultJournal | null;
   } catch {
     throw new InputError(`${JOURNAL} cannot be read, so nothing was restored. The old texts are in that folder, as <number>.old and <number>.gone`);
   }
-  if (journal.form !== FORM) throw new InputError(`Another version of TypedMark wrote ${JOURNAL}, so nothing was restored. Recover with that version`);
+  if (journal?.form !== FORM) throw new InputError(`Another version of TypedMark wrote ${JOURNAL}, so nothing was restored. Recover with that version`);
   return journal;
 }
 

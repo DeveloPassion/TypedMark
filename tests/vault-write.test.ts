@@ -475,6 +475,7 @@ test("a journal that nobody can read, or that a newer version wrote, stops the r
   await written(vault, everything()).result;
   for (const [journal, message] of [
     ["{", "cannot be read, so nothing was restored"],
+    ["null", "Another version of TypedMark wrote"],
     [JSON.stringify({ form: 3 }), "Another version of TypedMark wrote"],
   ] as const) {
     const left = vault.copy();
