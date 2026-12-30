@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { schemasIn } from "../src/folder";
-import { runWriteCases, sameFile } from "../src/writer-vectors";
+import { fileDifferences, runWriteCases } from "../src/writer-vectors";
 
 // A comparison that accepts too much proves nothing, so these cases have an expected text that is wrong.
 const specification = resolve(import.meta.dir, "../../TypedMarkSpecification/schema");
@@ -51,16 +51,19 @@ test("a tool can start a path from the root with a slash, and not leave one out"
 }, 60_000);
 
 test("a file that the case does not list keeps its bytes, and an artifact that it lists has another form at most (SCE-71)", () => {
-  const [one, other] = ["---\nname: a\ndescription: b\n---\n", "---\n# Mine.\nname: 'a'\ndescription: b\n---\n"].map((text) => Buffer.from(text));
-  const listed = { metadata: "_types", now: "2026-12-30T10:00:00+00:00" };
+  const now = "2026-12-30T10:00:00+00:00";
+  /** Whether a tool may leave a file with one text, when the case lists the other one, and when it lists nothing and the file had it. */
+  const accepts = (path: string, wanted: string, received: string | Buffer) => {
+    const [before, after] = [{ [path]: Buffer.from(wanted) }, { [path]: Buffer.from(received) }];
+    return [{ [path]: wanted }, {}].map((expected_files) => fileDifferences({ expected_files, now }, before, after, "_types").length === 0);
+  };
+  const artifact = "---\nname: a\ndescription: b\n---\n";
   for (const path of ["typedmark.md", "_types/history.md"]) {
-    expect(sameFile(path, one, other, listed)).toBe(true);
-    expect(sameFile(path, one, other, undefined)).toBe(false);
-    expect(sameFile(path, one, Buffer.from(String(one).replace("b", "c")), listed)).toBe(false);
+    expect(accepts(path, artifact, artifact)).toEqual([true, true]);
+    expect(accepts(path, artifact, "---\n# Mine.\nname: 'a'\ndescription: b\n---\n")).toEqual([true, false]);
+    expect(accepts(path, artifact, artifact.replace("b", "c"))).toEqual([false, false]);
   }
-  const [zone, offset] = ["at: 2026-12-30T10:00:00Z", "at: 2026-12-30T10:00:00+00:00"].map((text) => Buffer.from(text));
-  expect([listed, undefined].map((entry) => sameFile("Note.md", zone, offset, entry))).toEqual([true, false]);
+  expect(accepts("Note.md", `at: ${now}`, "at: 2026-12-30T10:00:00Z")).toEqual([true, false]);
   // Bytes that are no text do not become equal as one.
-  const bytes = [0xff, 0xfe].map((byte) => Buffer.from([byte]));
-  expect([listed, undefined].map((entry) => sameFile("Note.md", bytes[0], bytes[1], entry))).toEqual([false, false]);
+  expect(accepts("Note.md", "\ufffd", Buffer.from([0xff]))).toEqual([false, false]);
 });

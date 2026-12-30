@@ -82,13 +82,8 @@ async function runCase(entry: WriteCase, vectorDirectory: string, root: string, 
   }
   const after = tree(root);
   const refuses = entry.expected_refusal !== undefined;
-  const listed = entry.expected_files ?? {};
-  const expected = withChanges(before, listed);
   const metadata = String(parseMarkdown(readFileSync(join(root, "typedmark.md"))).data.metadata_directory ?? ".typedmark");
-  const differences = [...new Set([...Object.keys(expected), ...Object.keys(after)])]
-    .sort()
-    .filter((path) => !sameFile(path, expected[path], after[path], Object.hasOwn(listed, path) ? { metadata, now: entry.now } : undefined))
-    .map((path) => `${path}: expected ${shown(expected[path])}, received ${shown(after[path])}`);
+  const differences = fileDifferences(entry, before, after, metadata);
   if (refuses && refusal === undefined) differences.push(`Expected a refusal with ${entry.expected_refusal}`);
   if (!refuses && refusal !== undefined) differences.push(`Refused: ${refusal}`);
   return { name: entry.name, status: differences.length ? "failed" : "passed", differences, ...(refusal === undefined ? {} : { refusal }) };
@@ -156,13 +151,22 @@ const withChanges = (files: Files, changes: Record<string, string | null>): File
   );
 const shown = (content: Buffer | undefined): string => JSON.stringify(content?.toString("utf8") ?? null);
 
+/** The files that are not as the case says, from all files before the operation and after it. */
+export function fileDifferences(
+  { expected_files: listed = {}, now }: Pick<WriteCase, "expected_files" | "now">,
+  before: Files,
+  after: Files,
+  metadata: string,
+): string[] {
+  const expected = withChanges(before, listed);
+  return [...new Set([...Object.keys(expected), ...Object.keys(after)])]
+    .sort()
+    .filter((path) => !sameFile(path, expected[path], after[path], Object.hasOwn(listed, path) ? { metadata, now } : undefined))
+    .map((path) => `${path}: expected ${shown(expected[path])}, received ${shown(after[path])}`);
+}
+
 /** A file keeps its bytes, unless the case lists it. Of those, a governed artifact says the same (SCE-71), and a note can differ in the two choices of a tool. */
-export function sameFile(
-  path: string,
-  expected: Buffer | undefined,
-  received: Buffer | undefined,
-  listed: { metadata: string; now?: string } | undefined,
-): boolean {
+function sameFile(path: string, expected: Buffer | undefined, received: Buffer | undefined, listed: { metadata: string; now?: string } | undefined): boolean {
   if (!expected || !received) return expected === received;
   if (expected.equals(received)) return true;
   if (!listed || !isUtf8(received)) return false;
