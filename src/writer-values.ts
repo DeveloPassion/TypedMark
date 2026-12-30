@@ -208,8 +208,7 @@ export function namesOldPlace(
   };
   const left = (link: ParsedNoteLink | undefined) => {
     const old = link && reach(link, false);
-    const to = old === undefined ? undefined : moves.get(old);
-    return to !== undefined && reach(link!, true) !== to;
+    return old !== undefined && reach(link!, true) !== (moves.get(old) ?? old);
   };
   return textsOf(path, text).some(
     (value) =>

@@ -499,7 +499,7 @@ export interface EditPlan extends ExpansionReport {
   completed: Array<{ path: string; fields: string[] }>;
   /** Times that stay old, because the text shows them behind an alias or in a block, per written note. */
   notCompleted: Array<{ path: string; fields: string[] }>;
-  /** Canvases and bases that still name the old place of a file that moves. */
+  /** Canvases and bases that still name the old place of a file that moves, and notes with a link such as `[[Name.md]]` that opens another file, or none, after the change. */
   notRewritten: string[];
   files: Array<{ path: string; content: string }>;
   removed: string[];
@@ -670,6 +670,18 @@ function strictly(link: ParsedNoteLink, source: string, model: CollectionModel, 
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The file that a program such as Obsidian opens. `[[Name.md]]` reaches nothing for the format, because a name is the one
+ * without `.md` (NL-18). Such a program opens the note with that file name.
+ */
+function opened(link: ParsedNoteLink, source: string, model: CollectionModel): string | undefined {
+  const reached = resolved(link, source, model);
+  if (reached !== undefined || !isNamed(link) || !link.target.endsWith(".md")) return reached;
+  const path = resolved({ ...link, target: stem(link.target) }, source, model);
+  // Not an id or an alias, which only the format knows.
+  return path !== undefined && basename(path) === link.target.normalize("NFC") ? path : undefined;
 }
 
 type Move = EditPlan["moves"][number];
@@ -1469,6 +1481,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       issues.at(-1)!.final = true;
     }
     let rewrites = 0;
+    /** Whether it has a link that this change makes open another file. */
+    let misled = false;
     /** Why each link of this note changes. */
     const linkCauses: Array<() => Cause[]> = [];
     /** The causes of the links that were read from `start` until now. */
@@ -1483,7 +1497,13 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       const admitted = admittedBy(model, targets);
       // A name that its field did not read as a note before the new type stays as it is (ER-11, FDR-163).
       const before = (origin === model ? resolved : strictly)(link, candidate.path, origin, admitted);
-      if (before === undefined || loses(link, before, targets)) return raw;
+      if (before === undefined) {
+        // Such a link may not change (ER-11), so the plan names the note.
+        const file = opened(link, candidate.path, origin);
+        if (file !== undefined && opened(link, mapped(candidate.path), after) !== mapped(file)) misled = true;
+        return raw;
+      }
+      if (loses(link, before, targets)) return raw;
       const kept = keep(link, raw, candidate.path, mapped(before), admitted);
       if (kept === raw) return raw;
       // The note that it reaches moves, or this one does. Otherwise another note takes its name.
@@ -1668,6 +1688,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     }
     if (target !== candidate.path) plan.removed.push(candidate.path);
     if (rewrites) plan.rewrites.push({ path: target, links: rewrites });
+    if (misled) plan.notRewritten.push(target);
   }
   const moved = new Map([...moves, ...assetMoves]);
   if (moved.size)
@@ -1681,7 +1702,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
         if ((error as { code?: string }).code === "ENODATA") throw error;
         continue;
       }
-      if (namesOldPlace(path, text, reading.folder, moved, (link, later) => (later ? resolved(link, mapped(path), after) : resolved(link, path, model))))
+      if (namesOldPlace(path, text, reading.folder, moved, (link, later) => opened(link, later ? mapped(path) : path, later ? after : model)))
         plan.notRewritten.push(mapped(path));
     }
   plan.notRewritten.sort();

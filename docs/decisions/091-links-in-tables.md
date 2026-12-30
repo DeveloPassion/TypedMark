@@ -13,6 +13,9 @@ When another note got the old name, the link opened the wrong note.
   expansions, items, canvases, and bases.
 - **Only one `\` goes, and only before the first `|`.** Each other one stays a part of the target or of the display text.
 - **Spaces around the target do not count.** Obsidian opens `Hub` for `[[Hub |x]]` and `[[ Hub ]]` too, and a rename missed these links in the same way. The spaces stay in the text.
+- **`[[Hub.md]]` reaches nothing, and a plan names it.** For the format, the name of a note is the one without `.md` (`NL-18`), so the link may not be rewritten (`ER-11`). Obsidian opens the note `Hub.md` for it. When a change makes such
+  a link open another file or none, `notRewritten` has the note, canvas, or base with the link. A ticket asks for a rule that resolves it. With that rule, `opened` in `src/edits.ts` and its three calls go away.
+- **`notRewritten` also has a canvas or a base with a link that opens another file, because a moved file took the name.** Before, it had only those with a link to the file that moves.
 - **A rewritten link keeps its separator.** A rename changes the target only (`ER-8`), so `\|` stays `\|` and `|` stays `|`.
 - **The tool writes no new link with `|`.** A new link has no display text, and `%7C` stands for a `|` in the path of a Markdown link. So there is nothing to escape in a cell.
 
@@ -29,5 +32,6 @@ When another note got the old name, the link opened the wrong note.
 ## Verification
 
 - `tests/links-in-tables.test.ts`: rename, move of a folder, re-typing, and repair, two notes with one name, there and back with equal bytes, the links of a note, and canvases.
+- `tests/names-with-md.test.ts`: the named files for `[[Name.md]]` in a text, a field, a table, and a canvas, for a rename, a move, and a new type.
 - The way of Obsidian was read in the code of its version 1.16.2, and its function for the inner text of a link was run with these forms.
 - The golden vectors have equal results.

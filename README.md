@@ -283,7 +283,8 @@ The report of `edit` and `rename` lists the errors and warnings that the change 
 to the collection, in the preview too. They do not stop the write.
 `edit`, `rename`, and `retype` also store the derived fields and refresh `updated_at`, also of a note that moves with another one. They stop
 before a change of an `immutable` value, and the plan names the canvases and bases that still
-have the old place of a note. See the
+have the old place of a note. It also names a note with a link such as `[[Name.md]]`, which the format does
+not resolve, when the link opens another file after the change. See the
 [completed-values decision](docs/decisions/074-values-that-a-write-completes.md).
 `edit`, `rename`, and `retype` also refresh each `auto` expansion that the change makes stale. The
 plan names it in `refreshed`, and in `notEvaluated` when it has no new text. No command changes
