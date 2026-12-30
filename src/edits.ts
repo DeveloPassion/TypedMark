@@ -28,6 +28,7 @@ import {
   storedLinks,
   type ParsedNoteLink,
 } from "./note-links";
+  type Resolution,
 import { exclusionPatterns, isExcluded, WINDOWS_NAME, WORK } from "./paths";
 import { withoutProblems, type Cause, type HeldBack, type Issue, type Tried } from "./repair-search";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
@@ -629,9 +630,9 @@ function withTarget(link: ParsedNoteLink, raw: string, target: string): string |
   return raw.slice(0, from) + encoded + raw.slice(end);
 }
 
-// Candidate targets for a link that must now reach `target`, in preference order (ER-8, ER-9).
-function candidates(link: ParsedNoteLink, source: string, target: string): string[] {
-  const extension = link.target.endsWith(".md") ? ".md" : "";
+/** The targets for a link that must now reach `target`, in the order in which they are tried (ER-8, ER-9). A name keeps `.md` only when that was no part of a name or an alias. */
+function candidates(link: ParsedNoteLink, source: string, target: string, byFileName: boolean): string[] {
+  const extension = link.target.endsWith(".md") && (byFileName || !isNamed(link)) ? ".md" : "";
   const relative = () => {
     const path = relativePath(source, target) + extension;
     return path.startsWith("../") ? path : `./${path}`;
@@ -649,31 +650,33 @@ function candidates(link: ParsedNoteLink, source: string, target: string): strin
 const relativePath = (source: string, target: string) => join(relative(dirname(source), dirname(target)), basename(stem(target)));
 
 type Admitted = (note: ManagedNote) => boolean;
-/** The path that a link reaches. In a field with `targets`, a name reaches the note of an admitted type first. */
-function resolved(link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted): string | undefined {
+type Reached = Exclude<Resolution, { kind: "unresolved" }>;
+/** What a link reaches. In a field with `targets`, a name reaches the note of an admitted type first. */
+function reached(link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted): Reached | undefined {
   try {
     let resolution = resolveNoteLink(link, source, model, admitted);
     if (admitted && resolution.kind === "unresolved") resolution = resolveNoteLink(link, source, model);
     // Links to other files must keep resolving too (ER-10, ER-17).
-    return resolution.kind === "note" || resolution.kind === "asset" ? resolution.path : undefined;
+    return resolution.kind === "unresolved" ? undefined : resolution;
   } catch {
     return undefined;
   }
 }
 
-/** As `resolved`, but a name in a field with `targets` reaches a note of an admitted type only (FDR-163). */
-function strictly(link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted): string | undefined {
+/** As `reached`, but a name in a field with `targets` reaches a note of an admitted type only (FDR-163). */
+function strictly(link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted): Reached | undefined {
+const resolved = (link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted) => reached(link, source, model, admitted)?.path;
   try {
     const resolution = resolveNoteLink(link, source, model, admitted);
-    return resolution.kind === "unresolved" ? undefined : resolution.path;
+    return resolution.kind === "unresolved" ? undefined : resolution;
   } catch {
     return undefined;
   }
 }
 
 /**
- * The file that a program such as Obsidian opens. `[[Name.md]]` reaches nothing for the format, because a name is the one
- * without `.md` (NL-18). Such a program opens the note with that file name.
+ * The file that a program such as Obsidian opens. Before line 0.5, `[[Name.md]]` reaches nothing for the format, because a
+ * name is the one without `.md` (NL-18). Such a program opens the note with that file name.
  */
 function opened(link: ParsedNoteLink, source: string, model: CollectionModel): string | undefined {
   const reached = resolved(link, source, model);
@@ -1450,9 +1453,9 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   const origins = new Map([...moves, ...assetMoves].map(([from, to]) => [to, from]));
   const originOf = (path: string | undefined) => (path === undefined ? undefined : (origins.get(path) ?? path));
   // Rewrite a link that must keep reaching `expected` from its note's new path (ER-7 to ER-10).
-  const keep = (link: ParsedNoteLink, raw: string, source: string, expected: string, admitted?: Admitted): string | undefined => {
+  const keep = (link: ParsedNoteLink, raw: string, source: string, expected: string, byFileName: boolean, admitted?: Admitted): string | undefined => {
     if (resolved(link, mapped(source), after, admitted) === expected) return raw;
-    for (const target of candidates(link, mapped(source), expected)) {
+    for (const target of candidates(link, mapped(source), expected, byFileName)) {
       const rewritten = withTarget(link, raw, target);
       const parsed = rewritten === undefined ? undefined : parseNoteLink(rewritten);
       // A name that only the field can resolve is not enough: a reader that ignores the field would open another note.
@@ -1503,7 +1506,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
         return raw;
       }
       if (loses(link, before, targets)) return raw;
-      const kept = keep(link, raw, candidate.path, mapped(before), admitted);
+      const kept = keep(link, raw, candidate.path, mapped(before), found?.byFileName === true, admitted);
       if (kept === raw) return raw;
       // The note that it reaches moves, or this one does. Otherwise another note takes its name.
       const causes = () => {

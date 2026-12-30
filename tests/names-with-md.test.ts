@@ -5,22 +5,24 @@ import { dirname, join, resolve } from "node:path";
 import { planEdit, type EditRequest } from "../src/edits";
 import { readingOf } from "../src/folder";
 import { applyEdit } from "../src/folder-writes";
+import { readNote } from "../src/read";
+import { modelOf } from "../src/reading";
 import { planRetype } from "../src/retype";
 
-// The format has no `[[Name.md]]` in its passes for a name (NL-18), and programs open the note. When the format allows it, this file tests the link itself.
+// Before line 0.5, the format has no `[[Name.md]]` in its passes for a name (NL-18), and programs open the note.
 const schemaDirectory = resolve(import.meta.dir, "../../TypedMarkSpecification/schema/json-schema");
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 const canvas = (text: string) => JSON.stringify({ nodes: [{ id: "1", type: "text", text }] });
-function collection(notes: Record<string, string>) {
+function collection(notes: Record<string, string>, version = "0.4.0", own = version) {
   const root = mkdtempSync(join(tmpdir(), "typedmark-md-"));
   roots.push(root);
   const type = (folder: string) =>
-    `---\nspecification_version: 0.4.0\ndescription: D.\nstorage: {folder_pattern: ${folder}, note_name_pattern: "{title}"}\nfrontmatter: {up: {type: text, nullable: true}}\n---\n`;
+    `---\nspecification_version: ${own}\ndescription: D.\nstorage: {folder_pattern: ${folder}, note_name_pattern: "{title}"}\nfrontmatter: {up: {type: text, nullable: true}}\n---\n`;
   const files = {
-    "typedmark.md": "---\nspecification_version: 0.4.0\nname: names\ndescription: D.\n---\n",
+    "typedmark.md": `---\nspecification_version: ${version}\nname: names\ndescription: D.\n---\n`,
     ".typedmark/schemas/memo.md": type("Memos"),
     ".typedmark/schemas/top.md": type("Tops"),
     ...notes,
@@ -93,5 +95,49 @@ test("the name of a note such as Name.md.md is Name.md, and its links follow it 
   const root = collection({ "Memos/x.md": memo("x"), "Memos/x.md.md": "", "Free.md": "[[x.md]]\n" });
   expect(plan(root, { path: "Memos/x.md", set: { title: "y" } }).notRewritten).toEqual([]);
   const { files } = plan(root, { path: "Memos/x.md.md", renameTo: "Memos/z.md" });
-  expect(files.find(({ path }) => path === "Free.md")?.content).toBe("[[Memos/z.md]]\n");
+  expect(files.find(({ path }) => path === "Free.md")?.content).toBe("[[z]]\n");
+});
+
+test("from line 0.5, [[Name.md]] is a link to the note, and a rename takes it along (NL-18, ER-8)", () => {
+  const texts = {
+    "Free.md": "[[Hub.md]] ![[ Hub.md#Part one|x ]] [[Other.md]] [[Memos/Hub.md]]\n",
+    "Memos/Field.md": memo("Field", 'up: "[[Hub.md|the hub]]"\n'),
+  };
+  const root = collection(
+    { "Memos/Hub.md": memo("Hub"), "Memos/One.md": memo("One", "aliases: [Other.md]\n"), "Name.canvas": canvas("[[Hub.md]]"), ...texts },
+    "0.5.0",
+  );
+  const changed = plan(root, { path: "Memos/Hub.md", set: { title: "New" } });
+  expect(changed.rewrites).toEqual([
+    { path: "Free.md", links: 3 },
+    { path: "Memos/Field.md", links: 1 },
+  ]);
+  // No plan writes a canvas, so its link is still named.
+  expect(changed.notRewritten).toEqual(["Name.canvas"]);
+  applyEdit(root, changed);
+  expect(readFileSync(join(root, "Free.md"), "utf8")).toBe("[[New.md]] ![[ New.md#Part one|x ]] [[Other.md]] [[Memos/New.md]]\n");
+  expect(readFileSync(join(root, "Memos/Field.md"), "utf8")).toContain('up: "[[New.md|the hub]]"');
+  // An alias that ends in .md is no file name, so the link by it gets a name without the extension.
+  const { files } = plan(root, { path: "Memos/One.md", set: { aliases: ["x"] } });
+  expect(files.find(({ path }) => path === "Free.md")?.content).toStartWith("[[New.md]] ![[ New.md#Part one|x ]] [[One]] ");
+});
+
+test("the type of a note says how its links are read, and a note without a type follows the collection (FND-96)", () => {
+  const notes = { "Memos/Hub.md": memo("Hub"), "Memos/In.md": `${memo("In")}[[Hub.md]]\n`, "Free.md": "[[Hub.md]]\n" };
+  const rewritten = (version: string, own: string) => {
+    const { rewrites, notRewritten } = plan(collection(notes, version, own), { path: "Memos/Hub.md", set: { title: "New" } });
+    return [rewrites.map(({ path }) => path), notRewritten];
+  };
+  expect(rewritten("0.5.0", "0.4.0")).toEqual([["Free.md"], ["Memos/In.md"]]);
+  expect(rewritten("0.5.0", "0.5.0")).toEqual([["Free.md", "Memos/In.md"], []]);
+});
+
+test("a note is found by its file name, after its name and before an alias (NL-18)", () => {
+  const root = collection(
+    { "Memos/Hub.md": memo("Hub"), "Memos/One.md": memo("One", "aliases: [Hub.md, Deep.md]\n"), "Memos/Deep.md.md": memo("Deep.md") },
+    "0.5.0",
+  );
+  const model = modelOf(readingOf(root, schemaDirectory));
+  expect(readNote(model, "Hub.md").path).toBe("Memos/Hub.md");
+  expect(readNote(model, "Deep.md").path).toBe("Memos/Deep.md.md");
 });

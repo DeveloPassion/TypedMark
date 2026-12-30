@@ -8,6 +8,7 @@ import { markdownLinkDestination } from "./markdown-link-destination";
 import { hasUriScheme, isUriReference } from "./uri-syntax";
 import { ofBody } from "./note-cache";
 import { createNoteLinkLexer, type NoteLinkLexer } from "./markdown-inline-lexer";
+import { followsLine05 } from "./specification-lines";
 import { RELATIONSHIP_KINDS, type RelationshipKind } from "./types";
 
 export interface ParsedNoteLink {
@@ -263,13 +264,20 @@ function inlineLexer(parser: Marked): Lexer {
   return createNoteLinkLexer(parser.defaults.extensions);
 }
 
-export type Resolution = { kind: "note" | "asset"; path: string } | { kind: "unresolved" };
+export type Resolution =
+  | {
+      kind: "note" | "asset";
+      path: string;
+      /** The link has the complete file name of the note, such as `[[Hub.md]]` (NL-18). */
+      byFileName?: true;
+    }
+  | { kind: "unresolved" };
 
 // Lookups by path, name, id and alias, built once per model instead of scanning every note for every link.
 interface LinkIndex {
   size: string;
   paths: Set<string>;
-  managed: Set<string>;
+  managed: Map<string, ManagedNote>;
   documentNames: Map<string, string[]>;
   noteNames: Map<string, ManagedNote[]>;
   ids: Map<string, ManagedNote[]>;
@@ -289,7 +297,7 @@ function linkIndex(model: CollectionModel): LinkIndex {
   const index: LinkIndex = {
     size,
     paths: new Set(),
-    managed: new Set(),
+    managed: new Map(),
     documentNames: new Map(),
     noteNames: new Map(),
     ids: new Map(),
@@ -301,7 +309,7 @@ function linkIndex(model: CollectionModel): LinkIndex {
     push(index.documentNames, basename(document.path, ".md"), document.path);
   }
   for (const note of model.notes) {
-    index.managed.add(note.path);
+    index.managed.set(note.path, note);
     push(index.noteNames, basename(note.path, ".md"), note);
     if (typeof note.stored.id === "string") push(index.ids, note.stored.id.normalize("NFC"), note);
     if (Array.isArray(note.stored.aliases)) {
@@ -316,12 +324,19 @@ function linkIndex(model: CollectionModel): LinkIndex {
   return index;
 }
 
-/** The notes with an id, or else a file name, or else an alias: the passes of a wikilink (NL-18), without a note that the link starts from. */
+/** The notes with an id, or else a name, or else a file name, or else an alias: the passes of a wikilink (NL-18), without a note that the link starts from. */
 export function notesNamed(model: CollectionModel, name: string): string[] {
   const index = linkIndex(model);
   const key = name.normalize("NFC");
   const [ids, aliases] = [index.ids, index.aliases].map((notes) => (notes.get(key) ?? []).map((note) => note.path));
-  return [ids!, index.documentNames.get(key) ?? [], aliases!].find((paths) => paths.length) ?? [];
+  return [ids!, index.documentNames.get(key) ?? [], index.documentNames.get(withoutExtension(key) ?? "") ?? [], aliases!].find((paths) => paths.length) ?? [];
+}
+
+const withoutExtension = (name: string): string | undefined => (name.endsWith(".md") ? name.slice(0, -".md".length) : undefined);
+/** Whether a link in a note can have the file name of another one. The type of the note has the version, and a note without a type that of the collection (FND-96). */
+function readsFileNames(model: CollectionModel, source: string): boolean {
+  const note = linkIndex(model).managed.get(source);
+  return followsLine05((note ? model.schemas.get(note.noteType) : model.config)?.specification_version);
 }
 
 /** Whether a link holds a name, which is looked up, and not a path. */
@@ -333,8 +348,7 @@ export function resolveNoteLink(
   targets?: (note: ManagedNote) => boolean,
 ): Resolution {
   const target = link.target.normalize("NFC");
-  const named = isNamed(link);
-  if (!named) {
+  if (!isNamed(link)) {
     const rootRelative = target.startsWith("/") || (link.form === "wikilink" && !target.startsWith("./") && !target.startsWith("../"));
     const path = normalize(rootRelative ? target.replace(/^\//, "") : join(dirname(source), target));
     if (path === ".." || path.startsWith("../") || path.startsWith("/"))
@@ -348,7 +362,7 @@ export function resolveNoteLink(
   const ids = managed(index.ids.get(target));
   if (ids.length > 1) throw new NoteLinkError("NL-19", `Ambiguous note id: ${oneLine(link.target)}`);
   if (ids.length === 1) return { kind: "note", path: ids[0]!.path };
-  const choose = (paths: string[], kind: "note" | "asset"): Resolution | undefined => {
+  const choose = (paths: string[], kind: "note" | "asset"): { kind: "note" | "asset"; path: string } | undefined => {
     if (!paths.length) return undefined;
     const local = paths.filter((path) => dirname(path) === dirname(source));
     const candidates = local.length ? local : paths;
@@ -357,9 +371,12 @@ export function resolveNoteLink(
     if (closest.length !== 1) throw new NoteLinkError("NL-19", `Ambiguous note or asset name: ${oneLine(link.target)}`);
     return { kind, path: closest[0]! };
   };
-  const names = targets ? managed(index.noteNames.get(target)).map((note) => note.path) : (index.documentNames.get(target) ?? []);
-  const byName = choose(names, "note");
+  const named = (name: string) => (targets ? managed(index.noteNames.get(name)).map((note) => note.path) : (index.documentNames.get(name) ?? []));
+  const byName = choose(named(target), "note");
   if (byName) return byName;
+  const stem = withoutExtension(target);
+  const byFileName = stem !== undefined && readsFileNames(model, source) ? choose(named(stem), "note") : undefined;
+  if (byFileName) return { ...byFileName, byFileName: true };
   const aliases = managed(index.aliases.get(target));
   return (
     choose(
