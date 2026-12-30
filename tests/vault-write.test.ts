@@ -152,10 +152,9 @@ test("the recovery can stop at each call and in each text, also twice", async ()
           second.stop = { at: next(whole.calls), cut: next(2) ? next(8) : undefined };
           await recovered(second).catch(() => undefined);
           const third = again(second);
-          expect({ at, cut, second: second.stop, ...(await recovered(third)), half: [] }).toMatchObject({
-            ...(await new VaultWriter(third, DEVICE).look()),
-            half: [],
-          });
+          const { half: _, ...rest } = (await recovered(third)) ?? CLEAN;
+          // What a recovery did itself is no edit of a person.
+          expect({ at, cut, second: second.stop, rest }).toEqual({ at, cut, second: second.stop, rest: { edited: [], taken: [], missing: [], lost: [] } });
           expect({ at, cut, second: second.stop, files: third.files() }).toEqual({ at, cut, second: second.stop, files: before });
           stops++;
         }
@@ -265,13 +264,16 @@ test.each(["a phone that ignores case", "a phone"] as const)("what another progr
   const start = new Vault(OLD, DISKS[disk]);
   const wish = everything(start.options.ignoresCase);
   const whole = start.copy();
+  const asked: string[] = [];
+  whole.before = (_, __, path) => void asked.push(path);
   const { result, after } = written(whole, wish);
   await result;
   const kinds = new Map<string, number>();
   const { next } = random(3);
   for (let at = 0; at < whole.calls; at++)
     for (const path of new Set([...Object.keys(OLD), ...Object.keys(after)])) {
-      if (next(3)) continue;
+      // Always at the last moment before a call for this file.
+      if (asked[at] !== path && next(4)) continue;
       const vault = start.copy();
       vault.before = (call) => void (call === at && vault.put(path, PERSON));
       const { result, writer } = written(vault, wish);
@@ -299,6 +301,45 @@ test.each(["a phone that ignores case", "a phone"] as const)("what another progr
 });
 /** The files with the text of the person. */
 const own = (vault: Vault) => Object.fromEntries(Object.entries(vault.files()).filter(([, text]) => text === PERSON));
+
+test("what another program saves during a recovery is not lost", async () => {
+  const { next, pick } = random(4);
+  let [saved, refused] = [0, 0];
+  await eachStop("a phone that ignores case", everything, async (left) => {
+    if (!left.find(`${WORK}/journal.json`)) return;
+    const whole = left.copy();
+    await recovered(whole);
+    for (let count = 0; count < 12; count++) {
+      const vault = left.copy();
+      const at = next(whole.calls);
+      let path = "";
+      vault.before = (call) => {
+        if (call !== at) return;
+        path = pick([...Object.keys(vault.files()), ...Object.keys(OLD)]);
+        vault.put(path, PERSON);
+      };
+      const copies: Copies = {};
+      const writer = new VaultWriter(vault, DEVICE);
+      let result = await writer.recover((await writer.look())!.recovery!, copying(copies));
+      vault.before = undefined;
+      if (!path) continue;
+      saved++;
+      for (let tries = 0; result.kind !== "recovered"; tries++) {
+        if (tries === 3) throw new Error(JSON.stringify({ at, path, result }));
+        refused++;
+        const { recovery } = (await writer.look())!;
+        if (recovery!.taken.length) free(vault, recovery!);
+        result = await writer.recover((await writer.look())!.recovery!, copying(copies));
+      }
+      const files = vault.files();
+      expect({ at, path, texts: [...Object.values(files), ...Object.values(copies)] }).toMatchObject({ texts: expect.arrayContaining([PERSON]) });
+      const wrong = Object.keys(OLD).filter((old) => files[old] !== OLD[old] && files[old] !== PERSON);
+      expect({ at, path, wrong }).toEqual({ at, path, wrong: [] });
+    }
+  });
+  expect(saved).toBeGreaterThan(500);
+  expect(refused).toBeGreaterThan(50);
+});
 
 test("a person keeps a write whose note has another text, or goes back with a copy of it", async () => {
   const start = async () => {

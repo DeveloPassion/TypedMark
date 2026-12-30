@@ -54,7 +54,7 @@ export interface VaultFiles {
 
 /** Who writes. */
 export interface Device {
-  /** The same text at each start of the app, and another one for each vault and each device. It becomes a part of the name of a folder. */
+  /** The same text at each start of the app, and another one for each vault and each device. It has only letters, digits, and "-", because it becomes a part of the name of a folder. */
   id: string;
   /** What a person calls the device. */
   name: string;
@@ -173,6 +173,7 @@ export class VaultWriter {
   #changed: string[] | undefined;
 
   constructor(files: VaultFiles, device: Device) {
+    if (!/^[\w-]+$/.test(device.id)) throw new Error(`${device.id} cannot be a part of the name of a folder`);
     this.#files = answered(files);
     this.#device = device;
   }

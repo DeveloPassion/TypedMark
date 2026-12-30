@@ -107,7 +107,7 @@ test("random changes with random stops are the old files or the new ones", async
       ends.set("person", (ends.get("person") ?? 0) + 1);
       continue;
     }
-    await recovered(vault);
+    expect({ seed, edited: (await recovered(vault))?.edited ?? [] }).toEqual({ seed, edited: [] });
     const kind = JSON.stringify(vault.files()) === JSON.stringify(sorted(files)) ? "old" : "new";
     expect({ seed, files: vault.files() }).toEqual({ seed, files: kind === "old" ? sorted(files) : after });
     if (interrupted) expect({ seed, files: vault.files() }).toEqual({ seed, files: sorted(files) });

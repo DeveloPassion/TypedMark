@@ -31,6 +31,8 @@ collection for these commands and for `add`.
 - A read-only note gets its new text and stays read-only, also when it moves.
 - A note that is not valid UTF-8 stops the plan when its text must be written.
 
+A write in a vault has another journal, and the same command recovers it: see [decision 089](089-vault-writer.md).
+
 After the journal is gone the change is complete. A folder that cannot be removed then is
 no failure.
 

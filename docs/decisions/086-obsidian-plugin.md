@@ -1,7 +1,8 @@
 # An Obsidian plugin, also on a phone
 
 Status: design, 2026-12-29. Step 1 is built: see the [engine decision](087-engine-without-node.md). So is step 4:
-see the [planner decision](088-planners-on-files.md). Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
+see the [planner decision](088-planners-on-files.md). And step 5: see the [vault writer decision](089-vault-writer.md), which corrects a few
+points below. Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
 [TypedMarkSpecification#185](https://github.com/DeveloPassion/TypedMarkSpecification/issues/185). The rest is not built.
 Extends the [safe-writes decision](068-safe-writes.md), the [planned-state decision](078-the-collection-as-planned.md), and the
 [open-collection decision](081-open-collection.md).
@@ -92,8 +93,8 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
      [078](078-the-collection-as-planned.md). The CLI and the MCP server on that desktop see it.
   4. Compare the collection with the state of the plan, and look at each target on the disk. Any difference stops the write (`ER-14`).
   5. Put all old and new bytes into the work folder. The journal comes last, under another name, and a rename gives it its own. Without that name, nothing has changed yet.
-  6. Do the steps of the journal, one after the other: create a folder, move a file or a folder that changes only its case, write a changed text, create a note.
-     Before each step, an empty file whose name has its number says that it starts.
+  6. Do the steps of the journal, one after the other: move a file or a folder that changes only its case, write a changed text, create a note. A note that goes moves into the work folder.
+     A folder that is missing comes before the step that needs it, and is no step. Before each step, an empty file whose name has its number says that it starts.
   7. Read each target again. Of a carried file, only its place is looked at. When all is as planned, remove the journal, which completes the change, and then the folder.
      When a note has another text, the plugin names it and asks. *Keep* completes the change, and the next model shows the findings. *Go back* is a recovery.
      A plugin that writes a time into each changed note makes this usual.
@@ -101,7 +102,7 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
 - **When a step fails, the writer goes back at once,** without a question. When the text was not the old one, or the target was taken, it first notes that this step did not
   begin. So this file stays as it is, and the steps before it go back.
 - **A step has one file and one change.** The target of a move is free before it. So a circle of moves, and a move that changes only the case, take two steps, with a
-  free name beside the target. This name is in the journal. Android can need this also for one file, because its disk can find the old name under the new one.
+  free name beside the target. This name is in the journal. A phone needs this also for one file, because Obsidian takes the file itself for a taken target there.
 - **A text is compared and replaced in one call.** `process` reads the note, gives its text to a function, and writes the
   answer, and no other write of the app comes between. The function throws when the text is not the old one, and then nothing is written.
 - **A move is `Vault.rename`,** which keeps the tab and changes no link. `FileManager.renameFile` would change the links too, and the
@@ -115,12 +116,12 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
   - In a step that is done, another text than the new one is an edit of somebody. The recovery changes nothing, and names the note. When the person agrees, it copies the edited text into a
     text file in the folder of the plugin, names that file, and goes on. An edit in a note that only moved goes back with the note.
   - A missing file is no edit. Its old bytes come back when the work folder has them, and otherwise the recovery names it and goes on. A missing folder is made again.
-  - A recovery notes each step that it puts back, before and after. So it can stop and start again. A step that is back counts as one that did not begin, and in the step of the stop, the start of the
+  - A recovery notes each step that it puts back, and a text also before. So it can stop and start again. A step that is back counts as one that did not begin, and in the step of the stop, the start of the
     old text counts as half-written too.
 - **The person starts a recovery.** Until then, the plugin still reads, with a notice that has the button, and it makes no plan.
 - **One operation at a time for a collection.** The writer waits between its calls, so the plugin could take its own running write for an interrupted one. A queue in
-  memory stops that. A lock of this run of the app without an operation in the queue is an interrupted write, like a lock of an earlier run. When the writer gives up, it marks its name in the lock as done,
-  as `release` does, so the CLI can recover while Obsidian runs.
+  memory stops that. A lock of this device without an operation in the queue is an interrupted write, also one of an earlier run. When the writer gives up, it puts an empty file `done` beside its name in the lock,
+  so the CLI can recover while Obsidian runs.
 - **The journal has a new form,** which `update --recover` of the next release reads too. Release `0.17.0` stops at it with an error, and keeps
   the folder with all texts. A test showed that. The plugin recovers only its own writes. For a write of the CLI, or a work folder that names no writer, it names the command.
 - **The lock names a device.** A phone has no process id, and `0.17.0` takes such a lock for an interrupted write. The next release says

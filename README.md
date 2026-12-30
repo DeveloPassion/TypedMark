@@ -322,7 +322,9 @@ See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `create`, `edit`, `rename`, `retype`, `repair`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
-`bun src/cli.ts update <collection> --recover` puts the old files back. A plan stops when
+`bun src/cli.ts update <collection> --recover` puts the old files back. It also does so for a write that an app
+in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. While another
+device writes in a synced folder, each writer says so and waits for it. A plan stops when
 a note would leave the collection. See the [safe-writes decision](docs/decisions/068-safe-writes.md).
 A write also stops when the collection is not as its plan read it any more, for example because
 another process created a note at the same time. Then run the command again. See the
@@ -611,10 +613,11 @@ A program without Node or a folder, such as an editor on a phone, uses `src/engi
 gets the files as bytes and the JSON Schemas as data. It reads, and it plans what `create`,
 `edit`, `rename`, `repair`, `retype`, and `suggest-types` write: a planner takes a reading, from
 `OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `changeOf`
-gives the files of a plan with their old and new bytes, and `src/folder-writes.ts` writes a plan to a
+gives the files of a plan with their old and new bytes, `VaultWriter` writes such a change through the files of an app, such as
+Obsidian, and puts the old files back after a stop, and `src/folder-writes.ts` writes a plan to a
 folder. `bun run engine` bundles the entry for a browser and runs the golden vectors through the
-bundle. See the [engine decision](docs/decisions/087-engine-without-node.md) and the
-[planner decision](docs/decisions/088-planners-on-files.md).
+bundle. See the [engine decision](docs/decisions/087-engine-without-node.md) the
+[planner decision](docs/decisions/088-planners-on-files.md), and the [vault writer decision](docs/decisions/089-vault-writer.md).
 
 Read-only Systems validation checks scaffold targets
 against the resolved concrete schema inventory (`SCE-17`). Missing or abstract

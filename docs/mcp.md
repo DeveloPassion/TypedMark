@@ -14,7 +14,7 @@ names. The [README](../README.md#mcp-server) says how to add the server to a cli
 - `execute` takes `code`, the body of an async JavaScript function. It gives `result`, what the code
   returned, `logs`, the lines of `console.log`, and `written`, what `apply` wrote. `notice` says when another
   write runs or was interrupted, so that the answer can mix two states of the collection. Then the person has to
-  wait, or to run the command in the notice.
+  wait, or to run the command in the notice. It also names another device that writes in a synced folder.
 
 ```js
 const { rows } = typedmark.query({

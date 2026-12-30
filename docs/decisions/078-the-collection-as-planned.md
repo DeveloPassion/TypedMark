@@ -40,7 +40,7 @@ Extends the [safe-writes decision](068-safe-writes.md).
   puts it back when it is the name of another one. A folder that a stopped process left beside the
   lock goes with a later write, after ten minutes when it has no name.
 - **Windows and Linux on one machine do not see the processes of each other.** The lock names the
-  system too. A write or a recovery on the other system stops, and says what to do.
+  system too. A write or a recovery on the other system stops, and says what to do. An app in a vault names its device: see [decision 089](089-vault-writer.md).
 
 ## Cost
 
