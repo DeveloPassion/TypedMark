@@ -467,6 +467,31 @@ test("with the time and the size of each note, only the notes of the plan are re
   expect(await new VaultWriter(same, DEVICE).write(change, before, times)).toEqual({ kind: "written" });
 });
 
+test("a note about TypedMark does not stop a write", async () => {
+  const about = "---\ntitle: TypedMark\n---\nspecification_version: 0.4.0\n";
+  const inner = "---\nspecification_version: 0.4.0\n---\n";
+  const configuration = "---\nname: x\nexclude_paths: [Out/TypedMark.md]\n---\n";
+  for (const disk of disks)
+    for (const content of [about, "", inner])
+      for (const isKnown of [false, true]) {
+        const vault = new Vault(
+          {
+            "typedmark.md": configuration,
+            "a.md": "1",
+            "Other/TypedMark.md": content,
+            "Other/b.md": "1",
+            "Out/TypedMark.md": content,
+            "Up/TypedMark.MD": content,
+          },
+          DISKS[disk],
+        );
+        const seen = isKnown
+          ? new Map(await Promise.all(Object.keys(vault.files()).map(async (path) => [path, (await vault.stat(path))!] as const)))
+          : undefined;
+        expect(await written(vault, { edit: { "a.md": "2" } }, seen).result).toEqual({ kind: "written" });
+      }
+});
+
 test("one operation runs after the other", async () => {
   const vault = new Vault(OLD);
   const writer = new VaultWriter(vault, DEVICE);

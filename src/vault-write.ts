@@ -5,7 +5,7 @@ import { type CollectionState, collectionState, isDigest, refuseChanged } from "
 import { digest } from "./digest";
 import { blockedTargets } from "./edits";
 import { type ErrorReason, InputError, reasonOf } from "./errors";
-import { beforeRecasing, namesOf } from "./names";
+import { beforeRecasing, CONFIGURATION, isConfiguration, namesOf } from "./names";
 import { DONE, elsewhere, INTERRUPTED, isName, isPlace, isWork, MOVED_ON, OVERTAKEN, STEP_FILE, WORK, WRITER } from "./paths";
 import { basename, dirname } from "./posix-path";
 import { scopeOf } from "./scope";
@@ -763,7 +763,11 @@ async function walked(files: VaultFiles, ignoresCase: boolean, known: (path: str
   const scope = scopeOf(await files.read("typedmark.md"));
   const walk = async (folder: string): Promise<void> => {
     const entries = (await files.list(folder)) ?? [];
-    const nested = folder !== "" && !scope.governs(folder) && entries.some(({ name }) => (ignoresCase ? name.toLowerCase() : name) === "typedmark.md");
+    const own = folder === "" || scope.governs(folder);
+    const exact = entries.some(({ name }) => name === "typedmark.md");
+    // The rule of `isCollection`: a name in another case counts only when the file is a configuration.
+    const other = own || exact || !ignoresCase ? undefined : entries.find(({ name }) => CONFIGURATION.test(name));
+    const nested = !own && (exact || (!!other && isConfiguration(await files.read(`${folder}/${other.name}`).catch(() => undefined))));
     for (const { name, kind } of entries) {
       const path = folder ? `${folder}/${name}` : name;
       if (!folder && isWork(name)) continue;
@@ -771,9 +775,10 @@ async function walked(files: VaultFiles, ignoresCase: boolean, known: (path: str
         now.mark(path, nested || scope.excludes(path, "folder") ? "unlisted" : "folder");
         if (!nested && !scope.excludes(path, "folder")) await walk(path);
       } else if (kind === "link") now.mark(path, "link");
-      else if (nested || !path.endsWith(".md") || scope.excludes(path, "file")) now.set(path);
+      else if (nested || (name !== other?.name && (!path.endsWith(".md") || scope.excludes(path, "file")))) now.set(path);
       else {
-        const digest = scope.governs(path) ? undefined : await known(path);
+        // The text of `other` says that its folder is no collection, so it is always read.
+        const digest = scope.governs(path) || name === other?.name ? undefined : await known(path);
         if (digest) digests.set(path, digest);
         const failed = (error: unknown) => void unread.set(path, told(error).message);
         now.set(path, digest ? undefined : ((await files.read(path).catch(failed)) ?? undefined));

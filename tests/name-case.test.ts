@@ -211,7 +211,13 @@ test("a note about TypedMark takes no folder out of the collection", () => {
     return [...models.map(({ documents }) => documents.map(({ path }) => path).filter((path) => path.startsWith("Tasks/"))), ...states];
   };
   const about = "---\ntitle: TypedMark\n---\nIts files have `specification_version: 0.4.0`.\n";
-  for (const text of [about, "", "No frontmatter.\nspecification_version: 0.4.0\n"])
+  for (const text of [
+    about,
+    "---\ntitle: T\n---\nspecification_version: 0.4.0\n",
+    "---\ntitle: T\n--- \r\nspecification_version: 0.4.0\n",
+    "",
+    "No frontmatter.\nspecification_version: 0.4.0\n",
+  ])
     for (const one of seen(make("TypedMark.md", text), "TypedMark.md")) expect(one).toEqual(["Tasks/A.md", "Tasks/TypedMark.md"]);
   // The configuration of a collection counts, also with a mistake in it, and the exact name always does.
   const kept = folds ? [] : ["Tasks/A.md", "Tasks/TypedMark.md"];

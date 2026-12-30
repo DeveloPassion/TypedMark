@@ -161,7 +161,9 @@ export function listedName(files: CollectionFiles, path: string): string | undef
 export const CONFIGURATION = /^typedmark\.md$/i;
 
 /** The key of a configuration in the frontmatter, also when the YAML has a mistake. */
-const HAS_VERSION = /^\uFEFF?---[ \t]*\r?\n(?:(?!---[ \t]*\r?$).*\r?\n)*?specification_version[ \t]*:/mu;
+const HAS_VERSION = /^\uFEFF?---[ \t]*\r?\n(?:(?!---[ \t]*\r?\n).*\r?\n)*?specification_version[ \t]*:/u;
+/** Whether a file such as `TypedMark.md` is a configuration. When nobody can read it, it counts as one, so its folder is left alone. */
+export const isConfiguration = (content: Uint8Array | undefined): boolean => !content || HAS_VERSION.test(textOf(content));
 
 /**
  * Whether a folder is a collection of its own (CM-545). A disk that ignores case also finds a note such as
@@ -174,10 +176,9 @@ export function isCollection(files: CollectionFiles, folder: string): boolean {
   const other = names.includes("typedmark.md") ? undefined : names.find((name) => CONFIGURATION.test(name));
   if (!other) return true;
   try {
-    return HAS_VERSION.test(textOf(files.read(at(other))));
+    return isConfiguration(files.read(at(other)));
   } catch {
-    // Nobody knows what it is, so its folder is left alone.
-    return true;
+    return isConfiguration(undefined);
   }
 }
 
