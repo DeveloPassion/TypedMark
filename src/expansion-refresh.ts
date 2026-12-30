@@ -10,17 +10,6 @@ export interface ExpansionReport {
   refreshed: Array<{ path: string; expansions: string[] }>;
   /** Expansions that this change can make stale and that have no text to compare, or none that can be written. */
   notEvaluated: Array<{ path: string; expansion: string; reason: string }>;
-  /** Links in `note_field` descriptors that reach another note after the change, or nothing. The descriptor stays as it is (RHT-106, RHT-107). */
-  retargeted: Retargeted[];
-}
-export interface Retargeted {
-  /** The note with the expansion, by its path after the change. */
-  path: string;
-  expansion: string;
-  /** The note that the link reached, by its path before the change. */
-  from: string;
-  /** The note that it reaches after the change. */
-  to: string | null;
 }
 interface RefreshInput {
   /** The expansions before the change, by the paths that the notes have there. */
@@ -42,7 +31,7 @@ interface RefreshInput {
   /** A note that the change creates: each expansion of it gets its text, also a pending one (RHT-151). */
   created?: string;
 }
-export interface Refresh extends Omit<ExpansionReport, "retargeted"> {
+export interface Refresh extends ExpansionReport {
   /** The new text of each note with a refreshed expansion. */
   files: Map<string, string>;
   /** The collection after the change. */
@@ -105,20 +94,6 @@ function reachedNote(note: unknown, path: string, model: CollectionModel): strin
   } catch {
     return undefined;
   }
-}
-
-/**
- * The `note_field` links that do not keep their note. No rule lets a writer change the descriptor
- * (TypedMarkSpecification#228), so the plan names them. `target` gives the new path of a note.
- */
-export function retargetedLinks(before: CollectionModel, after: CollectionModel, target: (path: string) => string): Retargeted[] {
-  const found = (before.expansions ?? []).flatMap(({ path, expansion, source: { kind, note } }) => {
-    const from = kind === "note_field" ? reachedNote(note, path, before) : undefined;
-    if (from === undefined) return [];
-    const to = reachedNote(note, target(path), after) ?? null;
-    return to === target(from) ? [] : [{ path: target(path), expansion, from, to }];
-  });
-  return found.sort((one, other) => (one.path < other.path ? -1 : 1));
 }
 
 /**

@@ -674,21 +674,20 @@ const reading = (note: string, text: string, mode = "auto") => {
   return `<!-- typedmark:expansion ${JSON.stringify(descriptor)} -->\n${text}\n<!-- /typedmark:expansion -->\n`;
 };
 const expanding = { extensions: { "typedmark:expansion": "0.1.0", "typedmark:expressions": "0.1.0" } };
-test("a creation names the note_field links that it takes, and refuses an ambiguous one (ER-34, ER-47)", () => {
+test("a note_field link keeps its note when a creation takes its name (ER-34, ER-49)", () => {
   const root = collection(
     { "Projects/Q.md": project("Q", { aliases: ["Nick"] }), "Dash.md": reading("[[Nick]]", "Q"), "Hand.md": reading("[[Nick]]", "Q", "manual") },
     { config: expanding },
   );
   const { edit } = create(root, "task", { title: "Nick" });
-  expect(edit!.refreshed).toEqual([{ path: "Dash.md", expansions: ["own"] }]);
-  expect(edit!.retargeted).toEqual([
-    { path: "Dash.md", expansion: "own", from: "Projects/Q.md", to: "Tasks/Nick.md" },
-    { path: "Hand.md", expansion: "own", from: "Projects/Q.md", to: "Tasks/Nick.md" },
+  expect(edit!.refreshed).toEqual([]);
+  expect(edit!.rewrites).toEqual([
+    { path: "Dash.md", links: 1 },
+    { path: "Hand.md", links: 1 },
   ]);
+  expect(edit!.files.find(({ path }) => path === "Dash.md")!.content).toBe(reading("[[Q]]", "Q"));
   const two = collection({ "Projects/Ann.md": project("Ann"), "Dash.md": reading("[[Ann]]", "Ann") }, { config: expanding });
-  const { unresolved } = refused(two, "task", { title: "Ann" });
-  expect(unresolved).toEqual([{ rule: "NL-19", message: expect.stringContaining("Dash.md: expansion own: ") }]);
-  expect(unresolved[0]!.message).toContain("Ann");
+  expect(create(two, "task", { title: "Ann" }).edit!.files.find(({ path }) => path === "Dash.md")!.content).toBe(reading("[[Projects/Ann]]", "Ann"));
 });
 
 test("a decimal above 2^53 in a default or in the template is asked for, and an integer is not (ER-28)", () => {

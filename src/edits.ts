@@ -12,7 +12,8 @@ import { markerArchived } from "./archive-markers";
 import { equalValues, holdsItself } from "./cycles";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import { changedLists, type GivenItems, type UnchangedItem } from "./list-items";
-import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expansion-refresh";
+import { expansionLinksOf, type ExpansionLink, withExpansionLink } from "./expansion-links";
+import { refreshExpansions, type ExpansionReport } from "./expansion-refresh";
 import { compareFieldValues, type FieldDefinition } from "./field-values";
 import { collectionState, refuse, withNotesOf, type CollectionState } from "./collection-state";
 import { digest } from "./digest";
@@ -27,8 +28,8 @@ import {
   resolveNoteLink,
   storedLinks,
   type ParsedNoteLink,
-} from "./note-links";
   type Resolution,
+} from "./note-links";
 import { exclusionPatterns, isExcluded, WINDOWS_NAME, WORK } from "./paths";
 import { withoutProblems, type Cause, type HeldBack, type Issue, type Tried } from "./repair-search";
 import { inNoteFolder, namePart, resolveStoragePath, storageFields, titleFallback, validateStorageDefinition } from "./storage";
@@ -662,10 +663,10 @@ function reached(link: ParsedNoteLink, source: string, model: CollectionModel, a
     return undefined;
   }
 }
+const resolved = (link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted) => reached(link, source, model, admitted)?.path;
 
 /** As `reached`, but a name in a field with `targets` reaches a note of an admitted type only (FDR-163). */
 function strictly(link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted): Reached | undefined {
-const resolved = (link: ParsedNoteLink, source: string, model: CollectionModel, admitted?: Admitted) => reached(link, source, model, admitted)?.path;
   try {
     const resolution = resolveNoteLink(link, source, model, admitted);
     return resolution.kind === "unresolved" ? undefined : resolution;
@@ -925,7 +926,7 @@ interface CollectionToChange {
   disk: NamesOnDisk;
   /** For each managed note, whether it is in its place. */
   conformed?: ReadonlyMap<string, boolean>;
-  texts: Map<string, { bytes: Uint8Array; text: string; same: boolean; links?: BodyLinks }>;
+  texts: Map<string, { bytes: Uint8Array; text: string; same: boolean; links?: BodyLinks; expansions?: ExpansionLink[] }>;
 }
 type BodyLinks = ReturnType<typeof bodyLinksOf>["links"];
 
@@ -935,6 +936,25 @@ function collectionToChange(reading: Reading, given?: CreatedNote | TypedNote): 
   const model = given?.model ?? modelOf(reading);
   return { reading, model, state: given?.state ?? withNotesOf(seen, model), disk: namesOf(reading.files), texts: new Map() };
 }
+
+/** A plan that changes nothing. */
+const emptyPlan = (state: CollectionState): EditPlan => ({
+  moves: [],
+  rewrites: [],
+  inverse: [],
+  completed: [],
+  notCompleted: [],
+  notRewritten: [],
+  refreshed: [],
+  notEvaluated: [],
+  files: [],
+  removed: [],
+  read: new Map(),
+  state,
+  carried: [],
+  leftBehind: [],
+  unresolved: [],
+});
 
 /** Plan changes of many notes as one change, without those that bring a problem. All its plans are from one reading. */
 export function planRepairs(reading: Reading, repairsOf: (model: CollectionModel) => ReadonlyMap<string, NoteRepair>) {
@@ -959,24 +979,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     set: given.values,
   };
   const earlier = created?.before ?? model;
-  const plan: EditPlan = {
-    moves: [],
-    rewrites: [],
-    inverse: [],
-    completed: [],
-    notCompleted: [],
-    notRewritten: [],
-    refreshed: [],
-    notEvaluated: [],
-    retargeted: [],
-    files: [],
-    removed: [],
-    read: new Map(),
-    state: collection.state,
-    carried: [],
-    leftBehind: [],
-    unresolved: [],
-  };
+  const plan = emptyPlan(collection.state);
   plan.before = (typed?.before ?? earlier).report.results;
   if (given.noEffect.length) plan.noEffect = given.noEffect;
   const issues: Issue[] = [];
@@ -1498,7 +1501,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (!link) return raw;
       const admitted = admittedBy(model, targets);
       // A name that its field did not read as a note before the new type stays as it is (ER-11, FDR-163).
-      const before = (origin === model ? resolved : strictly)(link, candidate.path, origin, admitted);
+      const found = (origin === model ? reached : strictly)(link, candidate.path, origin, admitted);
+      const before = found?.path;
       if (before === undefined) {
         // Such a link may not change (ER-11), so the plan names the note.
         const file = opened(link, candidate.path, origin);
@@ -1646,12 +1650,23 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const frontCauses = linkCauses.length ? causesSince(0) : undefined;
     // Body links, replaced through their exact source spans from the end.
     const body = text.slice(bodyStart(text));
-    let rewrittenBody = body;
-    for (const link of [...(file.links ??= bodyLinksOf({ stored: candidate.stored, body }).links)].reverse()) {
+    const parts = (file.links ??= bodyLinksOf({ stored: candidate.stored, body }).links).flatMap(({ source: { raw, start, end } }) => {
       // A link in a body has no field, so the new type does not matter. The re-typed note can have another name now.
-      const next = relink(link.source.raw, undefined, request.before ?? earlier);
-      if (next !== link.source.raw) rewrittenBody = rewrittenBody.slice(0, link.source.start) + next + rewrittenBody.slice(link.source.end);
+      const next = relink(raw, undefined, request.before ?? earlier);
+      return next === raw ? [] : [{ start, end, text: next }];
+    });
+    // The link in the start marker of an expansion follows too (ER-49).
+    for (const expansion of (file.expansions ??= expansionLinksOf({ stored: candidate.stored, body }))) {
+      const { raw, start, marker } = expansion;
+      const next = relink(raw, undefined, request.before ?? earlier);
+      if (next === raw) continue;
+      const changed = withExpansionLink(expansion, next);
+      if (changed === undefined) unresolved("ER-14", `${candidate.path}: ${raw} in an expansion must change to ${next}, and the marker would not say the same`);
+      else parts.push({ start, end: start + marker.length, text: changed });
     }
+    const rewrittenBody = parts
+      .sort((one, other) => other.start - one.start)
+      .reduce((all, { start, end, text: next }) => all.slice(0, start) + next + all.slice(end), body);
     let content = text;
     if (Object.keys(changes).length) {
       const order = Object.keys(note && candidate.path === request.path ? note.fields : (managedNote?.fields ?? {}));
@@ -1836,18 +1851,17 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
 }
 
 /**
- * Bring the expansions that the plan makes stale up to date, as a part of the plan (ER-47), and name the links that
- * reach another note. A collection without an expansion that can change is not read again.
+ * Bring the expansions that the plan makes stale up to date, as a part of the plan (ER-47).
+ * A collection without an expansion that can change is not read again.
  */
 function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, reading: Reading): void {
   // A re-typed note is in the model already, so its change is no file of the plan.
   const changed = request.before && !request.typed ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
   const { created } = request;
-  const follows = model.expansions?.some(({ mode, path, source }) => mode === "auto" || source.kind === "note_field" || (created && path === request.path));
+  const follows = model.expansions?.some(({ mode, path }) => mode === "auto" || (created && path === request.path));
   if (!(plan.files.length || plan.carried.length || changed.length) || !follows) return;
   const disk = namesOf(reading.files);
   const origins = new Map(plan.moves.map(({ from, to }) => [to, from]));
-  const targets = new Map(plan.moves.map(({ from, to }) => [from, to]));
   const before = request.before ?? created?.before ?? model;
   const planned = new Map(plan.files.map((file) => [file.path, file]));
   const { files, after, refreshed, notEvaluated, unfilled } = refreshExpansions({
@@ -1876,7 +1890,6 @@ function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, r
       plan.read.set(path, read!);
     }
   }
-  const retargeted = retargetedLinks(before, after, (path) => targets.get(path) ?? path);
-  Object.assign(plan, { refreshed, notEvaluated, retargeted, after: after.report.results });
+  Object.assign(plan, { refreshed, notEvaluated, after: after.report.results });
   for (const { expansion, rule, message: text } of unfilled) plan.unresolved.push({ rule, message: `${request.path}: expansion ${expansion}: ${text}` });
 }

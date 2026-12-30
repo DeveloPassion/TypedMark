@@ -7,6 +7,7 @@ import { applyEdit, applyRetype } from "../src/folder-writes";
 import { validateCollection, readingOf } from "../src/folder";
 import { planEdit, type EditRequest } from "../src/edits";
 import type { CollectionModel, ExpansionState } from "../src/collection-model";
+import { expansionLinksOf, withExpansionLink } from "../src/expansion-links";
 import { refreshExpansions, withRegion } from "../src/expansion-refresh";
 import { planRetype } from "../src/retype";
 
@@ -391,7 +392,7 @@ test("a text that doubles in each round is given up before it is large", () => {
   expect(planned.notEvaluated[0]!.reason).toStartWith("its text changes what its own source reads, and grows to ");
 });
 
-test("a note_field link that reaches another note after the change is named, and stays as it is (RHT-107)", () => {
+test("a note_field link keeps its note, in each mode (ER-49)", () => {
   const named = (link: string) => ({ kind: "note_field", note: link, field: "summary" });
   const root = collection({
     "Q.md": [note("Q", { summary: "q", aliases: ["Nick"] })],
@@ -400,16 +401,43 @@ test("a note_field link that reaches another note after the change is named, and
   });
   writeFileSync(join(root, "Alias.md"), region(named("[[Nick]]"), "q"));
   writeFileSync(join(root, "Names.md"), region(named("[[S]]"), "s"));
-  expect(results(root)).toEqual([]);
-  // The rename gives Nick to R, and leaves [[S]] with nothing.
+  writeFileSync(join(root, "Hand.md"), region(named("[[S|the s]]"), "s", { mode: "manual" }));
+  // In a code block it is an example, and a link that reaches nothing stays (ER-11).
+  const example = `\`\`\`\n${region(named("[[S]]"), "s")}\`\`\`\n${region(named("[[None]]"), "", { mode: "manual" })}`;
+  writeFileSync(join(root, "Example.md"), example);
+  // The rename takes Nick, so the link by this alias gets the name of its note.
   const planned = edit(root, { path: "R.md", set: { title: "Nick" } });
-  expect(planned.retargeted).toEqual([{ path: "Alias.md", expansion: "own", from: "Q.md", to: "Nick.md" }]);
+  expect(planned.rewrites).toEqual([{ path: "Alias.md", links: 1 }]);
+  expect(planned.refreshed).toEqual([]);
+  expect(read(root, "Alias.md")).toBe(region(named("[[Q]]"), "q"));
   const gone = edit(root, { path: "S.md", renameTo: "T.md" });
-  expect(gone.retargeted).toEqual([{ path: "Names.md", expansion: "own", from: "S.md", to: null }]);
-  expect(read(root, "Names.md")).toContain('"note":"[[S]]"');
-  // The note itself can move, and its link goes with it.
-  expect(plan(root, { path: "Q.md", set: { summary: "z" } }).retargeted).toEqual([]);
-  const typed = planRetype(readingOf(root, schemaDirectory), "Q.md", "task");
-  expect(typed.unresolved).toEqual([]);
-  expect(typed.retargeted).toEqual([]);
+  expect(gone.rewrites).toEqual([
+    { path: "Hand.md", links: 1 },
+    { path: "Names.md", links: 1 },
+  ]);
+  expect(read(root, "Names.md")).toBe(region(named("[[T]]"), "s"));
+  expect(read(root, "Hand.md")).toBe(region(named("[[T|the s]]"), "s", { mode: "manual" }));
+  expect(read(root, "Example.md")).toBe(example);
+});
+
+test("only the target changes in a start marker, and a comment cannot end in it (ER-49, RHT-175)", () => {
+  const marker = (link: string, id = "own") =>
+    `  <!-- typedmark:expansion { "render": {"item": "\${value}"}, "mode":"auto",  "id":"${id}","source": {"field":"summary", "note" : "${link}","kind":"note_field"}, "state":"materialized" } -->`;
+  const texts = (link: string) => `Text.\r\n${marker(link)}\r\nq\r\n<!-- /typedmark:expansion -->\r\n`;
+  for (const [title, before, after] of [
+    ["R", "[[Q|a \\u002d- \\ud83d\\ude00 \\/ b]]", "[[R|a \\u002d- \\ud83d\\ude00 \\/ b]]"],
+    ["Q--R", "[[Q]]", "[[Q-\\u002dR]]"],
+    ["R-", "[[Q\\u002d]]", undefined],
+    ["\u{1f601}", "[[Q]]", "[[\u{1f601}]]"],
+    ["Q -", "[[\\u0051|-]]", "[[\\u0051 -|-]]"],
+  ] as const) {
+    const root = collection({ "Q.md": [note("Q", { summary: "q" })] });
+    writeFileSync(join(root, "Dash.md"), texts(before));
+    expect(edit(root, { path: "Q.md", set: { title } }).unresolved).toEqual([]);
+    expect(read(root, "Dash.md")).toBe(texts(after ?? before));
+    expect(results(root)).toEqual(after ? [] : ["invalid_expansion:Dash.md"]);
+  }
+  // Another value with the same text is not the link.
+  const same = (link: string) => `${marker(link, "q")}\nq\n<!-- /typedmark:expansion -->\n`.replace('"mode"', '"note":"q", "mode"');
+  expect(withExpansionLink(expansionLinksOf({ stored: {}, body: same("q") })[0]!, "r")).toBe(same("r").split("\n")[0]!);
 });

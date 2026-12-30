@@ -253,8 +253,8 @@ async function main(): Promise<void> {
     const write = has("--write") && !plan.unresolved.length;
     if (write) applyCreate(resolve(target), plan);
     const { edit, findings, unresolved, ...summary } = plan;
-    const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind } = edit ?? {};
-    const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind };
+    const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, carried, leftBehind } = edit ?? {};
+    const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, carried, leftBehind };
     console.log(json({ ...summary, ...changes, findings, unresolved, written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "edit" || command === "rename") {

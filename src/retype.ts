@@ -94,7 +94,6 @@ export interface RetypePlan {
   refreshed: EditPlan["refreshed"];
   notEvaluated: EditPlan["notEvaluated"];
   /** Links of `note_field` expansions that do not keep their note. */
-  retargeted: EditPlan["retargeted"];
   /** Links added and removed on the other side of inverse fields, when the note gets its first type or keeps its type. */
   inverse: EditPlan["inverse"];
   /** Other files that go along with the folder of a note (ER-16). */
@@ -140,7 +139,6 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
     notRewritten: [],
     refreshed: [],
     notEvaluated: [],
-    retargeted: [],
     inverse: [],
     leftBehind: [],
     carriedFiles: [],
@@ -438,8 +436,8 @@ function planWrite(
   // The planner saw the converted note; the collection still has the note as it was.
   edit.read.set(plan.path, before.documents.find(({ path }) => path === plan.path)!.digest!);
   edit.state = state;
-  const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, notCompleted, carried: carriedFiles } = edit;
-  Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, notCompleted, carriedFiles });
+  const { moves, rewrites, notRewritten, refreshed, notEvaluated, leftBehind, notCompleted, carried: carriedFiles } = edit;
+  Object.assign(plan, { edit, moves, rewrites, notRewritten, refreshed, notEvaluated, leftBehind, notCompleted, carriedFiles });
   const type = after.notes.find(({ path }) => path === plan.targetPath)?.noteType;
   // Without this look, a note could lose its type when the mappings of the collection do not read `note_type`.
   if (type !== plan.to && !after.associationIssue) unresolved(type ? "CM-73" : "CM-72", mappingMessage(plan.targetPath, plan.to, type));

@@ -169,8 +169,8 @@ export function planOwnType(reading: Reading, { before, state }: Known, plan: Re
       if (!storesType) continue;
       return refuse({ rule: "CM-76", message: `${path} would not keep the type ${to} at ${plan.targetPath}` });
     }
-    const { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, inverse } = edit;
-    Object.assign(plan, { moves, rewrites, notRewritten, refreshed, notEvaluated, retargeted, leftBehind, inverse, carriedFiles: edit.carried });
+    const { moves, rewrites, notRewritten, refreshed, notEvaluated, leftBehind, inverse } = edit;
+    Object.assign(plan, { moves, rewrites, notRewritten, refreshed, notEvaluated, leftBehind, inverse, carriedFiles: edit.carried });
     const completed = edit.completed.find((entry) => entry.path === plan.targetPath)?.fields ?? [];
     plan.completed = [...new Set([...completed, ...Object.keys(fixed)])].sort();
     plan.notCompleted = edit.notCompleted;

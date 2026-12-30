@@ -229,7 +229,7 @@ const CHANGES = `interface Changes {
   inverse: Array<{ path: string; field: string; added: string[]; removed: string[] }>; // links on the other side
   completed: Array<{ path: string; fields: string[] }>; notCompleted: Array<{ path: string; fields: string[] }>;
   notRewritten: string[];
-  refreshed: unknown[]; notEvaluated: unknown[]; retargeted: unknown[];                // expansions
+  refreshed: unknown[]; notEvaluated: unknown[];                // expansions
   carried: Array<{ from: string; to: string }>; leftBehind: string[];
 }
 ${PLAN}`;
@@ -504,8 +504,8 @@ return { path: plan.path, needs: plan.needs, unresolved: plan.unresolved, plan: 
       const { collectionRoot } = session.collection;
       const plan = planCreate(session.reading(), { noteType: type, values, name });
       const { edit, findings, unresolved, ...summary } = plan;
-      const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind } = edit ?? {};
-      const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, retargeted, carried, leftBehind };
+      const { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, carried, leftBehind } = edit ?? {};
+      const changes = { moves, rewrites, inverse, completed, notCompleted, notRewritten, refreshed, notEvaluated, carried, leftBehind };
       const answer = { ...summary, ...changes, findings, unresolved };
       return session.planned("create", answer, { path: plan.path!, edit, write: () => applyCreate(collectionRoot, plan) });
     },
@@ -577,7 +577,7 @@ interface RetypePlan extends Plan {
   path: string; targetPath: string; from: string; to: string;
   carried: string[]; preservedFields: string[]; preservedSections: string[]; restoredFields: string[]; restoredSections: string[];
   addedTags: string[]; addedHeadings: string[]; undeclared: string[]; carriedFiles: Changes["carried"]; leftBehind: string[]; inverse: Changes["inverse"]; notCompleted: Changes["notCompleted"]; completed: string[]; notRewritten: string[];
-  moves: Changes["moves"]; rewrites: Changes["rewrites"]; refreshed: unknown[]; notEvaluated: unknown[]; retargeted: unknown[];
+  moves: Changes["moves"]; rewrites: Changes["rewrites"]; refreshed: unknown[]; notEvaluated: unknown[];
   affected: Array<{ path: string; severity: string; stops: boolean; rule: string; field?: string; message: string }>; // what gets worse on other notes
 }`,
     example: `${SAMPLE}const plan = typedmark.retype("Tasks/Call Ana.md", "project");

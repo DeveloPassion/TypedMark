@@ -48,6 +48,16 @@ function codeLines(tokens: Token[], start: number, excluded: Set<number>): void 
   }
 }
 
+/** Where a line of a text begins, counted from 0. */
+export function lineStart(text: string, line: number): number {
+  let start = 0;
+  for (const { 0: end, index } of text.matchAll(/\r\n|\r|\n/gu)) {
+    if (line-- <= 0) break;
+    start = index + end.length;
+  }
+  return start;
+}
+
 /** Shared source-line extraction; descriptor semantics remain with each contract. */
 export function parseBodyRegions(body: string, kind: Kind) {
   // Most bodies have no marker, and then the blocks do not matter.
