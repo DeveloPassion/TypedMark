@@ -65,7 +65,7 @@ test("an item changes at each place that a list has, and nothing else in the bod
   for (const [body, line, after] of [
     ["> 1. [ ] a [ ] b  \n", 5, "> 1. [x] a [ ] b  \n"],
     ["Text [ ]\r\n\r\n  *\t[ ]\r\n  + [ ] two\r\n", 7, "Text [ ]\r\n\r\n  *\t[x]\r\n  + [ ] two\r\n"],
-    ["- a\n  2) [ ] two\n- [ ] three\n", 6, "- a\n  2) [x] two\n- [ ] three\n"],
+    ["- a\n  1) [ ] two\n- [ ] three\n", 6, "- a\n  1) [x] two\n- [ ] three\n"],
     ["- [\u{1f7e1}] one\n", 5, "- [\u{1f7e1}] one\n"],
   ] as const) {
     const root = collection({ [DAY]: day(body) });
@@ -171,3 +171,20 @@ test("the command shows the plan, and writes it with --write", () => {
   const now = digest(readFileSync(join(root, DAY)));
   expect(run("--line", "5", "--digest", now, "--checked", "true", "--write")).toMatchObject({ status: 0, answer: { unresolved: [], written: false } });
 }, 60_000);
+
+test("a note without a type, or with frontmatter that nobody can read, changes in its body only", () => {
+  const bare = "- [ ] one\r\n";
+  const broken = "---\nnote_type: [day\nupdated_at: 2026-01-01T00:00:00Z\n---\n- [ ] one\n";
+  const root = collection({ "Free.md": bare, "Broken.md": broken, "Page.md": "---\nupdated_at: 2026-01-01T00:00:00Z\n---\n[[Free]]\n- [ ] one\n" });
+  for (const [path, line] of [
+    ["Free.md", 1],
+    ["Broken.md", 5],
+    ["Page.md", 5],
+  ] as const) {
+    const before = read(root, path);
+    const plan = planned(root, { path, line });
+    expect([path, plan.unresolved]).toEqual([path, []]);
+    applyEdit(root, plan);
+    expect(read(root, path)).toBe(before.replace("[ ]", "[x]"));
+  }
+});
