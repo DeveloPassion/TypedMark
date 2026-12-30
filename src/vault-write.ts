@@ -948,7 +948,7 @@ export async function examine(files: VaultFiles, windows: boolean, id?: string, 
 
   let last = Math.max(
     known?.begun ?? -1,
-    steps.findLastIndex((_, step) => has(step, "start") || isBack(step)),
+    steps.findLastIndex((_, step) => isBack(step) || ["start", "undo", "gone", "away"].some((kind) => has(step, kind))),
   );
   // A power loss or a sync tool can lose a mark. A step that did something although it has none goes back too.
   const isLost = async (step: number) => {

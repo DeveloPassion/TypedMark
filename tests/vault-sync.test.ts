@@ -589,15 +589,18 @@ test("only the note of the stop can be half-written", async () => {
 });
 
 test("a new note that somebody saves while it is taken back is not deleted", async () => {
-  const vault = await stopped("move", `${WORK}/journal.json`);
-  vault.before = (_, name, path) => void (name === "move" && path === "z.md" && vault.put("z.md", PERSON));
-  const recover = async () => new VaultWriter(vault, DEVICE).recover((await new VaultWriter(vault, DEVICE).look())!.recovery!, copying(copies));
-  const copies = {};
-  expect(await recover()).toMatchObject({ kind: "refused", reason: { message: "z.md changed during the recovery; start it again" } });
-  vault.before = undefined;
-  expect(await recover()).toMatchObject({ kind: "recovered", recovery: { edited: [{ path: "z.md" }] } });
-  expect(copies).toEqual({ "z.md": PERSON });
-  expect(vault.files()).toEqual(BEFORE);
+  for (const isLost of [false, true]) {
+    const vault = await stopped("move", `${WORK}/journal.json`);
+    vault.before = (_, name, path) => void (name === "move" && path === "z.md" && vault.put("z.md", PERSON));
+    const copies = {};
+    const recover = async () => new VaultWriter(vault, DEVICE).recover((await new VaultWriter(vault, DEVICE).look())!.recovery!, copying(copies));
+    expect(await recover()).toMatchObject({ kind: "refused", reason: { message: "z.md changed during the recovery; start it again" } });
+    vault.before = undefined;
+    if (isLost) vault.drop(work(vault, "5.start"));
+    expect(await recover()).toMatchObject({ kind: "recovered", recovery: { edited: [{ path: "z.md" }] } });
+    expect(copies).toEqual({ "z.md": PERSON });
+    expect(vault.files()).toEqual(BEFORE);
+  }
 });
 
 test("a rename that completes the write after the way back began does not count", async () => {
