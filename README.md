@@ -287,7 +287,8 @@ to the collection, in the preview too. They do not stop the write.
 `edit`, `rename`, and `retype` also store the derived fields and refresh `updated_at`, also of a note that moves with another one. They stop
 before a change of an `immutable` value, and the plan names the canvases and bases that still
 have the old place of a note. Before line `0.5`, the format does not resolve a link such as `[[Name.md]]`, so the plan also names a note
-with such a link when it opens another file after the change. See the
+with such a link when it opens another file after the change. The same holds, in each line, for a link in `render.item` of an expansion, and in a
+marker that is none because it is in a list item or a quote. See the
 [completed-values decision](docs/decisions/074-values-that-a-write-completes.md).
 `edit`, `rename`, and `retype` also refresh each `auto` expansion that the change makes stale. The
 plan names it in `refreshed`, and in `notEvaluated` when it has no new text. The link of a `note_field` expansion follows its note like each other

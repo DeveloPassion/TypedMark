@@ -12,7 +12,7 @@ import { markerArchived } from "./archive-markers";
 import { equalValues, holdsItself } from "./cycles";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
 import { changedLists, type GivenItems, type UnchangedItem } from "./list-items";
-import { expansionLinksOf, type ExpansionLink, withExpansionLink } from "./expansion-links";
+import { expansionLinksOf, keptExpansionLinksOf, type ExpansionLink, withExpansionLink } from "./expansion-links";
 import { refreshExpansions, type ExpansionReport } from "./expansion-refresh";
 import { compareFieldValues, type FieldDefinition } from "./field-values";
 import { collectionState, refuse, withNotesOf, type CollectionState } from "./collection-state";
@@ -500,7 +500,10 @@ export interface EditPlan extends ExpansionReport {
   completed: Array<{ path: string; fields: string[] }>;
   /** Times that stay old, because the text shows them behind an alias or in a block, per written note. */
   notCompleted: Array<{ path: string; fields: string[] }>;
-  /** Canvases and bases that still name the old place of a file that moves, and notes with a link such as `[[Name.md]]` that opens another file, or none, after the change. */
+  /**
+   * Canvases and bases that still name the old place of a file that moves, and notes with a link that stays and opens another
+   * file, or none, after the change: one such as `[[Name.md]]`, or one in a marker of an expansion that no writer changes (ER-49).
+   */
   notRewritten: string[];
   files: Array<{ path: string; content: string }>;
   removed: string[];
@@ -1523,10 +1526,13 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       // A name that its field did not read as a note before the new type stays as it is (ER-11, FDR-163).
       const found = (origin === model ? reached : strictly)(link, candidate.path, origin, admitted);
       const before = found?.path;
+    const opensAnother = (link: ParsedNoteLink, origin: CollectionModel): boolean => {
+      const file = opened(link, candidate.path, origin);
+      return file !== undefined && opened(link, mapped(candidate.path), after) !== mapped(file);
+    };
       if (before === undefined) {
         // Such a link may not change (ER-11), so the plan names the note.
-        const file = opened(link, candidate.path, origin);
-        if (file !== undefined && opened(link, mapped(candidate.path), after) !== mapped(file)) misled = true;
+        misled ||= opensAnother(link, origin);
         return raw;
       }
       if (loses(link, before, targets)) return raw;
@@ -1691,6 +1697,11 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     let content = text;
     if (Object.keys(changes).length) {
       const order = Object.keys(note && candidate.path === request.path ? note.fields : (managedNote?.fields ?? {}));
+    // Other links in a marker stay as they are, so the plan names the note when one of them opens another file.
+    for (const raw of keptExpansionLinksOf({ stored: candidate.stored, body })) {
+      const link = parseNoteLink(raw);
+      if (link) misled ||= opensAnother(link, request.before ?? earlier);
+    }
       try {
         content = editFrontmatter(text, changes, order, followed);
       } catch (error) {

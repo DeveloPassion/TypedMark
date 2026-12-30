@@ -178,3 +178,35 @@ test("a link by a name that ends in .md becomes a path when another note gets th
     expect(readFileSync(join(root, "Free.md"), "utf8")).toBe("[[Memos/AGENTS.md.md]]\n");
   }
 });
+
+test("a plan names a note with a link of an expansion that stays and opens another file (RHT-97, ER-49)", () => {
+  const start = (id: string, render = "${value}", source = '{"kind":"note_field","note":"[[Hub]]","field":"title"}') =>
+    `<!-- typedmark:expansion {"id":"${id}","mode":"manual","state":"materialized","source":${source},"render":{"item":"${render}"}} -->`;
+  const end = "<!-- /typedmark:expansion -->";
+  const self = '{"kind":"self_field","field":"title"}';
+  for (const version of ["0.4.0", "0.5.0"]) {
+    const stays = {
+      "List.md": `- ${start("a")}\n  Hub\n  ${end}\n`,
+      "Quote.md": `> ${start("a")}\n> Hub\n> ${end}\n`,
+      "Text.md": `${start("a", "[[Hub]] ${value}", self)}\nx\n${end}\n`,
+      "Hyphens.md": `${start("a").replace("[[Hub]]", "[[Hub|a -- b]]")}\nHub\n${end}\n`,
+    };
+    const root = collection(
+      {
+        "Memos/Hub.md": memo("Hub"),
+        ...stays,
+        // The first follows, the second is an example, and the others do not have the link.
+        "Marker.md": `${start("a")}\nHub\n${end}\n`,
+        "Code.md": `\`\`\`\n${start("a")}\n\`\`\`\n\n    ${start("b")}\n`,
+        "Else.md": `> ${start("a").replace("Hub", "Nobody")}\n\n${start("b", "${value}", self)}\nx\n${end}\n`,
+      },
+      version,
+    );
+    const changed = plan(root, { path: "Memos/Hub.md", set: { title: "New" } });
+    expect(changed.notRewritten).toEqual(Object.keys(stays).sort());
+    applyEdit(root, changed);
+    for (const [path, text] of Object.entries(stays)) expect(readFileSync(join(root, path), "utf8")).toBe(text);
+    expect(readFileSync(join(root, "Marker.md"), "utf8")).toContain('"note":"[[New]]"');
+    expect(plan(root, { path: "Memos/New.md", set: { up: "x" } }).notRewritten).toEqual([]);
+  }
+});
