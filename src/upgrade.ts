@@ -11,8 +11,11 @@ import { EditError, type EditIssue, locate } from "./edits";
 import { messageOf } from "./errors";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
 import { collectionState, refuseChanged, type CollectionState } from "./collection-state";
+import type { CollectionModel } from "./collection-model";
+import { expansionLinksOf } from "./expansion-links";
 import { digest, interruption, writeFiles } from "./journal";
 import { formatPaths } from "./names-on-disk";
+import { admittedBy, bodyLinksOf, NoteLinkError, type ParsedNoteLink, parseNoteLink, resolveNoteLink, storedLinks } from "./note-links";
 import { compareUnicodeCodePoints } from "./order";
 import { readStableCollection } from "./snapshot";
 import { isImplementedLine, isImplementedVersion, LATEST_VERSION, specificationLine } from "./specification-lines";
@@ -26,11 +29,27 @@ export interface UpgradePlan {
   to: string;
   /** Each file to write by its name on the disk, or `typedmark.md`, with the number of versions that change in it. */
   files: Array<{ path: string; versions: number; content: Buffer; before: string }>;
+  /** The links that reach another file after the upgrade, because a line can read a name in another way (NL-18). No link is rewritten. */
+  links: RedirectedLink[];
   /** The findings that the collection does not have before the upgrade. An error stops it. */
   findings: ValidationResult[];
   /** The collection as the plan read it; absent when an earlier write was interrupted. */
   state: CollectionState | undefined;
   unresolved: EditIssue[];
+}
+
+export interface RedirectedLink {
+  /** The note that holds the link. */
+  path: string;
+  link: string;
+  /** The field that stores it, or the expansion whose start marker has it. */
+  field?: string;
+  expansion?: string;
+  /** The file that it reaches before the upgrade and after it; null for none. */
+  before: string | null;
+  after: string | null;
+  /** Why it reaches none after the upgrade, when it can mean several files. */
+  problem?: string;
 }
 
 /** The folders of the metadata directory whose files are governed artifacts, with the place of an embedded query. */
@@ -155,13 +174,67 @@ function markdownFiles(root: string, folder = ""): string[] {
   );
 }
 
+type Place = Pick<RedirectedLink, "path" | "link" | "field" | "expansion">;
+/** Every link of the notes with what it reaches, in an order that the versions do not change. */
+function reachedLinks(model: CollectionModel): Array<Place & { file: string | null; problem?: string }> {
+  const managed = new Map(model.notes.map((note) => [note.path, note]));
+  return model.documents.flatMap((document) => {
+    const { path, body } = document;
+    const reach = (link: ParsedNoteLink, place: Pick<Place, "field" | "expansion">, targets?: string[]) => ({
+      path,
+      link: link.raw,
+      ...place,
+      ...reachedBy(model, path, link, targets),
+    });
+    const fields = storedLinks(document.stored, managed.get(path)?.fields).map(({ link, field, targets }) => reach(link, { field }, targets));
+    const markers = (body.includes("typedmark:expansion") ? expansionLinksOf(document) : []).flatMap(({ raw, descriptor }) => {
+      const link = parseNoteLink(raw);
+      return link ? [reach(link, { expansion: String((descriptor as { id?: unknown }).id) })] : [];
+    });
+    return [...fields, ...markers, ...(body.includes("[") ? bodyLinksOf(document).links.map((link) => reach(link, {})) : [])];
+  });
+}
+function reachedBy(model: CollectionModel, source: string, link: ParsedNoteLink, targets?: string[]): { file: string | null; problem?: string } {
+  if (!link.target) return { file: null };
+  try {
+    const found = resolveNoteLink(link, source, model, admittedBy(model, targets));
+    return { file: found.kind === "unresolved" ? null : found.path };
+  } catch (error) {
+    if (!(error instanceof NoteLinkError)) throw error;
+    return { file: null, problem: error.message };
+  }
+}
+function redirected(before: CollectionModel, after: CollectionModel): RedirectedLink[] {
+  const next = reachedLinks(after);
+  const links = reachedLinks(before).flatMap(({ file, problem: known, ...place }, index) => {
+    const { file: now, problem } = next[index]!;
+    if (file === now && known === problem) return [];
+    return [{ ...place, before: file, after: now, ...(problem === undefined ? {} : { problem }) }];
+  });
+  // A note often has one link several times.
+  return [...new Map(links.map((link) => [JSON.stringify(link), link])).values()];
+}
+
+/** What a person does about an expansion that would show another note: the path of the note that it shows now means the same in each line. */
+function adviceFor({ path, link, before: file, after: now }: RedirectedLink, before: CollectionModel, after: CollectionModel): string {
+  const says = `. Its link ${link} reaches ${now ?? "no single note"} after the upgrade`;
+  if (file === null) return says;
+  const stem = `${file.includes("/") ? "" : "/"}${file.replace(/\.md$/u, "")}`;
+  const same = [`[[${stem}]]`, `[[${stem}.md]]`].find((raw) => {
+    const parsed = parseNoteLink(raw);
+    return parsed && [before, after].every((model) => reachedBy(model, path, parsed).file === file);
+  });
+  // A start marker has no two hyphens beside each other (RHT-175).
+  return same ? `${says}. To keep ${file}, write ${same.replaceAll("--", "-\\u002d")} in its start marker, and upgrade then` : `${says}, and ${file} before it`;
+}
+
 /**
  * Plan the move of a collection or a system from an earlier line to the newest one. No
  * artifact changes its shape between them, so only the version values change, and every other
  * byte stays. Nothing is written here.
  */
 export function planUpgrade(collectionRoot: string, schemaDirectory: string): UpgradePlan {
-  const plan: UpgradePlan = { to: LATEST_VERSION, files: [], findings: [], state: undefined, unresolved: [] };
+  const plan: UpgradePlan = { to: LATEST_VERSION, files: [], links: [], findings: [], state: undefined, unresolved: [] };
   const unresolved = (rule: string, text: string) => plan.unresolved.push({ rule, message: text });
   const interrupted = interruption(collectionRoot);
   if (interrupted) {
@@ -204,10 +277,16 @@ export function planUpgrade(collectionRoot: string, schemaDirectory: string): Up
       }
     }
     if (!plan.files.length || plan.unresolved.length) return plan;
-    const before = model().report;
+    const before = model();
     for (const { path, content } of plan.files) writeFileSync(join(snapshot, path), content);
-    plan.findings = addedFindings(before.results, model().report.results, []);
-    for (const { path, rule_id, message: text, severity } of plan.findings) if (severity === "error") unresolved(rule_id, `${path}: ${text}`);
+    const after = model();
+    plan.links = redirected(before, after);
+    plan.findings = addedFindings(before.report.results, after.report.results, []);
+    for (const { path, rule_id, message: text, severity, expansion } of plan.findings) {
+      if (severity !== "error") continue;
+      const link = expansion === undefined ? undefined : plan.links.find((link) => link.path === path && link.expansion === expansion);
+      unresolved(rule_id, `${path}: ${text}${link ? adviceFor(link, before, after) : ""}`);
+    }
     return plan;
   });
 }

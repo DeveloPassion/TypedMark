@@ -301,4 +301,38 @@ test("an upgrade to line 0.5 lists what another reading of [[Name.md]] changes (
     ["Text.md", "expansion_drift", "error"],
     ["Two.md", "invalid_note_link", "error"],
   ]);
+  const drift = "Its link [[Hub.md]] reaches Hub.md after the upgrade. To keep One.md, write [[/One]] in its start marker, and upgrade then";
+  expect(planned.unresolved.map(({ rule, message }) => [rule, message.includes(drift)])).toEqual([
+    ["RHT-164", true],
+    ["NL-19", false],
+  ]);
+  write(root, "Text.md", own.replace("[[Hub.md]]", "[[/One]]"));
+  expect(plan(root).unresolved.map(({ rule }) => rule)).toEqual(["NL-19"]);
+});
+
+test("an upgrade lists each link that reaches another file after it (NL-18)", () => {
+  const raised = (text: string) => text.replaceAll("specification_version: 0.1.0", "specification_version: 0.4.0");
+  const note = (title: string, more = "") => `---\nnote_type: note\ntitle: ${title}\n${more}---\n`;
+  const root = collection({
+    "typedmark.md": raised(configuration),
+    ".typedmark/schemas/note.md": raised(schema("note", "frontmatter: {up: {type: link, format: note_link, nullable: true}}\n")),
+    "Hub.md": note("Hub"),
+    "Other.md": note("Other", "aliases: [Hub.md]\n"),
+    "a/B.md": "",
+    "c/B.md": "",
+    "Alias.md": `${note("Alias", 'up: "[[Hub.md]]"\n')}[[Hub.md]] [[Hub.md]] [[Hub]] [[Hub.md|x]] \`[[Hub.md]]\` [[#Part]]\n`,
+    "Free.md": "[[B.md]] [[Alias.md]] [[Nobody.md]] [[a/B.md]]\n",
+  });
+  const planned = plan(root);
+  expect(planned.unresolved).toEqual([]);
+  const hub = { path: "Alias.md", before: "Other.md", after: "Hub.md" };
+  expect(planned.links).toEqual([
+    { ...hub, link: "[[Hub.md]]", field: "up" },
+    { ...hub, link: "[[Hub.md]]" },
+    { ...hub, link: "[[Hub.md|x]]" },
+    { path: "Free.md", link: "[[B.md]]", before: null, after: null, problem: expect.stringContaining("Ambiguous") },
+    { path: "Free.md", link: "[[Alias.md]]", before: null, after: "Alias.md" },
+  ]);
+  const { stdout } = Bun.spawnSync([process.execPath, cli, "upgrade", root, "--schemas", schemaDirectory]);
+  expect(JSON.parse(stdout.toString()).links).toHaveLength(5);
 });

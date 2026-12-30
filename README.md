@@ -383,7 +383,8 @@ The tooling implements five specification lines: `0.1` up to `0.1.2`, `0.2` up t
 `0.2.0`, `0.3` up to `0.3.0`, which has the rules of `0.2`, `0.4` up to `0.4.0`, and `0.5` up to `0.5.0`. A collection can hold
 artifacts of several lines, and the version of each artifact decides which rules apply to
 it. `upgrade` raises the versions of a collection or a system to `0.5.0`, changes nothing
-else, and stops when the collection would get a new error. Use the JSON Schemas of
+else, and stops when the collection would get a new error. `links` in its plan has each link that reaches another file after the upgrade, such as
+`[[Name.md]]` when one note has this alias and another one this file name. Use the JSON Schemas of
 edition `0.5.0` for every line. See the [line 0.2 decision](docs/decisions/071-line-0.2.md)
 and the [translations decision](docs/decisions/073-translations.md).
 A type of line `0.4` can file its notes under `{title:safe}`, which gives `Dune: Part Two`
