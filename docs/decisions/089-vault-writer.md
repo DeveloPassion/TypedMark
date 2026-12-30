@@ -10,6 +10,9 @@ Status: 2026-12-30. Step 5 of the [plugin decision](086-obsidian-plugin.md), for
 - **It asks nine things of the files** (`VaultFiles`): `list`, `read`, `stat`, `create`, `replace`, `move`, `remove`, `removeFolder`, and `makeFolder`. The comments there say what each one must guarantee. Everything that goes in and out is data, so the writer
   can run in the worker, and the page answers with Obsidian.
 - **A call that finds a place taken or another text says `false`, and an error means that nobody knows.** `create`, `replace`, and `move` say `false` only when nothing changed. After an error, the writer looks at the files itself.
+- **Calls run at the same time only where nothing can change** (2026-12-30): the comparison before the first step, the texts for the work folder, and the last look, eight at a time. The mark, the look at the lock, and the change of each step stay alone and in order.
+  After an error, no new call starts, and the way back waits for the ones that run.
+- **The caller hears how far it is.** `progress` in the options gets the steps that are done and all of them, first with none done, in a write and in a recovery. An error in it, or a promise that ends with one, changes nothing. The way back of a write that failed says nothing, and `look` neither.
 - **A change becomes numbered steps, each with one file and one change:** a move, a new text, or a new note. The order is folders that change their case, notes that go, moves, texts, and new notes. The target of a move is free then. A circle and another
   case take a free name beside the target, such as `typedmark-move-7.md`.
 - **The work folder has a file for each fact.** `7.<token>.old` and `7.<token>.new` are the texts of step 7. The empty file `7.<token>.start` says that it began, and `7.<token>.back` that it is as if it never began. An empty file has no half.
@@ -83,6 +86,21 @@ Calls for a collection of 500 notes in 20 folders, with 10 types:
 
 The comparison takes 543 of them: one for each note and each folder. With `seen`, most of these ask for the time and the size, and do not read. A text takes nine calls, a move four more, and a new note seven. One of them is the look at the lock.
 
+The calls for one note with a new text, with its comparison:
+
+| When | Calls | At the same time |
+| --- | --- | --- |
+| Comparison | `read` of the note | yes |
+| Before the first step | `create` of the old text and of the new one | yes |
+| Its step | `create` of the mark, `read` of the lock, `replace` | no |
+| Last look | `read` of the note | yes |
+| To give the lock back | `remove` of the old text, of the new one, and of the mark | no |
+
+The three of a step stay alone. The mark has to be there before the change, and the look at the lock directly before it. The three `remove` stay alone too. With eight at a time, a look of another window
+came between them two times and said that the folder changes at this moment, and a test forbids that.
+
+On a disk of Windows with `fs/promises`, a new text for 503 notes took 2.0 s and not 2.6 s, the middle of nine runs each. The time before the first step went from 1.1 s to 0.6 s. Obsidian adds its own time to each call, and nobody measured there yet.
+
 ## Limits
 
 - **Tried with a real Obsidian only on Windows.** On macOS and Linux, only the tests with a model and with a disk say how it goes.
@@ -112,6 +130,7 @@ The comparison takes 543 of them: one for each note and each folder. With `seen`
 - `tests/vault-write.test.ts` has a model of a vault: names in NFC with normal spaces, a disk with and without case, a `rename` that refuses, texts that stop at a byte, and the `rmdir` of a phone and of a desktop. One change has each kind of step. The app stops at each call and in each text.
   The recovery stops at each call too, two times one after the other. The files are the old ones or the new ones each time. Each call also fails once, before and after it did its work.
 - Between a stop and the recovery, a person edits, shortens, moves, deletes, or makes each file. Another program saves at each call of a write, and at random calls of a recovery. No text is lost, and what is not back is named.
+- The calls that run at the same time as the one of the stop end each on its own: done, not begun, or in the middle of a text. The same test says that a mark, a look at the lock, and a change are always alone.
 - `tests/vault-random.test.ts` does the same with random files, changes, and stops. A second test there loses files of the work folder, mixes it with the one of another device, lets a call end late, and starts a second writer. No old text goes without a word. The model lists names in NFD as NTFS has them, and does not find them in NFC.
 - `tests/vault-sync.test.ts` has one case for each point that the reviews found.
 - `tests/folder-recovery.test.ts` stops the writer at each call on a real disk, and the command recovers. It also ends a command in the middle of a text. An app leaves the write of a command alone, and a command the one of a phone.

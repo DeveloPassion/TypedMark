@@ -25,6 +25,8 @@ export interface Stop {
   /** The call at which the app ends. With `cut`, the bytes of a text that this call still writes. */
   at: number;
   cut?: number;
+  /** What the calls do that run at the same time as this one: all, nothing, or so many bytes of a text. Without it, they do nothing. */
+  others?: () => number | "all" | undefined;
 }
 interface Item {
   content?: Uint8Array;
@@ -56,6 +58,13 @@ export class Vault implements VaultFiles {
   readonly items = new Map<string, Item>([["", { mtime: 0 }]]);
   readonly #names = new Map<string, Set<string>>();
   calls = 0;
+  /** The calls that began, and how many of them had begun when the app ended. */
+  #begun = 0;
+  #flight = 0;
+  /** How many calls began and did nothing yet. */
+  get waiting(): number {
+    return this.#begun - this.calls;
+  }
   /** The bytes that each call writes. */
   readonly written: number[] = [];
   /** Folders with something in them that the writer asked to remove. Nothing may depend on what a phone does then. */
@@ -175,13 +184,18 @@ export class Vault implements VaultFiles {
 
   /** One call of the writer. `write` gets the number of bytes that it may still write. */
   async #call<T>(name: string, path: string, action: () => T, write?: { length: number; part: (length: number) => void }): Promise<T> {
+    const begun = this.#begun++;
     await undefined;
     const call = this.calls++;
     this.written[call] = write?.length ?? 0;
     if (this.#late && call >= this.#late.at) this.land();
     this.before?.(call, name, path);
     if (this.stop && call >= this.stop.at) {
-      if (call === this.stop.at && this.stop.cut !== undefined) write?.part(this.stop.cut);
+      if (call === this.stop.at) this.#flight = this.#begun;
+      const others = call > this.stop.at && begun < this.#flight ? this.stop.others?.() : undefined;
+      const part = call === this.stop.at ? this.stop.cut : others;
+      if (part === "all") action();
+      else if (part !== undefined) write?.part(part);
       throw new Stopped("the app was ended");
     }
     const failure = this.failure?.at === call ? this.failure : undefined;

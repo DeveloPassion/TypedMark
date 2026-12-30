@@ -43,4 +43,5 @@ export {
   type VaultFiles,
   VaultWriter,
   type WriteResult,
+  type WriterOptions,
 } from "./vault-write";

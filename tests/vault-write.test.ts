@@ -26,6 +26,9 @@ import {
 } from "./vault-fixture";
 
 type Disk = keyof typeof DISKS;
+const raise = (message: string): never => {
+  throw new Error(message);
+};
 const disks = Object.keys(DISKS) as Disk[];
 
 const OLD: Record<string, string> = {
@@ -156,6 +159,80 @@ test.each(disks)("the app can stop at each call and in each text on %s, and all 
   expect(seen.new).toBeGreaterThan(5);
   // Texts of `a`, `c`, `e`, `f`, `H`, and `Launch`, and two new notes.
   expect(seen.half).toBeGreaterThan(20);
+});
+
+test.each(disks)("the calls that run at the same time can each stop somewhere else on %s, and all is old or all is new", async (disk) => {
+  const start = new Vault(OLD, DISKS[disk]);
+  const [before, wish, { next }] = [sorted(OLD), everything(start.options.ignoresCase), random(3)];
+  const whole = start.copy();
+  /** The calls at which others run too. A step, its mark, and a look at the lock are always alone. */
+  const crowded: number[] = [];
+  whole.before = (call, name, path) => {
+    if (!whole.waiting) return;
+    crowded.push(call);
+    expect({ name, inWork: path.startsWith(`${WORK}/`) }).toBeOneOf([
+      { name: "create", inWork: true },
+      { name: "read", inWork: false },
+    ]);
+    expect(plain(path)).not.toEndWith(".start");
+    expect(whole.waiting).toBeLessThan(8);
+  };
+  expect((await written(whole, wish).result).kind).toBe("written");
+  // The comparison, the texts, and the last look.
+  expect(crowded.length).toBeGreaterThan(20);
+  const others = () => ["all" as const, undefined, next(8)][next(3)];
+  let copies = 0;
+  for (const at of crowded)
+    for (let round = 0; round < 12; round++) {
+      const vault = start.copy();
+      vault.stop = { at, cut: round % 2 ? next(8) : undefined, others };
+      const { result, after } = written(vault, wish);
+      await result;
+      const left = again(vault);
+      copies += Number(left.find(`${WORK}/journal.tmp`) !== undefined && left.find(`${WORK}/journal.json`) === undefined);
+      const recovery = await recovered(left);
+      expect({ at, round, ...(recovery ?? CLEAN) }).toEqual({ at, round, ...CLEAN });
+      const files = left.files();
+      expect({ at, round, files }).toEqual({ at, round, files: files["a.md"] === before["a.md"] ? before : after });
+      expect((await written(left, { create: { "last.md": "" } }).result).kind).toBe("written");
+      noWork(left);
+    }
+  expect(copies).toBeGreaterThan(50);
+});
+
+test("a caller hears how far a write and a recovery are, and cannot break them", async () => {
+  const silent = new Vault(OLD);
+  expect((await written(silent, everything()).result).kind).toBe("written");
+  for (const answer of [() => undefined, () => Promise.reject(new Error("no window")), () => raise("no window")]) {
+    const heard: number[][] = [];
+    const progress = (done: number, total: number) => (heard.push([done, total]), answer());
+    const vault = new Vault(OLD);
+    const { change, after } = wished(vault.files(), everything());
+    let steps = 0;
+    vault.before = (call, _, path) => {
+      if (plain(path).endsWith(".start")) steps++;
+      if (path === "New/In/new.md") vault.stop = { at: call };
+    };
+    // The app stops at a new note.
+    await new VaultWriter(vault, DEVICE, { progress }).write(change, vault.state());
+    const total = heard[0]![1]!;
+    expect(total).toBeGreaterThan(15);
+    expect(heard).toEqual(Array.from({ length: steps }, (_, done) => [done, total]));
+
+    const next = again(vault);
+    heard.length = 0;
+    const writer = new VaultWriter(next, DEVICE, { progress });
+    const { recovery } = (await writer.look())!;
+    // A look says nothing.
+    expect(heard).toEqual([]);
+    expect(await writer.recover(recovery!, copying({}))).toMatchObject({ kind: "recovered" });
+    expect(heard).toEqual(Array.from({ length: steps + 1 }, (_, done) => [done, steps]));
+    expect(next.files()).toEqual(sorted(OLD));
+    heard.length = 0;
+    expect(await writer.write(change, next.state())).toEqual({ kind: "written" });
+    expect(heard).toEqual(Array.from({ length: total + 1 }, (_, done) => [done, total]));
+    expect(next.files()).toEqual(after);
+  }
 });
 
 test("the recovery can stop at each call and in each text, also twice", async () => {
