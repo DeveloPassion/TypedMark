@@ -59,6 +59,9 @@ and of an attachment, the name is enough. A canvas and a base need their content
   an excluded file, an empty folder, a nested collection, and a name in NFD. The test also compares `changeOf` with the files that each write leaves, and checks that `retype` makes no file and no folder.
 - A program made random collections and compared the plans and the written files with those of `0.17.0`. In 12 runs, 213 of 213 plans of edits and renames and 324 of 324 plans of a retype were the same, and so was each of the 222 written folders.
   Each plan from memory was the one from the folder.
+- On twelve runs with copies of real notes, 152 steps of edits and renames and 89 plans of a retype gave the plans and the files of `0.17.0`.
+- An independent review ran random collections with links, writers that were ended, four processes at the same time, and about 390,000 comparisons of single events with a fresh walk.
+  No file was lost in a folder. What it found is corrected above.
 - 67 calls of the CLI, half of them with `--write`, gave the output, the exit code, and the files of `0.17.0`, except the link in `leftBehind` of eight calls of `retype`.
 - A plan of an edit in 2,000 notes takes 1.36 s, as the commit before (1.38 s), measured in turns in one process. `0.17.0` took 1.30 s, because it had the SHA-256 of Node.
 
