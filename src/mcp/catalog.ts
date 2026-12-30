@@ -558,8 +558,8 @@ return { moves: plan.moves, findings: plan.findings, unresolved: plan.unresolved
     ],
     returns: "EditPlan",
     types: EDITED,
-    example: `${SAMPLE}const { path, digest, line } = typedmark.view("open").rows[0];
-const { unresolved, plan } = typedmark.setItem(path, digest, line, { checked: true });
+    example: `${SAMPLE}const { path, digest } = typedmark.read("Tasks/Call Ana.md");
+const { unresolved, plan } = typedmark.setItem(path, digest, 7, { checked: true }); // the line 7 of the file
 return { unresolved, plan };`,
     run: (session, { path, digest, line, checked, status }) => {
       const { collectionRoot } = session.collection;

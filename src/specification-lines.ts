@@ -56,6 +56,6 @@ export const followsLine04 = (version: unknown): boolean => ["0.4", "0.5"].inclu
 
 /**
  * Whether the rules of line 0.5 decide: a wikilink by name can have the extension `.md` (NL-18), a view can
- * make the status of an item writable (CM-626), and a system can have another metadata directory (SCE-58).
+ * make the status of an item writable (CM-626), and a collection keeps its own metadata directory (SCE-198).
  */
 export const followsLine05 = (version: unknown): boolean => specificationLine(version) === "0.5";
