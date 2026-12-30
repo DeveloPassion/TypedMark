@@ -80,6 +80,15 @@ test("a link such as [[Name.md]] can also open nothing, or a note that gets the 
   expect([retype.unresolved, retype.moves, retype.notRewritten]).toEqual([[], [{ from: "Memos/Hub.md", to: "Tops/Hub.md" }], []]);
 });
 
+test("a link such as [[Name.md]] does not open a note by its alias (NL-18)", () => {
+  const root = collection({
+    "Memos/One.md": memo("One", "aliases: [Hub, Alias]\n"),
+    "Free.md": "[[Hub.md]] [[Alias.md]] [[One.md]]\n",
+    "Other.md": "[[Hub.md]] [[Alias.md]]\n",
+  });
+  expect(plan(root, { path: "Memos/One.md", set: { title: "New", aliases: ["x"] } }).notRewritten).toEqual(["Free.md"]);
+});
+
 test("the name of a note such as Name.md.md is Name.md, and its links follow it (NL-18, ER-9)", () => {
   const root = collection({ "Memos/x.md": memo("x"), "Memos/x.md.md": "", "Free.md": "[[x.md]]\n" });
   expect(plan(root, { path: "Memos/x.md", set: { title: "y" } }).notRewritten).toEqual([]);

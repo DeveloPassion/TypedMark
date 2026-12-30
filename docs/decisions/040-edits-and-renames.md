@@ -35,7 +35,7 @@ list in one line became one with a line for each item. A new type removed a comm
   list in a list. A changed link keeps its quotes, so a rename there and back gives equal bytes.
 - **In a list, it needs to be known that the items have their places.** That is so for a rename, which changes no other thing. When a person gives a new list, a new item can be another one, and the comment of the old one would be wrong beside it.
   Then the items that stay keep their comments, as before.
-- **When this is not possible, the value is written again, as before.** That is so when an item or a key comes or goes, for a value with an anchor or a tag, for a text of more than one line, and when an alias repeats the changed value.
+- **When this is not possible, the value is written again, as before.** That is so when an item or a key comes or goes, for a value with a tag, for most texts of more than one line, and when an alias repeats the changed value.
   The result is read again each time: a text that does not give the asked values is not used.
 
 `tests/frontmatter-edit.test.ts` has each of these cases.

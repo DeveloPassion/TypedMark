@@ -229,7 +229,7 @@ interface Rewrite {
 }
 /**
  * The lines with only the texts of the changed values in them changed, so comments, spaces, and the style of a list or an object stay.
- * Undefined when a part comes or goes, when an anchor or a tag belongs to a changed value, or when a text needs more than one line.
+ * Undefined when a part comes or goes, when a changed value has a tag, or when the lines would not give the values.
  */
 function withValues(lines: readonly string[], { key, value, width, follows }: Rewrite): string[] | undefined {
   const source = lines.join("\n");
@@ -242,10 +242,9 @@ function withValues(lines: readonly string[], { key, value, width, follows }: Re
   const walk = (node: unknown, old: unknown, next: unknown, inFlow: boolean): boolean => {
     if (sameData(old, next)) return true;
     if (isScalar(node)) {
-      if (!node.range || node.anchor || node.tag || /^BLOCK_/u.test(String(node.type)) || (next !== null && typeof next === "object")) return false;
+      if (!node.range || node.tag || (next !== null && typeof next === "object")) return false;
       const text = scalarText(key, next, follows ? node.type : undefined, inFlow);
       const [start, end] = node.range;
-      if (text.includes("\n")) return false;
       if (end > start) return parts.push({ start, end, text }) > 0;
       // A key without a value: the new one follows the colon.
       const colon = lines[0]!.startsWith(":", width) && node === found?.node;
@@ -264,7 +263,7 @@ function withValues(lines: readonly string[], { key, value, width, follows }: Re
     found = read(source);
     if (!found || !walk(found.node, found.value, value, false)) return undefined;
     const text = parts.reduceRight((all, part) => all.slice(0, part.start) + part.text + all.slice(part.end), source);
-    // An alias can repeat a value that changed.
+    // An alias can repeat a value that changed, and a text of several lines can need another place.
     return sameData(read(text)?.value, value) ? text.split("\n") : undefined;
   } catch {
     // An alias of another entry.

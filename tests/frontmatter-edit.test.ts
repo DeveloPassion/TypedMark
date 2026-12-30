@@ -31,6 +31,10 @@ test("a single value changes without the rest of its line, and without the comme
   expect(editFrontmatter(text, changes)).toBe(
     page("type:   note  # t", "  # below", "a: 1", "b: # none", '"c d": "a: b" #y', 'e: "[x" # end', "f: {x: 2,  y: [a]} # map", "  # below"),
   );
+  expect(editFrontmatter(page("n: !!int 5", "s: |", "  text", "t: |", "  text", "u: &u 1 # one"), { n: "x", s: "new", t: "a\nb", u: 2 })).toBe(
+    page("n: x", "s: new", "t: |-", "  a", "  b", "u: &u 2 # one"),
+  );
+  expect(editFrontmatter(page("s: x", "  # below", "m:", "    n: x # deep"), { s: "a\nb", m: { n: "a\nb" } })).toContain("s: |-\n  a\n  b\nm:\n");
   expect(editFrontmatter(page("b: # none", "  # below"), { b: "x" })).toBe(page("b: x # none", "  # below"));
 });
 
@@ -44,6 +48,8 @@ test("a followed list changes only the text of an item, in each style (ER-1, ER-
   expect(follow("m", ["m:", "    n: # deep", "      - {o: [a,b], p: 0x10} # flow", "      # behind"], { n: [{ o: ["a", "z"], p: 16 }] })).toBe(
     page("m:", "    n: # deep", "      - {o: [a,z], p: 0x10} # flow", "      # behind"),
   );
+  // An item that a person gives can be another one, so the comment of the old one goes.
+  expect(editFrontmatter(page("l:", "  - a # one", "  - b # two"), { l: ["z", "b"] })).toBe(page("l:", "  - z", "  - b # two"));
   // An alias of a changed item, or another number of items: the list is written again.
   expect(follow("l", ["l: [&a x, *a]"], ["y", "x"])).toContain("l:\n  - y\n");
   expect(follow("l", ["l: [a, b]"], ["a"])).toBe(page("l:", "  - a"));

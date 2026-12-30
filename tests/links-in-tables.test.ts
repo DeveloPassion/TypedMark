@@ -82,7 +82,9 @@ test.each([
 test("a rename rewrites the links in a table, keeps their escaped pipes, and goes back to equal bytes (ER-7, ER-8)", () => {
   for (const form of [(text: string) => text, (text: string) => text.replaceAll("\n", "\r\n")]) {
     const memo = (name: string) =>
-      form(`---\nnote_type: memo\ntitle: A\nup: "[[${name}\\\\|x]]" # why\nmore:\n  - "[[${name}\\\\|y]]"\nplain: ${name}\n---\n${table(name)}`);
+      form(
+        `---\nnote_type: memo\ntitle: A\nup: "[[${name}\\\\|x]]" # why\nmore:\n- a # one\n# between\n-   '[[${name}\\|y]]' # two\n\n- "[[${name}]]"\n  # behind\nflow: [ a,"[[${name}]]", # three\n  ['[[${name}#Part]]']]\nmap: {to: '[[${name}]]',  in: [{l: ["[[${name}]]", 1.50]}]} # four\nplain: ${name}\n---\n${table(name)}`,
+      );
     const root = collection({ "Hubs/Hub.md": note("hub", "Hub", "\n## Part\n"), "Memos/A.md": memo("Hub") });
     const before = tree(root);
     edited(root, { path: "Hubs/Hub.md", set: { title: "Hub new" } });
