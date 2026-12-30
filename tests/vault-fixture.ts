@@ -54,7 +54,10 @@ export class Vault implements VaultFiles {
   put(path: string, content: string | Uint8Array): void {
     this.#folder(parentOf(path));
     const known = this.find(path);
-    this.items.set(known ?? under(this.find(parentOf(path))!, nameOf(path)), { content: typeof content === "string" ? bytes(content) : content, mtime: this.#clock++ });
+    this.items.set(known ?? under(this.find(parentOf(path))!, nameOf(path)), {
+      content: typeof content === "string" ? bytes(content) : content,
+      mtime: this.#clock++,
+    });
   }
   get(path: string): string | undefined {
     const found = this.find(path);
@@ -90,6 +93,7 @@ export class Vault implements VaultFiles {
 
   /** The name on the disk of what a path finds. */
   find(path: string): string | undefined {
+    if (this.items.has(path)) return path;
     let folder = "";
     for (const name of path ? path.split("/") : []) {
       const names = [...this.items.keys()].filter((other) => other && parentOf(other) === folder).map(nameOf);

@@ -131,26 +131,26 @@ const startOf = (part: Uint8Array, whole: Uint8Array | undefined) =>
   whole !== undefined && part.length < whole.length && sameBytes(part, whole.subarray(0, part.length));
 
 /** An error of a call is a reason of the disk. Every other one is a defect of this tool, and stays one. */
+const asked =
+  <Given extends unknown[], Answer>(action: (...given: Given) => Promise<Answer>, files?: VaultFiles) =>
+  async (...given: Given): Promise<Answer> => {
+    try {
+      return await action.apply(files, given);
+    } catch (error) {
+      throw reasonOf(error) ? error : new InputError(error instanceof Error ? error.message : String(error), {}, { cause: error });
+    }
+  };
 function answered(files: VaultFiles): VaultFiles {
-  const call =
-    <Given extends unknown[], Answer>(action: (...given: Given) => Promise<Answer>) =>
-    async (...given: Given): Promise<Answer> => {
-      try {
-        return await action.apply(files, given);
-      } catch (error) {
-        throw reasonOf(error) ? error : new InputError(error instanceof Error ? error.message : String(error), {}, { cause: error });
-      }
-    };
   return {
-    list: call(files.list),
-    read: call(files.read),
-    stat: call(files.stat),
-    create: call(files.create),
-    replace: call(files.replace),
-    move: call(files.move),
-    remove: call(files.remove),
-    removeFolder: call(files.removeFolder),
-    makeFolder: call(files.makeFolder),
+    list: asked(files.list, files),
+    read: asked(files.read, files),
+    stat: asked(files.stat, files),
+    create: asked(files.create, files),
+    replace: asked(files.replace, files),
+    move: asked(files.move, files),
+    remove: asked(files.remove, files),
+    removeFolder: asked(files.removeFolder, files),
+    makeFolder: asked(files.makeFolder, files),
   };
 }
 
@@ -269,7 +269,7 @@ export class VaultWriter {
         }
         // From here the way goes back, so the write cannot be kept any more.
         this.#changed = undefined;
-        const copies = await putBack(this.#files, undo, copy);
+        const copies = await putBack(this.#files, undo, asked(copy));
         await this.#complete();
         await this.#release();
         return { kind: "recovered", recovery, copies };
@@ -659,9 +659,12 @@ export async function examine(files: VaultFiles): Promise<{ recovery: Recovery; 
     later.set(keyOf(path), kind);
     return needed;
   };
-  /** A file that an earlier step brought here has its name from that step. */
-  const missing = (path: string, step: number) => {
-    if (!steps.slice(0, step).some((other) => other.kind === "move" && other.path === path)) recovery.missing.push(path);
+  /** Name a file by its place before the write. */
+  const missing = (path: string, before: number) => {
+    let old = path;
+    for (const step of steps.slice(0, before).reverse())
+      if (step.kind === "move" && `${old}/`.startsWith(`${step.path}/`)) old = step.from + old.slice(step.path.length);
+    if (!recovery.missing.includes(old)) recovery.missing.push(old);
   };
   const last = steps.findLastIndex((_, step) => has(step, "start"));
   for (let step = last; step >= 0; step--) {
