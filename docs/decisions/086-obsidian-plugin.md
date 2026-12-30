@@ -125,7 +125,7 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
   - A missing file is no edit. Its old bytes come back when the work folder has them, and otherwise the recovery names it and goes on. A missing folder is made again.
   - A recovery notes each step that it puts back, and a text also before. So it can stop and start again. A step that is back counts as one that did not begin, and in the step of the stop, the start of the
     old text counts as half-written too.
-- **The person starts a recovery.** Until then, the plugin still reads, with a notice that has the button, and it makes no plan.
+- **The person starts a recovery.** Until then, the plugin still reads, with a notice that has the button, and it makes no plan. A write that left nothing to put back ends without a question ([089](089-vault-writer.md)).
 - **One operation at a time for a collection.** The writer waits between its calls, so the plugin could take its own running write for an interrupted one. A queue in
   memory stops that. A lock of this device without an operation in the queue is an interrupted write, also one of an earlier run. When the writer gives up, it puts an empty file `done` beside its name in the lock,
   so the CLI can recover while Obsidian runs.
