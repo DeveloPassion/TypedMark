@@ -134,6 +134,8 @@ describe("a plan through the bundle, with files in memory, is the one from the f
       findingsOfEdit(reading, "Tasks/B.md", planEdit(reading, { path: "Tasks/B.md", set: { status: "never" }, runtime }), ["status"]),
     "the diff of a rename": ({ diffOf, planEdit }, reading) =>
       diffOf(reading, planEdit(reading, { path: "Projects/P/P.md", renameTo: "Projects/Z/Z.md", runtime }), "Projects/Z/Z.md"),
+    "another name for the metadata directory": ({ planMetadataDirectory }, reading) => planMetadataDirectory(reading, "Types"),
+    "a name for the metadata directory that is taken": ({ planMetadataDirectory }, reading) => planMetadataDirectory(reading, "tasks"),
     "the change of a rename": ({ changeOf, planEdit }, reading) => {
       const change = changeOf(reading, planEdit(reading, { path: "Projects/P/P.md", renameTo: "Projects/Z/Z.md", runtime }));
       const text = (bytes?: Uint8Array) => bytes && new TextDecoder().decode(bytes);

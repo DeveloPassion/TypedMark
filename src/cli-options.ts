@@ -45,6 +45,7 @@ const FORMS: ReadonlyArray<readonly [command: string, syntax: string]> = [
     "rename",
     "<collection> <note-path> <new-path> [--set <field=yaml>]... [--unset <field>]... [--add <field=item>]... [--remove <field=item>]... --schemas <directory> [--only-note] [--write]",
   ],
+  ["rename-metadata", "<collection> <new-name> --schemas <directory> [--write]"],
   ["repair", "<collection> --schemas <directory> [--note <note>] [--type <note-type>] [--rule <rule-id>]... [--skip <note-path>]... [--write]"],
 ];
 

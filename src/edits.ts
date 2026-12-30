@@ -356,6 +356,12 @@ export function editNestedScalar(text: string, path: readonly string[], value: u
   return joinNote(split);
 }
 
+/** Whether a key has a comment, on its own lines or directly above it. To remove the key would remove the comment too (ER-4). */
+export function hasComment(text: string, key: string): boolean {
+  const entry = splitNote(text)?.entries.find((candidate) => candidate.key === key);
+  return entry !== undefined && [...entry.comments, ...entry.lines].some((line) => /(?:^|\s)#/u.test(line));
+}
+
 /** Set or remove one frontmatter field of a note that can have no frontmatter yet. */
 export function setNoteField(content: string, field: string, value: unknown, order: string[]): string {
   const eol = /\r\n|\r|\n/u.exec(content)?.[0] ?? "\n";

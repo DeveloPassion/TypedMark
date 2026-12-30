@@ -20,6 +20,7 @@ export { type Presentation, type PresentedRow, type ReadCollection, presentView,
 export * from "./read";
 export type { GivenItems } from "./list-items";
 export type { MaterializationRuntime } from "./materialization";
+export { type MetadataPlan, planMetadataDirectory } from "./metadata-directory";
 export { isCollection, type Recased } from "./names";
 export type { Reading } from "./reading";
 export { planRepair, type RepairPlan, type RepairScope } from "./repair";

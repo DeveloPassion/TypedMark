@@ -156,7 +156,7 @@ export function immutableChange(fields: Fields, stored: Data, next: Data, timezo
 }
 
 /** Every text in a canvas or a base. A file that cannot be read as data is one text. */
-function textsOf(path: string, text: string): string[] {
+export function textsOf(path: string, text: string): string[] {
   const texts: string[] = [];
   const collect = (value: unknown): void => {
     if (typeof value === "string") texts.push(value);
@@ -172,7 +172,7 @@ function textsOf(path: string, text: string): string[] {
   }
 }
 /** The strings in an expression of a base, and whether each one is the name of a file or the target of a link. */
-const literals = (expression: string) =>
+export const literals = (expression: string) =>
   [...expression.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/gu)].map((match) => ({
     value: (match[1] ?? match[2] ?? "").replace(/\\(.)/gu, "$1"),
     name: /(?:\bfile\.(?:name|basename)\s*[!=]=\s*|\b(?:link|hasLink|file)\(\s*)$/u.test(expression.slice(0, match.index)),
@@ -219,4 +219,5 @@ export function namesOldPlace(
   );
 }
 const wikilinks = (text: string) => [...text.matchAll(/\[\[[^[\]]+\]\]/gu)].map(([raw]) => raw);
-const linksOf = (text: string) => [...wikilinks(text), ...inspectBodyLinks(text).links.map((link) => link.source.raw)];
+/** The text of each link in a note, also in its frontmatter. */
+export const linksOf = (text: string) => [...wikilinks(text), ...inspectBodyLinks(text).links.map((link) => link.source.raw)];

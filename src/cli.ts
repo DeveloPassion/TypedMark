@@ -19,6 +19,7 @@ import { planRetype } from "./retype";
 import { planCreate } from "./create";
 import { planEdit } from "./edits";
 import { itemDefinition, type GivenItems } from "./list-items";
+import { planMetadataDirectory } from "./metadata-directory";
 import { planRepair } from "./repair";
 import { recoverFolder } from "./folder-recovery";
 import { interruption } from "./journal";
@@ -278,6 +279,14 @@ async function main(): Promise<void> {
     );
     const { files, read, state, before, after, ...summary } = plan;
     console.log(json({ ...summary, ...(findings ? { findings } : {}), written: write }));
+    process.exitCode = plan.unresolved.length ? 1 : 0;
+  } else if (command === "rename-metadata") {
+    // Dry run unless --write. The folder and the value in typedmark.md change in one write.
+    const plan = planMetadataDirectory(readingOf(collectionAt(target), schemas()), first);
+    const write = has("--write") && !plan.unresolved.length;
+    if (write) applyEdit(resolve(target), plan);
+    const { from, to, notRewritten, unresolved } = plan;
+    console.log(json({ from, to, notRewritten, unresolved, written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "repair") {
     // Dry run unless --write. It applies the fixes that validate shows, all in one write (CR-113).

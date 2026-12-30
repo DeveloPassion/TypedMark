@@ -73,7 +73,7 @@ export function partsOf(before: string, after: string): Part[] {
  * What a plan changes in each file that it writes, the note of the plan first. The parts of the
  * later files are left out when all of them together are too long, and never cut.
  */
-export function diffOf({ files }: { files: CollectionFiles }, plan: EditPlan, path: string, limit = DIFF_LIMIT): FileDiff[] {
+export function diffOf({ files }: { files: CollectionFiles }, plan: Pick<EditPlan, "files" | "moves" | "read">, path: string, limit = DIFF_LIMIT): FileDiff[] {
   const names = namesOf(files);
   const origins = new Map(plan.moves.map(({ from, to }) => [to, from]));
   const written = [...plan.files].sort((left, right) => Number(right.path === path) - Number(left.path === path));
