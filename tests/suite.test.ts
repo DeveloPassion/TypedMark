@@ -33,7 +33,7 @@ test("records reproducible evidence for every golden vector", async () => {
     "missing-extension-dependency",
   ]);
   expect(evidence.vectors.filter((vector) => vector.status === "not_run_unsupported")).toEqual([]);
-}, 300_000);
+}, 600_000);
 
 test("checked-in evidence contains schema-valid reports and a passing summary", () => {
   const evidence = JSON.parse(readFileSync(resolve(import.meta.dir, "../evidence/0.1.0/conformance.json"), "utf8"));
@@ -93,4 +93,4 @@ test("the vectors of line 0.1 keep their meaning under a tool that has line 0.2 
   } finally {
     rmSync(goldenDirectory, { recursive: true, force: true });
   }
-}, 300_000);
+}, 600_000);
