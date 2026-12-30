@@ -1,4 +1,4 @@
-import { bytesOf, sameBytes, textOf } from "./bytes";
+import { bytesOf, isUtf8, textOf } from "./bytes";
 import { digest } from "./digest";
 import { namesOf, severalFiles } from "./names";
 import { basename } from "./posix-path";
@@ -51,7 +51,7 @@ export function planOwnType(reading: Reading, { before, state }: Known, plan: Re
     return refuse({ rule: error.rule_id, message: `${path}: ${error.message.slice(error.rule_id.length + 2)}` });
   };
   if (digest(bytes) !== document.digest) return refuse({ rule: "ER-14", message: `${path} changed while the plan was made; make the plan again` });
-  if (!sameBytes(bytesOf(original), bytes)) return refuse({ rule: "ER-14", message: `${path} is not valid UTF-8, so its text cannot be written again` });
+  if (!isUtf8(bytes)) return refuse({ rule: "ER-14", message: `${path} is not valid UTF-8, so its text cannot be written again` });
 
   const schema = before.schemas.get(to)!;
   const fields = noteFieldDefinitions(schema) as ManagedNote["fields"];

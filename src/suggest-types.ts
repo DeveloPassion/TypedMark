@@ -1,4 +1,4 @@
-import { bytesOf, sameBytes, textOf } from "./bytes";
+import { isUtf8, textOf } from "./bytes";
 import type { PlannedWrite } from "./change";
 import { namesOf, severalFiles } from "./names";
 import { basename } from "./posix-path";
@@ -140,7 +140,7 @@ export function planSuggestions(reading: Reading, suggestions: readonly TypeSugg
     const original = reading.files.read(name!);
     const text = textOf(original);
     try {
-      if (!sameBytes(bytesOf(text), original)) throw new EditError("ER-14", "The file is not valid UTF-8");
+      if (!isUtf8(original)) throw new EditError("ER-14", "The file is not valid UTF-8");
       typed.set(path, { type, read: digest(original), content: setNoteField(text, "note_type", type, ["note_type"]) });
     } catch (error) {
       if (!(error instanceof EditError)) throw error;

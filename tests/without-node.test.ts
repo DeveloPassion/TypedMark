@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { isIP } from "node:net";
 import { serialize } from "node:v8";
 import { createHash } from "node:crypto";
+import { bytesOf, isUtf8, sameBytes, textOf } from "../src/bytes";
 import { equalParts } from "../src/cycles";
 import { digest, digestOfText } from "../src/digest";
 import { keyOf } from "../src/note-cache";
@@ -146,6 +147,19 @@ test("a key belongs to one value, and tells the order of its parts and where one
   expect(keyOf({ a: Symbol("s") })).toBeUndefined();
   class Own {}
   expect(keyOf([new Own()])).toBeUndefined();
+});
+
+test("bytes are UTF-8 when their text gives them again", () => {
+  const bytes = (...values: number[]) => new Uint8Array(values);
+  for (const good of [bytes(), bytesOf("Caf\u00e9 \u{1f600}"), bytes(0xef, 0xbb, 0xbf, 0x61), bytesOf("\ufffd"), bytes(0)]) {
+    expect(isUtf8(good)).toBe(true);
+    expect(sameBytes(bytesOf(textOf(good)), good)).toBe(true);
+  }
+  // Latin-1, a cut character, a long form, half of a pair, and a number above the last character.
+  for (const wrong of [bytes(0xe9), bytes(0xe2, 0x82), bytes(0xc0, 0x80), bytes(0xed, 0xa0, 0x80), bytes(0xf4, 0x90, 0x80, 0x80)]) {
+    expect(isUtf8(wrong)).toBe(false);
+    expect(sameBytes(bytesOf(textOf(wrong)), wrong)).toBe(false);
+  }
 });
 
 test("a digest is the one of Node", () => {

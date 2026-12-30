@@ -1,5 +1,5 @@
 import { isMap, isNode, isScalar, isSeq, parseDocument, stringify, type Document } from "yaml";
-import { bytesOf, sameBytes, textOf } from "./bytes";
+import { bytesOf, isUtf8, textOf } from "./bytes";
 import type { CollectionFiles } from "./collection-files";
 import { beforeRecasing, listedName, logicalPath, type NamesOnDisk, namesOf, obstacles, type Recased, severalFiles, sharedPaths } from "./names";
 import { basename, dirname, join, relative } from "./posix-path";
@@ -1552,7 +1552,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     if (content !== text || target !== candidate.path || isNew || retyped?.changed) {
       plan.files.push({ path: target, content });
       if (!isNew) plan.read.set(candidate.path, retyped?.read ?? digest(bytes));
-      if (!sameBytes(bytesOf(text), bytes))
+      if (!isUtf8(bytes))
         unresolved("ER-14", `${candidate.path} is not valid UTF-8, so its text cannot be written again`, {
           path: candidate.path,
           causes: () => [...writers(candidate.path), ...causesSince(0)()],
