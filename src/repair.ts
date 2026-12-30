@@ -20,6 +20,10 @@ export interface RepairScope {
   type?: string;
   /** Only the findings that cite one of these rules. */
   rules?: readonly string[];
+  /** Only the findings on this field, as `field` of the finding has it. */
+  field?: string;
+  /** Only the findings whose fix adds this tag. A note, a rule, a field, and a tag name one finding. */
+  tag?: string;
   /** Notes that are not repaired themselves, by path. Such a note can still move with a note that it depends on, and its links are kept. */
   skip?: readonly string[];
 }
@@ -41,6 +45,8 @@ export interface RepairPlan {
 }
 type Fixable = ValidationResult & { fix: FixAction };
 const isFixable = (result: ValidationResult): result is Fixable => result.fix !== undefined;
+/** A type can ask for several tags, each with its own finding. */
+const tagOf = (fix: FixAction): string | undefined => (fix.kind === "add_tag" ? fix.tag : undefined);
 const repairOf = ({ path, rule_id, field, fix }: Fixable): Repair => ({ path, rule_id, ...(field === undefined ? {} : { field }), fix });
 
 /**
@@ -65,6 +71,7 @@ export function planRepair(reading: Reading, scope: RepairScope = {}): RepairPla
     for (const result of model.report.results) {
       const note = notes.get(result.path);
       if (!note || !isFixable(result) || !inScope(result.path) || (rules.size && !rules.has(result.rule_id))) continue;
+      if ((scope.field ?? result.field) !== result.field || (scope.tag !== undefined && tagOf(result.fix) !== scope.tag)) continue;
       const reason = refusal(note, result.fix, bare.has(note.path));
       if (result.fix.kind === "set_field" && isDerived(note.fields[result.fix.field])) derived.add(keyOf(note.path, result.fix.field));
       if (reason) skipped.push({ ...repairOf(result), reason });
@@ -82,11 +89,9 @@ export function planRepair(reading: Reading, scope: RepairScope = {}): RepairPla
     if (!values.has(path)) values.set(path, exactFrontmatter(contents.get(targets.get(path) ?? path) ?? ""));
     return values.get(path);
   };
-  const sameFinding = ({ path, rule_id, field, fix }: ValidationResult) =>
-    JSON.stringify([origins.get(path) ?? path, rule_id, field, fix?.kind === "add_tag" ? fix.tag : undefined]);
+  const sameFinding = ({ path, rule_id, field, fix }: ValidationResult) => JSON.stringify([origins.get(path) ?? path, rule_id, field, fix && tagOf(fix)]);
   const remaining = new Map((edit.unresolved.length ? [] : (edit.after ?? [])).map((result) => [sameFinding(result), result]));
-  const findingAfter = (finding: Fixable) =>
-    remaining.get(JSON.stringify([finding.path, finding.rule_id, finding.field, finding.fix.kind === "add_tag" ? finding.fix.tag : undefined]));
+  const findingAfter = (finding: Fixable) => remaining.get(JSON.stringify([finding.path, finding.rule_id, finding.field, tagOf(finding.fix)]));
   /** Why a fix is not done, although its note is a part of the plan. */
   const undone = (finding: Fixable): string | undefined => {
     const own = held.get(finding.path);

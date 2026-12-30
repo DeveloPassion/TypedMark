@@ -602,6 +602,8 @@ return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolve
       { name: "note", type: "text", about: "only this note: its path, id, name, or alias" },
       { name: "type", type: "text", about: "only the notes of this type, and of the types that extend it" },
       { name: "rules", type: "texts", about: "only the findings with one of these rule_id; a rule without a fix gives an empty repair" },
+      { name: "field", type: "text", about: "only the findings with this field" },
+      { name: "tag", type: "text", about: "only the findings whose fix adds this tag; path, rule_id, field, and tag name one finding" },
       { name: "skip", type: "texts", about: "the paths of notes that are not repaired themselves; such a note can still move with a note that it depends on" },
     ],
     returns: "RepairPlan",
@@ -614,10 +616,10 @@ interface RepairPlan extends EditPlan { // without a fix to do, diff is absent, 
 }`,
     example: `const { repairs, skipped, unresolved, plan } = typedmark.repair({ rules: ["MN-128"] });
 return { count: repairs.length, first: repairs.slice(0, 10), skipped, unresolved, plan };`,
-    run: (session, { note, type, rules, skip }) => {
+    run: (session, { note, type, rules, field, tag, skip }) => {
       const { collectionRoot } = session.collection;
       const reading = session.reading();
-      const plan = planRepair(reading, { note, type, rules, skip: slashed(skip) });
+      const plan = planRepair(reading, { note, type, rules, field, tag, skip: slashed(skip) });
       const { edit, ...fixes } = plan;
       const findings = findingsOfEdit(reading, "", edit);
       const { files, read, state, before, after, ...summary } = edit;

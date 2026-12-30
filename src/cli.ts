@@ -291,7 +291,14 @@ async function main(): Promise<void> {
   } else if (command === "repair") {
     // Dry run unless --write. It applies the fixes that validate shows, all in one write (CR-113).
     const reading = readingOf(collectionAt(target), schemas());
-    const plan = planRepair(reading, { note: option("--note"), type: option("--type"), rules: all("--rule"), skip: paths("--skip") });
+    const plan = planRepair(reading, {
+      note: option("--note"),
+      type: option("--type"),
+      rules: all("--rule"),
+      field: option("--field"),
+      tag: option("--tag"),
+      skip: paths("--skip"),
+    });
     const { edit, ...fixes } = plan;
     const write = has("--write") && !edit.unresolved.length && edit.files.length > 0;
     if (write) applyRepair(resolve(target), plan);

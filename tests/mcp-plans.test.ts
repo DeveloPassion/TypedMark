@@ -97,6 +97,8 @@ test("items of a list and a repair are plans like the others", async () => {
   });
   expect(await execute(`return typedmark.apply("${item.result.plan}").files`)).toMatchObject({ result: ["Tasks/Paint.md"] });
   expect(text(root, "Tasks/Paint.md")).toMatch(/tags:\n {2}- blue\n/u);
+  expect((await execute('return typedmark.repair({ field: "nothing" })')).result).toMatchObject({ repairs: [] });
+  expect((await execute('return typedmark.repair({ tag: "nothing" })')).result).toMatchObject({ repairs: [] });
   const { result } = await execute('return typedmark.repair({ note: "Late" })');
   expect(result).toMatchObject({ skipped: [], left: [], unresolved: [], repairs: [{ path: "Inbox/Late.md", rule_id: "NTS-146" }] });
   expect(result.diff).toEqual([{ path: "Tasks/Late.md", from: "Inbox/Late.md", parts: [] }]);

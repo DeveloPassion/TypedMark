@@ -306,13 +306,13 @@ command reads, compares, and writes an integer above 2^53 with all of its digits
 `--remove "attendees=[[Ana]]"`. Each option takes one item, without quotes for a text or a link, and
 can be repeated. `noEffect` in the plan names an item that the list already has, or does not have, or that is given twice.
 `bun src/cli.ts repair <collection> --schemas <dir> [--note <note>] [--type <note-type>]
-[--rule <rule-id>]... [--skip <note-path>]... [--write]` applies the fixes that `validate` shows in
+[--rule <rule-id>]... [--field <field>] [--tag <tag>] [--skip <note-path>]... [--write]` applies the fixes that `validate` shows in
 `fix`, all in one change: mandatory tags, constant and derived values, a null that must go, and notes in a
 wrong place, with the links to them. Without `--write` it prints the plan. `repairs` lists what it does,
 `skipped` what it leaves out and why, and `left` what still has a fix after it. A fix that has no free
 place, or that would bring a new error, is in `skipped`, and the other ones are done. A note in `--skip` is
 not repaired itself, and can still move with a note that it depends on. A rule in `--rule` that has no fix
-gives an empty repair. See the
+gives an empty repair. `--note`, `--rule`, `--field`, and, for a missing tag, `--tag` choose one finding. See the
 [repairs decision](docs/decisions/084-repairs.md).
 `bun src/cli.ts rename-metadata <collection> <new-name> --schemas <dir> [--write]` gives the metadata directory
 another name: the folder with everything in it, and `metadata_directory` in `typedmark.md`. Obsidian and some sync tools

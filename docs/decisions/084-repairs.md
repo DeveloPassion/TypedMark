@@ -64,6 +64,8 @@ extends [031](031-validation-fixes.md).
   `--skip`.
 - **`--skip` and `--rule` limit a repair.** A note in `--skip` is not repaired itself, and can still move
   with a note that it depends on. A rule that has no fix, or that does not exist, gives an empty repair.
+- **`--field` and `--tag` choose one finding** (2026-12-30). Its note, its rule, its field, and the tag of its fix name it, as `left` compares them too.
+  So a button beside a finding can fix that one only. A field or a tag without a finding gives an empty repair.
 - **`left` is what still has a fix after the plan**, in the notes that `--note`, `--type`, and
   `--skip` leave in. A finding without a fix is not there: it needs a person.
 

@@ -284,11 +284,34 @@ test("the scope chooses notes and rules", () => {
   expect(chosen({ type: "idea" })).toEqual([["Inbox/I.md"], ["MN-99", "NTS-146"], 0]);
   expect(chosen({ rules: ["MN-99"] })).toEqual([["Inbox/I.md"], ["MN-99"], 7]);
   expect(chosen({ type: "project", skip: ["Inbox/Q.md"], rules: ["MN-128"] })).toEqual([["Inbox/P.md"], ["MN-128"], 1]);
+  expect(chosen({ field: "id" })).toEqual([["Inbox/I.md"], ["MN-99"], 7]);
+  expect(chosen({ field: "nothing" })).toEqual([[], [], 8]);
   const root = collection(files);
   expect(() => plan(root, { note: "Nobody" })).toThrow("Nobody");
   expect(() => plan(root, { type: "nothing" })).toThrow("The collection has no type nothing");
   expect(() => plan(root, { skip: ["Inbox/Z.md"] })).toThrow("The collection has no note Inbox/Z.md");
   expect(() => plan(root, { rules: ["mn128"] })).toThrow('"mn128" is no rule');
+});
+
+test("a note, a rule, a field, and a tag choose exactly one finding", () => {
+  const root = collection({
+    "Inbox/P.md": fm({ note_type: "project", id: null, title: "P", tags: [] }),
+    "Inbox/I.md": fm({ note_type: "idea", kind: "no", size: null, day: "2024-02-03", year: 1, label: "no" }),
+  });
+  const { repairs } = plan(root);
+  const fields = repairs.map(({ path, field }) => `${path} ${field}`);
+  expect(fields.sort()).toEqual(
+    ["I.md kind", "I.md label", "I.md size", "I.md undefined", "I.md year", "P.md id", "P.md tags", "P.md tags", "P.md undefined"].map(
+      (name) => `Inbox/${name}`,
+    ),
+  );
+  for (const { path, rule_id, field, fix } of repairs) {
+    const one = plan(root, { note: path, rules: [rule_id], field, tag: fix.kind === "add_tag" ? fix.tag : undefined });
+    expect(one.repairs).toMatchObject([{ path, rule_id, fix: { kind: fix.kind } }]);
+    expect(one.repairs[0]!.field).toBe(field);
+    expect(one.skipped).toEqual([]);
+  }
+  expect(plan(root, { tag: "work" }).repairs).toEqual([{ path: "Inbox/P.md", rule_id: "MN-128", field: "tags", fix: { kind: "add_tag", tag: "work" } }]);
 });
 
 /** What a repair leaves out, with the reason, and that all the rest is done. */
@@ -591,6 +614,8 @@ test("repair previews, writes with --write, and has nothing to do after it", asy
   expect(preview).toMatchObject({ code: 0, error: "", answer: { skipped: [], left: [], unresolved: [], findings: [], written: false } });
   expect(preview.answer.repairs).toHaveLength(3);
   expect(tree(root)).toEqual(before);
+  const one = await run("repair", root, "--field", "tags", "--tag", "work");
+  expect(one.answer.repairs).toMatchObject([{ field: "tags", fix: { tag: "work" } }]);
   expect(await run("repair", root, "--rule", "MN-128", "--rule", "NTS-146", "--write")).toMatchObject({ code: 0, answer: { written: true } });
   expect(text(root, "Projects/P.md")).toContain("- project\n  - work");
   expect(await run("repair", root, "--write")).toMatchObject({ code: 0, answer: { repairs: [], moves: [], unresolved: [], written: false } });
