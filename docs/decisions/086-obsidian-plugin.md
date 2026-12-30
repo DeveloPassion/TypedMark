@@ -2,7 +2,7 @@
 
 Status: design, 2026-12-29. Step 1 is built: see the [engine decision](087-engine-without-node.md). So is step 4:
 see the [planner decision](088-planners-on-files.md). And step 5: see the [vault writer decision](089-vault-writer.md), which corrects a few
-points below. Changed on 2026-12-30: a phone only reads. Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
+points below. The engine has the tick of step 8 too: see the [decision about edition 0.5.0](092-edition-0.5.0.md). Changed on 2026-12-30: a phone only reads. Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
 [TypedMarkSpecification#185](https://github.com/DeveloPassion/TypedMarkSpecification/issues/185). The rest is not built.
 Extends the [safe-writes decision](068-safe-writes.md), the [planned-state decision](078-the-collection-as-planned.md), and the
 [open-collection decision](081-open-collection.md).
@@ -162,8 +162,9 @@ This answers part 1 of TypedMarkSpecification#185, and gives part 4 its form.
 - **After its own write, the plugin makes the new model at once,** and the view takes no tick until it has the new rows. So two ticks in one note work, one after the other.
 - **One character changes,** the one between the brackets. The rest is a write like each other one: `updated_at` (`MN-303`), and the expansions that become
   stale (`ER-47`).
-- **It needs a change of the text.** `ITM-18` makes each item read-only. Edition 0.5.0 allows a writer to change `status`, in the extension `typedmark:items`, so Core
-  does not grow. `text`, new items, and moves of items stay read-only.
+- **Edition 0.5.0 allows it,** in the extension `typedmark:items`, so Core does not grow (`ITM-20` to `ITM-24`). `text`, new items, and moves of items stay read-only.
+  The engine has it since then: `presentView` gives the path, the line, and the digest of each row of items and says which columns are `writable`, and `planItemStatus` makes the plan.
+  A refusal because of another text has the rule `ITM-22` (`CHANGED_ITEM`), so the plugin makes the view again and shows no error.
 
 ## Measurements
 
@@ -191,7 +192,7 @@ The build started on 2026-12-29. Each step can be released by itself.
 4. **Engine: planners on files, `changeOf`, and `retype` without a copy.** The comparison with the old version on real notes comes before the merge.
 5. **Engine: the writer for a vault,** its recovery, and the new journal in the CLI.
 6. **Plugin 0.2: create a note.** A creation can change other notes, because a link can have an inverse, so it needs step 5 completely.
-   Before this release, the Obsidian Starter Kit plugin must leave out a folder with a `typedmark.md`, so that two plugins never write one note.
+   While the Obsidian Starter Kit plugin is on in the same vault, whatever its version, this plugin only reads, so that two plugins never write one note. The other plugin does not change.
 7. **Plugin 0.3: change notes.** The button for a finding with a `fix`, the type of a note, its values, and the rename. The settings also change the name of the metadata directory.
 8. **Edition 0.5.0 and plugin 0.4: tick an item in a view.**
 

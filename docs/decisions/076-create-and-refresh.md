@@ -41,16 +41,11 @@ of specification 0.4.0, for the notes of every line. Extends the
   note without a type, so their expansions are refreshed too.
 - **A text that breaks the note is not written.** A value can hold a code fence or a marker.
   When the markers of the note would be read in another way, the expansion stays as it was.
-- **The cost.** A collection without an `auto` or a `note_field` expansion is not read again.
+- **The cost.** A collection without an `auto` expansion is not read again.
   The rounds share the compiled JSON Schemas.
-- **The link of a `note_field` stays.** The descriptor holds a note link, and no rule lets
-  a writer change it (`RHT-106`, `RHT-107`). So a rename or a new note can make that link
-  reach another note, or nothing, and the refresh follows it. The plan names each one in
-  `retargeted`, with the note that it reached before (`from`, the old path) and after
-  (`to`, or null). The mode does not matter, except that a `once` expansion with a text
-  reads nothing any more. A link that a creation makes ambiguous stops the creation
-  (`ER-34`). This is a limit until the specification decides it in
-  TypedMarkSpecification#228.
+- **The link of a `note_field` follows its note.** Since edition 0.5.0, a writer rewrites it like a link in the body
+  (`ER-49`). Before, no rule allowed it, and the plan only named such a link in `retargeted`. See the
+  [decision about edition 0.5.0](092-edition-0.5.0.md).
 
 The plan has `refreshed`, with the expansions per note, and `notEvaluated`, with a reason
 for each expansion that has no new text. `notEvaluated` stays quiet when the change does

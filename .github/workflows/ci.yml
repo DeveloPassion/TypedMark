@@ -21,7 +21,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DeveloPassion/TypedMarkSpecification
-          ref: e0575aac115e99ceb705c333b7b11bad9721f121
+          ref: c76e9c4accf4768e3d8b8fd23d1f873cda632041
           path: TypedMarkSpecification
 
       - name: Check out the example system
@@ -74,7 +74,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DeveloPassion/TypedMarkSpecification
-          ref: e0575aac115e99ceb705c333b7b11bad9721f121
+          ref: c76e9c4accf4768e3d8b8fd23d1f873cda632041
           path: TypedMarkSpecification
 
       - uses: oven-sh/setup-bun@v2
@@ -103,6 +103,8 @@ jobs:
             ref: 0.3.0
           - line: "0.4"
             ref: e0575aac115e99ceb705c333b7b11bad9721f121
+          - line: "0.5"
+            ref: c76e9c4accf4768e3d8b8fd23d1f873cda632041
     name: conformance (line ${{ matrix.line }})
     steps:
       - name: Check out tooling

@@ -13,15 +13,17 @@ When another note got the old name, the link opened the wrong note.
   expansions, items, canvases, and bases.
 - **Only one `\` goes, and only before the first `|`.** Each other one stays a part of the target or of the display text.
 - **Spaces around the target do not count.** Obsidian opens `Hub` for `[[Hub |x]]` and `[[ Hub ]]` too, and a rename missed these links in the same way. The spaces stay in the text.
-- **`[[Hub.md]]` reaches nothing, and a plan names it.** For the format, the name of a note is the one without `.md` (`NL-18`), so the link may not be rewritten (`ER-11`). Obsidian opens the note `Hub.md` for it. When a change makes such
-  a link open another file or none, `notRewritten` has the note, canvas, or base with the link. A ticket asks for a rule that resolves it. With that rule, `opened` in `src/edits.ts` and its three calls go away.
+- **Both are so for each line of the specification.** Edition 0.5.0 says it in `NL-10` and `NL-43`. The text of the earlier lines does not speak of `\|` or of these spaces. To read it by the letter loses links without a word, and nobody writes `Hub\` or a space
+  at the end of a name on purpose. So an older line gets no other reading.
+- **`[[Hub.md]]` is a link to the note `Hub` from line 0.5** ([092](092-edition-0.5.0.md)). Before, the name of a note is only the one without `.md` (`NL-18`), so the link reaches nothing and may not be rewritten (`ER-11`). Obsidian opens the note `Hub.md` for it. When a change makes such
+  a link open another file or none, `notRewritten` has the note, canvas, or base with the link. When no line before 0.5 is read any more, `opened` in `src/edits.ts` and its three calls go away.
 - **`notRewritten` also has a canvas or a base with a link that opens another file, because a moved file took the name.** Before, it had only those with a link to the file that moves.
 - **A rewritten link keeps its separator.** A rename changes the target only (`ER-8`), so `\|` stays `\|` and `|` stays `|`.
 - **The tool writes no new link with `|`.** A new link has no display text, and `%7C` stands for a `|` in the path of a Markdown link. So there is nothing to escape in a cell.
 
 ## Cost
 
-- The specification does not name `\|`. `NL-10` says that the display text comes after `|`, and by its letter the target is `Hub\`. A collection on Linux can have a note with that name. `[[Hub\|x]]` does not reach it any more,
+- Before edition 0.5.0, the specification does not name `\|`. `NL-10` says there that the display text comes after `|`, and by its letter the target is `Hub\`. A collection on Linux can have a note with that name. `[[Hub\|x]]` does not reach it any more,
   as in Obsidian. `[[Hub\]]` does.
 - A link that reached nothing until now can reach a note, and then its field or its relationship can have a finding.
 

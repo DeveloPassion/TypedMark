@@ -3,7 +3,7 @@
 TypedMark tooling for the open [TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification).
 
 The current package provides a read-only semantic validation adapter for the
-`0.1.x` to `0.4.x` compatibility lines. JSON Schema checks are loaded from a local
+`0.1.x` to `0.5.x` compatibility lines. JSON Schema checks are loaded from a local
 TypedMarkSpecification checkout so the prose and schema repository remains the
 source of truth.
 
@@ -51,8 +51,11 @@ bun run validate update <collection-directory> --from <old-system-directory> --t
 # Plan adding a system to a collection that exists; add --write to apply
 bun run validate add <collection-directory> --system <system-directory> --schemas <specification-schema-directory>
 
-# Plan raising a collection or a system from an earlier line of the specification to 0.4; add --write to apply
+# Plan raising a collection or a system from an earlier line of the specification to 0.5; add --write to apply
 bun run validate upgrade <collection-or-system> --schemas <specification-schema-directory>
+
+# Plan another status for a checklist item of a note; add --write to apply
+bun run validate set-item <collection-directory> <note-path> --line <line> --digest <digest> --checked true --schemas <specification-schema-directory>
 
 # Plan another name for the metadata directory, such as a visible one; add --write to apply
 bun run validate rename-metadata <collection-directory> <new-name> --schemas <specification-schema-directory>
@@ -70,7 +73,7 @@ successful Core-only result. Validation runs are read-only; the vector runner
 also hashes every input file before and after evaluation.
 
 Reports identify the implemented version used for evaluation: the declared one, the
-highest implemented version of its line for a newer one, and `0.4.0` for an unsupported or
+highest implemented version of its line for a newer one, and `0.5.0` for an unsupported or
 malformed one. A newer
 compatible root remains best-effort/incomplete; an unsupported root prevents
 child interpretation and querying even when its diagnostic is suppressed.
@@ -283,13 +286,17 @@ The report of `edit` and `rename` lists the errors and warnings that the change 
 to the collection, in the preview too. They do not stop the write.
 `edit`, `rename`, and `retype` also store the derived fields and refresh `updated_at`, also of a note that moves with another one. They stop
 before a change of an `immutable` value, and the plan names the canvases and bases that still
-have the old place of a note. It also names a note with a link such as `[[Name.md]]`, which the format does
-not resolve, when the link opens another file after the change. See the
+have the old place of a note. Before line `0.5`, the format does not resolve a link such as `[[Name.md]]`, so the plan also names a note
+with such a link when it opens another file after the change. See the
 [completed-values decision](docs/decisions/074-values-that-a-write-completes.md).
 `edit`, `rename`, and `retype` also refresh each `auto` expansion that the change makes stale. The
-plan names it in `refreshed`, and in `notEvaluated` when it has no new text. No command changes
-the link in a `note_field` expansion. `retargeted` names each one that reaches another note after
-the change, or nothing. See the [refresh decision](docs/decisions/076-create-and-refresh.md).
+plan names it in `refreshed`, and in `notEvaluated` when it has no new text. The link of a `note_field` expansion follows its note like each other
+link. See the [refresh decision](docs/decisions/076-create-and-refresh.md).
+`bun src/cli.ts set-item <collection> <note-path> --line <line> --digest <digest> [--status <character>] [--checked true|false]
+--schemas <dir> [--write]` changes the character between the brackets of one checklist item. `view --format json` gives the `path`, `line`, and
+`digest` of each row of items, and `writable` says which columns a person may change through the view. When the note has another text by now, nothing is
+written, and `unresolved` has the rule `ITM-22`: make the view again. See the
+[decision about edition 0.5.0](docs/decisions/092-edition-0.5.0.md).
 `bun src/cli.ts create <collection> <note-type> [--set field=yaml]... [--name <name>]
 --schemas <dir> [--write]` creates one note from its type: its path, values, template, and
 headings, and the other side of its links. Without `--write` it prints the plan. `needs`
@@ -333,7 +340,7 @@ a path that starts with `--` is written the same way, or goes after a separate `
 `bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`. All options go before that `--`.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`create`, `edit`, `rename`, `retype`, `repair`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
+`create`, `edit`, `set-item`, `rename`, `retype`, `repair`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. It also does so for a write that an app
 in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. When that
@@ -371,15 +378,17 @@ mappings and lists inside each other is a finding of its note. When `typedmark.m
 of `create`, `edit`, `rename`, and `retype` says so in `unresolved`. A YAML value that holds itself, behind
 an alias, keeps its text in `edit` and `rename`, and an answer shows `(this value holds itself)` in its place.
 See the [decision about rare inputs](docs/decisions/079-options-and-rare-inputs.md).
-The tooling implements four specification lines: `0.1` up to `0.1.2`, `0.2` up to
-`0.2.0`, `0.3` up to `0.3.0`, which has the rules of `0.2`, and `0.4` up to `0.4.0`. A collection can hold
+The tooling implements five specification lines: `0.1` up to `0.1.2`, `0.2` up to
+`0.2.0`, `0.3` up to `0.3.0`, which has the rules of `0.2`, `0.4` up to `0.4.0`, and `0.5` up to `0.5.0`. A collection can hold
 artifacts of several lines, and the version of each artifact decides which rules apply to
-it. `upgrade` raises the versions of a collection or a system to `0.4.0`, changes nothing
+it. `upgrade` raises the versions of a collection or a system to `0.5.0`, changes nothing
 else, and stops when the collection would get a new error. Use the JSON Schemas of
-edition `0.4.0` for every line. See the [line 0.2 decision](docs/decisions/071-line-0.2.md)
+edition `0.5.0` for every line. See the [line 0.2 decision](docs/decisions/071-line-0.2.md)
 and the [translations decision](docs/decisions/073-translations.md).
 A type of line `0.4` can file its notes under `{title:safe}`, which gives `Dune: Part Two`
 the name `Dune - Part Two.md`. See the [safe-names decision](docs/decisions/075-safe-names.md).
+In line `0.5`, `[[Name.md]]` is a link to the note `Name`, a view can let a person change the status of an item, and a collection
+keeps its own `metadata_directory` when a system with another one is updated or added. See the [decision about edition 0.5.0](docs/decisions/092-edition-0.5.0.md).
 Relationships now have four kinds (`belongs_to`, `related_to`, `contains`,
 `depends_on`), one field per kind and target type, optional `inverse` fields
 whose one-sided links are `inverse_mismatch` warnings, and acyclic dependencies.
@@ -480,7 +489,7 @@ To make a French translation file:
 
    ```yaml
    ---
-   specification_version: 0.4.0
+   specification_version: 0.5.0
    translation: my-fr
    locale: fr
    texts:
@@ -625,7 +634,7 @@ empty validation report.
 
 A program without Node or a folder, such as an editor on a phone, uses `src/engine.ts`. It
 gets the files as bytes and the JSON Schemas as data. It reads, and it plans what `create`,
-`edit`, `rename`, `repair`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
+`edit`, `set-item`, `rename`, `repair`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
 `OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `exportEffectiveSchema` and `hintsOf` say what a form has to know of a type, and `resolveNoteLink` which note a link reaches. `changeOf`
 gives the files of a plan with their old and new bytes, `VaultWriter` writes such a change through the files of an app, such as
 Obsidian, and puts the old files back after a stop, and `src/folder-writes.ts` writes a plan to a

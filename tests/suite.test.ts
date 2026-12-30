@@ -18,8 +18,9 @@ test("records reproducible evidence for every golden vector", async () => {
     finishedAt: "2026-09-08T08:01:00.000Z",
   });
 
-  expect(evidence.summary).toEqual({ discovered: 177, executed: 175, passed: 175, failed: 0, skipped: 2, changed: 0 });
-  expect(evidence.query_summary).toEqual({ executed: 55, passed: 55, failed: 0, skipped: 0 });
+  expect(evidence.summary).toEqual({ discovered: 190, executed: 188, passed: 188, failed: 0, skipped: 2, changed: 0 });
+  expect(evidence.query_summary).toEqual({ executed: 63, passed: 63, failed: 0, skipped: 0 });
+  expect(evidence.write_summary).toEqual({ executed: 36, passed: 36, failed: 0 });
   expect(evidence.specification_revision).toBe("spec-test-revision");
   expect(evidence.adapter_revision).toBe("adapter-test-revision");
   expect(evidence.vectors.map((vector) => vector.name)).toContain("unsupported-required-extension");
@@ -70,10 +71,10 @@ test("the vectors of line 0.1 keep their meaning under a tool that has line 0.2 
     const golden = join(specificationRoot, "schema", "fixtures", "golden");
     for (const name of ["query-errors", "core-valid"]) cpSync(join(golden, name), join(goldenDirectory, name), { recursive: true });
     const cases = join(goldenDirectory, "query-errors", "query-cases.json");
-    writeFileSync(cases, readFileSync(cases, "utf8").replace('"specification_version": "0.5.0"', '"specification_version": "0.2.0"'));
+    writeFileSync(cases, readFileSync(cases, "utf8").replace('"specification_version": "9.0.0"', '"specification_version": "0.2.0"'));
     // A collection of a newer version of the line is reported under the edition of the vectors.
     const root = join(goldenDirectory, "core-valid", "collection", "typedmark.md");
-    writeFileSync(root, readFileSync(root, "utf8").replace("specification_version: 0.4.0", "specification_version: 0.1.99"));
+    writeFileSync(root, readFileSync(root, "utf8").replace("specification_version: 0.5.0", "specification_version: 0.1.99"));
     const evidence = await runConformanceSuite({
       goldenDirectory,
       schemaDirectory,
