@@ -10,6 +10,7 @@ export { type CollectionFiles, type Entry, type EntryKind, type FolderState, Mem
 export type { CollectionModel, CollectionNote, ManagedNote, PlannedFiles } from "./collection-model";
 export { type CollectionState, collectionState, refuseChanged } from "./collection-state";
 export { type CreatePlan, type CreateRequest, planCreate } from "./create";
+export { holdsItself } from "./cycles";
 export { diffOf, type FileDiff, type Part } from "./diff";
 export { EffectiveSchemaError, exportEffectiveSchema } from "./effective-schema";
 export { EditError, type EditPlan, type EditRequest, planEdit } from "./edits";
