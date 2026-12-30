@@ -20,7 +20,7 @@ test("records reproducible evidence for every golden vector", async () => {
 
   expect(evidence.summary).toEqual({ discovered: 190, executed: 188, passed: 188, failed: 0, skipped: 2, changed: 0 });
   expect(evidence.query_summary).toEqual({ executed: 63, passed: 63, failed: 0, skipped: 0 });
-  expect(evidence.write_summary).toEqual({ executed: 36, passed: 36, failed: 0 });
+  expect(evidence.write_summary).toEqual({ executed: 38, passed: 38, failed: 0 });
   expect(evidence.specification_revision).toBe("spec-test-revision");
   expect(evidence.adapter_revision).toBe("adapter-test-revision");
   expect(evidence.vectors.map((vector) => vector.name)).toContain("unsupported-required-extension");

@@ -10,6 +10,8 @@ The edition lets a writer do four things that the format forbade or left open. T
   a reason and no written file, and the rule in it can be another one. An edition without such cases runs as before.
 - **`[[Name.md]]` is a link by file name, from line 0.5 only.** The type of the note with the link says the line, and `typedmark.md` does so for a note without a type (`FND-96`). The name comes before the file name, and the file name before the alias (`NL-18`). A
   resolution says when it is one, because only then a rewritten link keeps `.md` (`ER-8`). A link by the name `x.md` of the note `x.md.md` gets no extension, in each line.
+- **A rewritten path gets `.md` when it does not reach the note without it, in each line** (`ER-8`, `ER-9`). `[[Memos/Agents]]` becomes `[[Memos/AGENTS.md.md]]` when the note gets the title `AGENTS.md`, and a note `x.png` beside a file with that name is another case, because a path looks for the
+  file first (`NL-17`). The older text had no answer, so the rename was refused.
 - **The link of a `note_field` expansion follows its note, in each line** (`ER-49`). No earlier rule says what a writer does with it, and a link that silently shows the value of another note helps nobody. It goes through the same function as a link in the body, so a link that cannot follow
   stops the write (`ER-10`). `retargeted` in the plans had these links before, and is gone.
 - **In a start marker, only the characters of the target change.** The rest of the JSON keeps its spaces, its order, and its escapes. A hyphen beside another one is written as `\u002d` (`RHT-175`). The marker is read again, and the write stops when anything but the link differs (`ER-14`).
