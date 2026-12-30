@@ -21,7 +21,10 @@ Status: 2026-12-29. Step 4 of the [plugin decision](086-obsidian-plugin.md), for
 - **`scopeOf` tells a caller what to read,** from the bytes of `typedmark.md`: the metadata directory, and whether a file or a complete folder is excluded. `isWork` knows the work folder of a writer.
   `src/snapshot.ts` and `src/collection-state.ts` use the same function.
 - **`changeOf(reading, plan)` gives a change without a disk:** each file with its new and its old bytes, each file that goes with its bytes, the moves of notes and of other files, and the folders that change their case. The names are the ones
-  that the folders list. It stops when a file is not the one of the plan. `applyEdit` makes its write from it.
+  that the folders list. It stops when something in the plan is unresolved, and when a file is not the one of the plan. `applyEdit` makes its write from it.
+- **A refused plan holds no write.** Its `files`, `removed`, and `carried` are empty, and a refused `retype` has no `edit`.
+- **The state follows a link on `schemas` and on `property-sets`,** because the model reads the types and the property sets through it. A change behind such a link after the plan stops the write. Before, `edit` did not see it,
+  and `retype` refused each collection with such a link.
 - **What writes to a folder is in one module,** `src/folder-writes.ts`. `suggest-types --write` has a plan too: `planSuggestions` chooses the notes, and `applySuggestions` writes them.
 - **`retype` plans on planned files.** The converted note lies over the files of the reading, and the edit planner works on that. The result is validated as it will be after the write. Nothing is copied.
   The planner looks at the files several times. When a later look differs from the first one, the plan stops, as it did when the copy differed.
@@ -30,7 +33,7 @@ Status: 2026-12-29. Step 4 of the [plugin decision](086-obsidian-plugin.md), for
 ## What a caller does
 
 It reads `typedmark.md` and gets a scope. It walks the folders, and gives each file with `set`, each folder with `mark`, and each link with `mark`. It does not walk an excluded folder, and marks it as `unlisted`. Of an excluded file
-and of an attachment, the name is enough. After an event, it calls `set`, `mark`, or `delete` for that one path. After a change of `typedmark.md`, it walks again. Before a write, it compares `collectionState` of the files with the state of the plan
+and of an attachment, the name is enough. A canvas and a base need their content, because a plan names each one that names the old place of a note; a plan that moves something stops at one without it. `reading` asks whether Windows has the files, and for the complete path of the collection. A folder without a `mark` goes with its last file, and on a disk it stays, so each folder needs one. After an event, it calls `set`, `mark`, or `delete` for that one path. After a change of `typedmark.md`, it walks again. Before a write, it compares `collectionState` of the files with the state of the plan
 (`refuseChanged`).
 
 ## What differs from before
@@ -38,13 +41,15 @@ and of an attachment, the name is enough. After an event, it calls `set`, `mark`
 - `leftBehind` of a `retype` names links too, as the one of an edit does. A copy did not have them.
 - `notRewritten` of a `retype` also names a canvas that names a note from above the collection. The path of the copy was another one.
 - An attachment that nobody may read no longer stops a `retype`.
+- `retype` works in a collection whose `schemas` folder is a link, as `edit` does.
 - When several files would stay in a folder that changes its case, the message names the first one in the order of the names, and not in the order of the disk.
 
 ## Limits
 
 - An unlisted folder can only be an excluded one. The model stops at another one, as it does at a folder that nobody may read.
 - An excluded folder that is empty counts as one that can hold something. So a rename that changes the case of a folder around it stops in memory, and goes on from a folder.
-- `MemoryFiles` folds only ASCII letters, as in 081.
+- `MemoryFiles` folds a name letter by letter with the rules of JavaScript. A disk can have another rule for a rare letter. Then a plan stops at a name that is free on that disk.
+- `MemoryFiles` follows no link. With a link on `schemas` or `property-sets`, a plan and a model from memory stop with a reason, and the CLI goes on.
 - A file that goes away while a plan is made stops the plan with the error of the disk, as before.
 - `adopt`, `instantiate`, `compose`, `add`, `update`, and `upgrade` still need a folder.
 

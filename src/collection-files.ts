@@ -1,3 +1,5 @@
+import { sameBytes } from "./bytes";
+
 export type EntryKind = "file" | "folder" | "link" | "other";
 export interface Entry {
   readonly name: string;
@@ -38,20 +40,28 @@ export function withFiles(base: CollectionFiles, added: MemoryFiles): Collection
       return [...entries.values()].sort(byName);
     },
     read: (path, patient) => (added.has(path) ? added : base).read(path, patient),
-    realName: base.realName,
+    ...(base.realName ? { realName: (path: string) => base.realName!(path) } : {}),
   };
 }
 
-const NOTHING = new Uint8Array();
 /**
- * The form in which a disk without case compares a name. The format has only names in ASCII, and only those are
- * looked up in a form that no list gave. The rules of JavaScript for other letters are not the ones of a disk.
+ * The form in which a disk without case compares a name: letter by letter. No disk writes `ß` as `SS`, or finds a name
+ * in ASCII under another letter. For a rare letter a disk can differ. Then a place counts as taken here, so a plan
+ * stops and writes over nothing.
  */
-const folded = (name: string) => name.replace(/[a-z]+/g, (letters) => letters.toUpperCase());
+const folded = (name: string) =>
+  /^[\0-\x7f]*$/.test(name)
+    ? name.toUpperCase()
+    : name.replace(/./gsu, (letter) => {
+        const upper = letter.toUpperCase();
+        return upper.length === letter.length && (letter < "\x80" || upper >= "\x80") ? upper : letter;
+      });
 
 /** A link. Nobody follows it, so only its place is known. */
 const LINK = Symbol("link");
-type Held = Folder | Uint8Array | typeof LINK;
+/** A file of which only the name is known. */
+const NAMED = Symbol("file");
+type Held = Folder | Uint8Array | typeof LINK | typeof NAMED;
 
 class Folder {
   readonly entries = new Map<string, Held>();
@@ -84,9 +94,11 @@ const kindOf = (held: Held): EntryKind => (held instanceof Folder ? "folder" : h
 const failure = ([code, reason]: readonly [string, string], syscall: string, path: string) =>
   Object.assign(new Error(`${code}: ${reason}, ${syscall} '${path || "."}'`), { code, syscall, path });
 const NOT_A_FOLDER = ["ENOTDIR", "not a directory"] as const;
+const NO_CONTENT = ["ENODATA", "nobody gave its content"] as const;
 const IS_A_FOLDER = ["EISDIR", "illegal operation on a directory"] as const;
 const MISSING = ["ENOENT", "no such file or directory"] as const;
 const UNKNOWN = ["EACCES", "nobody gave what is in it"] as const;
+const UNFOLLOWED = ["EACCES", "it is a link, and files in memory do not say what is behind one"] as const;
 const segmentsOf = (path: string): string[] => {
   const segments = path.split("/");
   if (segments.some((segment) => ["", ".", ".."].includes(segment))) throw failure(["EINVAL", "invalid argument"], "open", path);
@@ -94,8 +106,9 @@ const segmentsOf = (path: string): string[] => {
 };
 
 /**
- * Files in memory. Of a file that is no Markdown only the path counts, because no rule reads what
- * is in it, so a caller can leave its content out. `ignoresCase` says whether the disk that they
+ * Files in memory. Of a file that is no Markdown only the path counts for a model, because no rule reads what
+ * is in it, so a caller can leave its content out. A plan also reads each canvas and each base. To read a file whose
+ * content nobody gave is an error, and no empty file. `ignoresCase` says whether the disk that they
  * come from finds a name in another case, as the disks of Windows and macOS do. That is for reading: `set` and
  * `delete` take a path as its folders list it, and two names that a folder lists are two files.
  *
@@ -113,12 +126,12 @@ export class MemoryFiles implements CollectionFiles {
   }
 
   /** The content of a new file or of one that changed. */
-  set(path: string, content: Uint8Array = NOTHING): void {
+  set(path: string, content?: Uint8Array): void {
     const segments = segmentsOf(path);
     const name = segments.pop()!;
     const folder = this.#folder(segments);
     if (folder?.entries.get(name) instanceof Folder) throw failure(IS_A_FOLDER, "open", path);
-    folder?.set(name, content);
+    folder?.set(name, content ?? NAMED);
   }
 
   /**
@@ -156,10 +169,19 @@ export class MemoryFiles implements CollectionFiles {
 
   /** Whether there is a file with exactly this path. */
   has(path: string): boolean {
+    const found = this.#own(path);
+    return found !== undefined && kindOf(found) === "file";
+  }
+  /** Whether this is what the file with exactly this path has, or that nobody gave it. */
+  holds(path: string, content: Uint8Array | undefined): boolean {
+    const found = this.#own(path);
+    return found instanceof Uint8Array ? content !== undefined && sameBytes(found, content) : found === NAMED && !content;
+  }
+  #own(path: string): Held | undefined {
     const segments = path.split("/");
     let found: Held | undefined = this.#root;
     for (const segment of segments) found = found instanceof Folder ? found.entries.get(segment) : undefined;
-    return found !== undefined && kindOf(found) === "file";
+    return found;
   }
   exists(path: string): boolean {
     return this.#at(path) !== undefined;
@@ -170,13 +192,15 @@ export class MemoryFiles implements CollectionFiles {
   }
   list(folder: string): Entry[] {
     const found = this.#at(folder);
-    if (found === LINK || (found instanceof Folder && found.unlisted)) throw failure(UNKNOWN, "scandir", folder);
+    if (found === LINK) throw failure(UNFOLLOWED, "scandir", folder);
+    if (found instanceof Folder && found.unlisted) throw failure(UNKNOWN, "scandir", folder);
     if (!(found instanceof Folder)) throw failure(found ? NOT_A_FOLDER : MISSING, "scandir", folder);
     return [...found.entries].map(([name, entry]) => ({ name, kind: kindOf(entry) })).sort(byName);
   }
   read(path: string): Uint8Array {
     const found = this.#at(path);
-    if (found === LINK) throw failure(UNKNOWN, "open", path);
+    if (found === LINK) throw failure(UNFOLLOWED, "open", path);
+    if (found === NAMED) throw failure(NO_CONTENT, "open", path);
     if (!found || found instanceof Folder) throw failure(found ? IS_A_FOLDER : MISSING, "open", path);
     return found;
   }

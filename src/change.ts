@@ -6,7 +6,7 @@ import { InputError, reasonOf } from "./errors";
 import { namesOf, type Recased } from "./names";
 
 /** The part of a plan that says what to write. */
-export type PlannedWrite = Pick<EditPlan, "moves" | "files" | "removed" | "carried" | "recased" | "read" | "state">;
+export type PlannedWrite = Pick<EditPlan, "moves" | "files" | "removed" | "carried" | "recased" | "read" | "state"> & Partial<Pick<EditPlan, "unresolved">>;
 
 /** What a plan does to the files, by their names as the folders list them. A writer needs nothing else of the plan but its state. */
 export interface Change {
@@ -22,8 +22,10 @@ export interface Change {
   recased: Recased[];
 }
 
-/** The change of a plan with nothing unresolved. It stops when a file is not as the plan read it, or when a path stands for several files. */
+/** The change of a plan. It stops when something is unresolved, when a file is not as the plan read it, or when a path stands for several files. */
 export function changeOf({ files }: { files: CollectionFiles }, plan: PlannedWrite): Change {
+  // What is left of such a plan is no smaller change: it could take a note away and write it nowhere.
+  if (plan.unresolved?.length) throw new InputError("The plan has unresolved issues; nothing was written");
   const names = namesOf(files);
   const pathsOf = ({ from, to }: { from: string; to: string }) => ({ from: names.of(from), to: names.of(to) });
   const old = (path: string) => {

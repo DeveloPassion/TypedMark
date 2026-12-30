@@ -297,7 +297,7 @@ test("a disk that ignores case finds a folder of the format in another case, als
   expect(types(true)).toEqual(["project"]);
   expect(types(false)).toEqual([]);
   // These two names have one lowercase form, and Windows keeps both files.
-  const memory = new MemoryFiles([["A/n.md"], ["A/ẞ.md", Buffer.from("1")], ["A/ß.md", Buffer.from("2")]], { ignoresCase: true });
+  const memory = new MemoryFiles([["A/n.md", Buffer.alloc(0)], ["A/ẞ.md", Buffer.from("1")], ["A/ß.md", Buffer.from("2")]], { ignoresCase: true });
   expect(memory.list("a").map(({ name }) => name)).toEqual(["n.md", "ß.md", "ẞ.md"]);
   expect(["a/N.MD", "A/ẞ.md", "A/ß.md", "A/SS.md"].map((path) => memory.exists(path) && Buffer.from(memory.read(path)).toString())).toEqual([
     "",

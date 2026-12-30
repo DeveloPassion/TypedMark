@@ -8,13 +8,16 @@ import { scopeOf } from "./scope";
 /**
  * What a plan depends on, by normalized path: the digest of the configuration, of each Markdown
  * file in the metadata directory, and of each note. Of every other file only the path counts,
- * because no rule reads what is in it. Several files with one path have one entry.
+ * because no rule reads what is in it. Several files with one path have one entry. The model reads the
+ * types and the property sets through a link on their folder, so these files count too.
  */
 export type CollectionState = Map<string, string>;
 
 const CONFIGURATION = "typedmark.md";
 const NAMED = "a file";
 const UNREADABLE = "unreadable";
+/** Folders of the metadata directory that the model reads through a link. */
+const FOLLOWED = ["schemas", "property-sets"];
 
 /**
  * The state of a collection. A plan takes it before it reads anything else, so each later
@@ -56,6 +59,11 @@ export function collectionState(files: CollectionFiles, { notes = true } = {}): 
         // The model reads no links and no nested collections (CM-545 to CM-547).
         else if (kind === "folder") {
           if (own || !files.exists(`${path}/${CONFIGURATION}`)) visit(path, inGit);
+        } else if (kind === "link" && FOLLOWED.some((folder) => path.normalize("NFC") === `${scope.metadata}/${folder}`)) {
+          for (const { name: file, kind: at } of files.list(path)) {
+            const artifact = `${path}/${file}`;
+            if (at === "file" && file.endsWith(".md")) attempt(artifact, () => add(artifact, digest(files.read(artifact, true))));
+          }
         } else if (kind !== "file") return;
         // A lock of a moment must not look like a file that nobody may read.
         else if (path.endsWith(".md")) add(path, own || notes ? digest(files.read(path, own)) : NAMED);

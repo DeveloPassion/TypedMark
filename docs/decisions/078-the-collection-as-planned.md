@@ -58,8 +58,8 @@ write reads each note once more: 0.08 s and 0.8 s. Reading the model takes 1.3 s
 - When another write fails during the plan and puts its files back, the state is the same again.
   The digest of each note shows a text of that time, but not a schema that `update` had replaced.
 - The model reads schemas and property sets through a link on the metadata directory's folders. The
-  state does not follow that link, so a change behind it is not seen. This concerns `create`, `edit`,
-  `rename`, and `suggest-types`, and with a link on `property-sets` also `retype`.
+  state did not follow that link, so a change behind it was not seen. Corrected by
+  [decision 088](088-planners-on-files.md): the state follows it.
 - When another program holds a file of the work folder at the end of a write, that folder stays. The
   write is complete, and `update --recover` only removes the folder.
 - On another machine, a write in a synced folder is seen only when its files arrive.

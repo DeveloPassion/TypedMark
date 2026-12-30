@@ -90,7 +90,7 @@ with the functions of the [read-commands decision](077-read-commands.md).
 
 - Each `execute` that needs the collection reads all files, and parses only the notes that changed
   ([decision 081](081-open-collection.md)). On 2,000 notes, a read takes about 0.2 seconds on a Windows machine, and a plan
-  of an edit about 0.6. `retype` takes longer, because it validates a copy of the collection. Code
+  of an edit about 0.6. `retype` took longer, because it validated a copy of the collection until [decision 088](088-planners-on-files.md). Code
   without an operation took less than 20 milliseconds.
 - `apply` refuses after any change of the collection since the plan, as `--write` does
   ([decision 078](078-the-collection-as-planned.md)). While somebody works in the collection, a plan that waits

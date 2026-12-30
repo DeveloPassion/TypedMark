@@ -27,7 +27,7 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
   `src/collection-state.ts`.
 - **`MemoryFiles` learns what a planner asks of a disk.** It gets links, folders that are empty, and folders that nobody listed, such as an excluded one.
   `OpenCollection` takes them too. Today it has files only, so an emptied `projects` would be gone in memory, and a plan for `Projects/`
-  would be wrong on a disk that ignores case. `MemoryFiles` folds only ASCII letters. For another letter, the look at the disk before the write finds a taken name.
+  would be wrong on a disk that ignores case. `MemoryFiles` folds each letter by itself ([088](088-planners-on-files.md)). For a rare letter with another rule on the disk, the look at the disk before the write finds a taken name.
 - **`retype` plans on planned files,** as `src/first-type.ts` does. It copies nothing any more, on a disk either.
 - **A plan becomes a change without a disk.** `changeOf(reading, plan)` gives the files with their old and new bytes, the moves of notes and of carried files,
   and the folders that change their case. The plan has only digests, so the old bytes come from the reading.
@@ -52,7 +52,7 @@ it makes a copy in the temporary folder. So a planner needs the answers of a dis
   does nothing.
 - **It loads what the CLI reads.** Obsidian leaves hidden files out of its index, and the format does not (`CM-549`). So
   the plugin walks the folders with the adapter. A folder that `exclude_paths` leaves out completely is one entry that nobody listed, and of another excluded file
-  only the name is given. After a change of `typedmark.md`, the plugin walks again. In a vault that is a
+  only the name is given, except for a canvas and a base. After a change of `typedmark.md`, the plugin walks again. In a vault that is a
   collection, the README files of other plugins in `.obsidian` are notes, as they are for the CLI. The plugin says how to exclude
   `.obsidian/**` and `.trash/**`, and does not change the configuration.
 - **Two things come from a look at the disk:** whether it ignores case, with a question for `TYPEDMARK.MD`, and on a desktop the real names and the links.

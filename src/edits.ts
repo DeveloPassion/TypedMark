@@ -14,7 +14,7 @@ import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links"
 import { changedLists, type GivenItems, type UnchangedItem } from "./list-items";
 import { refreshExpansions, retargetedLinks, type ExpansionReport } from "./expansion-refresh";
 import { compareFieldValues, type FieldDefinition } from "./field-values";
-import { collectionState, withNotesOf, type CollectionState } from "./collection-state";
+import { collectionState, refuse, withNotesOf, type CollectionState } from "./collection-state";
 import { digest } from "./digest";
 import {
   admittedBy,
@@ -1568,7 +1568,9 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       let text: string;
       try {
         text = textOf(files.read(disk.of(path)));
-      } catch {
+      } catch (error) {
+        // A file in memory without its content says nothing about a place, and a file that nobody may read is left as it is.
+        if ((error as { code?: string }).code === "ENODATA") throw error;
         continue;
       }
       if (namesOldPlace(path, text, reading.folder, moved, (link, later) => (later ? resolved(link, mapped(path), after) : resolved(link, path, model))))
@@ -1695,6 +1697,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   }
   if (plan.unresolved.length) {
     plan.files = [];
+    plan.removed = [];
     plan.carried = [];
     delete plan.recased;
   }
@@ -1735,8 +1738,11 @@ function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, r
     const file = planned.get(path);
     if (file) file.content = content;
     else {
+      const read = model.documents.find((document) => document.path === path)?.digest;
+      // The later look found another collection than the first one.
+      if (!read) refuse([path]);
       plan.files.push({ path, content });
-      plan.read.set(path, model.documents.find((document) => document.path === path)!.digest!);
+      plan.read.set(path, read!);
     }
   }
   const retargeted = retargetedLinks(before, after, (path) => targets.get(path) ?? path);

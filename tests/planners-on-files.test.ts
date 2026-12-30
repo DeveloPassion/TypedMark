@@ -7,7 +7,7 @@ import { diskFiles } from "../src/disk-files";
 import type { EditPlan, OpenCollection, Reading } from "../src/engine";
 import * as onDisk from "../src/engine";
 import { readingOf, schemasIn } from "../src/folder";
-import { applyEdit, applySuggestions } from "../src/folder-writes";
+import { applyEdit, applyRetype, applySuggestions } from "../src/folder-writes";
 import { ignoresCase } from "../src/names";
 import { WORK } from "../src/paths";
 
@@ -23,6 +23,7 @@ beforeAll(async () => {
 const roots: string[] = [];
 afterAll(() => roots.forEach((root) => fs.rmSync(root, { recursive: true, force: true })));
 
+const HERE = { windows: false, folder: "" };
 const runtime = { instant: () => "2026-12-29T10:00:00Z", uuid: () => "00000000-0000-4000-8000-000000000001" };
 const LINK = "type: link, format: note_link, nullable: true";
 const type = (name: string, storage: string, fields: string, more = "") =>
@@ -170,7 +171,7 @@ describe("a plan through the bundle, with files in memory, is the one from the f
 test("the change of a plan is what the writer leaves on the disk", () => {
   const written: string[] = [];
   const check = (root: string, engine: Engine, plan: Parameters<Engine["changeOf"]>[1], write: () => void) => {
-    const change = engine.changeOf(walked(engine, root).reading(), plan);
+    const change = engine.changeOf(walked(engine, root).reading(HERE), plan);
     const expected = new Map(filesBelow(root));
     const take = (path: string) => {
       const content = expected.get(path)!;
@@ -221,8 +222,8 @@ test("the change of a plan is what the writer leaves on the disk", () => {
 
 test("a change stops when a file is not the one of the plan", () => {
   const open = walked(bundled, collection());
-  const plan = bundled.planEdit(open.reading(), { path: "Projects/P/P.md", renameTo: "Projects/Z/Z.md", runtime });
-  const change = () => bundled.changeOf(open.reading(), plan);
+  const plan = bundled.planEdit(open.reading(HERE), { path: "Projects/P/P.md", renameTo: "Projects/Z/Z.md", runtime });
+  const change = () => bundled.changeOf(open.reading(HERE), plan);
   expect(change().removed.map(({ path }) => path)).toContain("Projects/P/P.md");
   open.set("Projects/P/P.md", new TextEncoder().encode("another text"));
   expect(change).toThrow("Projects/P/P.md changed after the plan; nothing was written");
@@ -232,15 +233,15 @@ test("a change stops when a file is not the one of the plan", () => {
 
 test("a state in memory tells what changed after a plan", () => {
   const open = walked(bundled, collection());
-  const plan = bundled.planEdit(open.reading(), { path: "Tasks/B.md", set: { status: "todo" }, runtime });
-  const look = () => bundled.refuseChanged(plan.state, bundled.collectionState(open.reading().files));
+  const plan = bundled.planEdit(open.reading(HERE), { path: "Tasks/B.md", set: { status: "todo" }, runtime });
+  const look = () => bundled.refuseChanged(plan.state, bundled.collectionState(open.reading(HERE).files));
   look();
   open.set("People/Loose.md", new TextEncoder().encode("mine"));
   expect(look).toThrow("The collection changed after the plan: People/Loose.md. Make the plan again; nothing was written");
 });
 
 test("no planner starts beside another write", () => {
-  const reading = walked(bundled, collection()).reading({ interrupted: "A write was interrupted" });
+  const reading = walked(bundled, collection()).reading({ ...HERE, interrupted: "A write was interrupted" });
   const stopped = [{ rule: "ER-14", message: "A write was interrupted" }];
   const { planCreate, planEdit, planRepair, planRetype, planSuggestions } = bundled;
   expect(planEdit(reading, { path: "Tasks/B.md", set: { status: "todo" } }).unresolved).toEqual(stopped);
@@ -270,7 +271,7 @@ test("a retype writes nothing, and makes no copy", () => {
 describe("on a disk that ignores case", () => {
   const encoded = Object.entries(START).map(([path, text]) => [path, new TextEncoder().encode(text)] as const);
   const opened = (ignoresCase: boolean) => new onDisk.OpenCollection(registry, new onDisk.MemoryFiles(encoded, { ignoresCase }));
-  const rename = (open: OpenCollection, path: string, renameTo: string) => onDisk.planEdit(open.reading(), { path, renameTo, runtime });
+  const rename = (open: OpenCollection, path: string, renameTo: string) => onDisk.planEdit(open.reading(HERE), { path, renameTo, runtime });
 
   test("a rename changes the case of a folder, and only when all of it goes along", () => {
     const open = opened(true);
@@ -302,6 +303,21 @@ describe("on a disk that ignores case", () => {
     );
     open.delete("Later");
     expect(rename(open, "Inbox/Cafe\u0301.md", "later/C.md").unresolved).toEqual([]);
+  });
+
+  test("a letter outside ASCII has two cases too", () => {
+    const open = opened(true);
+    open.set("\u00c9t\u00e9/One.md", new TextEncoder().encode("one"));
+    expect(rename(open, "Tasks/B.md", "\u00e9t\u00e9/B.md").unresolved[0]!.message).toBe(
+      "\u00e9t\u00e9/B.md cannot be used: the name of the folder \u00e9t\u00e9 on the disk is \u00c9t\u00e9",
+    );
+    expect(rename(open, "\u00c9t\u00e9/One.md", "\u00e9t\u00e9/One.md")).toMatchObject({
+      unresolved: [],
+      recased: [{ from: "\u00c9t\u00e9", to: "\u00e9t\u00e9" }],
+    });
+    // One letter never stands for two, and a name of the format has only letters in ASCII.
+    const files = new onDisk.MemoryFiles([["stra\u00dfe.md"], ["\u017fchemas.md"]], { ignoresCase: true });
+    expect([files.exists("STRA\u1e9eE.md"), files.exists("STRASSE.md"), files.exists("schemas.md")]).toEqual([false, false, false]);
   });
 });
 
@@ -343,7 +359,7 @@ test("files in memory know folders, links, and folders that nobody listed", () =
 
 test("a collection that came from a folder gives no reading, because it does not have everything", () => {
   const open = new onDisk.OpenCollection(registry).load({ files: () => new onDisk.MemoryFiles([]), blockedPaths: new Set(), fingerprint: "1" });
-  expect(() => open.reading()).toThrow("comes from a folder");
+  expect(() => open.reading(HERE)).toThrow("comes from a folder");
   expect(() => open.mark("A", "folder")).toThrow("comes from a folder");
 });
 
@@ -363,4 +379,51 @@ test("the configuration tells what to read", () => {
     expect([standard.metadata, standard.excludes(".git", "folder"), standard.excludes("A.md", "file")]).toEqual([".typedmark", true, false]);
   }
   expect([WORK, `${WORK}-1a2b`, "Notes"].map(isWork)).toEqual([true, true, false]);
+});
+
+test("a plan that is refused gives no change", () => {
+  const reading = walked(bundled, collection()).reading(HERE);
+  const taken = bundled.planEdit(reading, { path: "Tasks/B.md", renameTo: "Tasks/P/A.md", runtime });
+  expect(taken.unresolved).not.toEqual([]);
+  expect([taken.files, taken.removed]).toEqual([[], []]);
+  expect(() => bundled.changeOf(reading, taken)).toThrow("The plan has unresolved issues; nothing was written");
+  // Another note points to this one through a field for its type, and nobody accepted that.
+  const retype = bundled.planRetype(reading, "Projects/P/P.md", "task", { runtime, values: { parent: "[[Q]]" } });
+  expect(retype.affected.map(({ path }) => path)).toContain("Tasks/P/A.md");
+  expect(retype.unresolved).toHaveLength(1);
+  expect([retype.edit, retype.content]).toEqual([undefined, undefined]);
+});
+
+test("a file whose content nobody gave is no empty file", () => {
+  const open = walked(bundled, collection());
+  const rename = () => bundled.planEdit(open.reading(HERE), { path: "Tasks/B.md", renameTo: "Tasks/C.md", runtime }).unresolved;
+  open.set("Board.canvas");
+  expect(rename).toThrow("nobody gave its content, open 'Board.canvas'");
+  open.set("Board.canvas", new Uint8Array());
+  expect(rename()).toEqual([]);
+  open.set("Private/Board.canvas");
+  open.set("Projects/P/plan.png");
+  expect(rename()).toEqual([]);
+  open.set("People/Loose.md");
+  expect(() => open.model()).toThrow("nobody gave its content, open 'People/Loose.md'");
+});
+
+test("a change of a type behind a link stops the write (ER-14)", () => {
+  const root = collection();
+  const behind = fs.mkdtempSync(join(tmpdir(), "typedmark-behind-"));
+  roots.push(behind);
+  fs.cpSync(join(root, ".typedmark/schemas"), behind, { recursive: true });
+  fs.rmSync(join(root, ".typedmark/schemas"), { recursive: true });
+  fs.symlinkSync(behind, join(root, ".typedmark/schemas"), "junction");
+  const reading = () => readingOf(root, schemaDirectory, { registry });
+  const edit = onDisk.planEdit(reading(), { path: "Tasks/B.md", set: { status: "todo" }, runtime });
+  const retype = onDisk.planRetype(reading(), "Projects/Q.md", "task", { runtime, accept: ["People/Loose.md"] });
+  expect([edit.unresolved, retype.unresolved]).toEqual([[], []]);
+  const file = join(behind, "task.md");
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("folder_pattern: Tasks", "folder_pattern: Works"));
+  for (const write of [() => applyEdit(root, edit), () => applyRetype(root, retype)])
+    expect(write).toThrow("The collection changed after the plan: .typedmark/schemas/task.md.");
+  expect(fs.readFileSync(join(root, "Tasks/B.md"), "utf8")).toBe(START["Tasks/B.md"]!);
+  // Files in memory follow no link, and the reason says so.
+  expect(() => bundled.planEdit(walked(bundled, root).reading(HERE), { path: "Tasks/B.md", set: { status: "todo" } })).toThrow("it is a link");
 });

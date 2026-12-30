@@ -104,7 +104,7 @@ export interface RetypePlan {
   content?: string;
   /** What gets worse on other notes. Each error needs a decision: change that note first, or accept it. */
   affected: AffectedNote[];
-  /** The atomic write: the note, every move, and every link rewrite (RT-12, ER-14). */
+  /** The atomic write: the note, every move, and every link rewrite (RT-12, ER-14). Absent when the plan cannot be applied. */
   edit?: EditPlan;
 }
 
@@ -369,7 +369,10 @@ export function planRetype(reading: Reading, notePath: string, to: string, optio
 
   plan.content = `---\n${stringify(frontmatter, { version: "1.2" })}---\n${body ? `\n${body.replace(/\n*$/u, "\n")}` : ""}`;
   if (!plan.unresolved.length) planWrite(reading, forms[0]!, plan, model, withNotesOf(seen, model), options, unresolved);
-  if (plan.unresolved.length) delete plan.content;
+  if (plan.unresolved.length) {
+    delete plan.content;
+    delete plan.edit;
+  }
   return plan;
 }
 

@@ -49,8 +49,9 @@ of `edit`, `rename`, and `retype` stops with `ER-14` and a reason when a target:
   model has the name on the disk, so links would not reach the note, and a pattern of
   `exclude_paths` would not match the path as it was given
 
-The plans of `retype`, `update`, and `add` work on a copy without links and nested
-collections, so they also look at the collection itself. The write looks once more.
+The plans of `update` and `add` work on a copy without links and nested
+collections, so they also look at the collection itself. The plan of `retype` did too, until
+[decision 088](088-planners-on-files.md). The write looks once more.
 `./A.md`, `Inbox//A.md`, and `Inbox/../A.md` get one normalized form first.
 
 ## A name that changes only its case

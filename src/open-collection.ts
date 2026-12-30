@@ -1,4 +1,3 @@
-import { sameBytes } from "./bytes";
 import { type FolderState, MemoryFiles } from "./collection-files";
 import type { CollectionModel } from "./collection-model";
 import { ignoresCase } from "./names";
@@ -43,18 +42,23 @@ export class OpenCollection {
     return this;
   }
 
-  /** A file that is new or that changed, by its path as the folders list it. The content of a file that is no Markdown can be left out. */
-  set(path: string, content: Uint8Array = new Uint8Array()): void {
+  /**
+   * A file that is new or that changed, by its path as the folders list it. The content can be left out when the
+   * configuration excludes the file, and when it is no Markdown, no canvas, and no base. A plan reads each canvas and
+   * each base, to name those that have the old place of a note, so it stops at one without content.
+   */
+  set(path: string, content?: Uint8Array): void {
     this.#refuseLoaded();
-    if (this.#files.has(path) && sameBytes(this.#files.read(path), content)) return;
+    if (this.#files.holds(path, content)) return;
     // A copy, because the caller can use its bytes again. `slice` of a Buffer is no copy.
-    this.#files.set(path, new Uint8Array(content));
+    this.#files.set(path, content && new Uint8Array(content));
     this.#model = undefined;
   }
 
   /**
    * What is at a path that has no file here, for a plan: a folder, one of which nobody gives the content,
-   * such as an excluded one, or a link. A folder that is only the way to a file needs no call.
+   * such as an excluded one, or a link. A plan needs a call for each folder that is there: one without a call
+   * goes with its last file, and on a disk it stays.
    */
   mark(path: string, kind: "folder" | "unlisted" | "link"): void {
     this.#refuseLoaded();
@@ -74,10 +78,10 @@ export class OpenCollection {
   }
 
   /**
-   * What a planner needs, for the files as they are now. A caller that walks a folder says what it knows of it:
-   * whether Windows has it, its path, and why no write can start.
+   * What a planner needs, for the files as they are now. The caller says what it knows of their folder: whether Windows
+   * has it, its complete path, and why no write can start.
    */
-  reading({ windows = false, folder = "", interrupted }: Partial<Pick<Reading, "windows" | "folder" | "interrupted">> = {}): Reading {
+  reading({ windows, folder, interrupted }: Pick<Reading, "windows" | "folder" | "interrupted">): Reading {
     // `load` leaves out excluded files, links, and empty folders, and a plan must see that a place is taken.
     this.#refuseLoaded();
     return { files: this.#files, ...this.reuse, ignoresCase: ignoresCase(this.#files), windows, folder, interrupted };
