@@ -19,6 +19,7 @@ The edition lets a writer do four things that the format forbade or left open. T
 - **An item that has the status already gives a plan without files.** It is no error, and no time changes.
 - **A view says what a person may change.** `writable` of a field is `status` or `checked`, so the caller knows which of the two to send. Only rows of items have `line` and `digest`. `read` gives the digest of a note too, for a caller without a view.
 - **`writable` on a field of an older view has the rule `CM-413`,** in the code and not in the JSON Schema, because one set of schemas serves all lines.
+- **A tree never shows checklist items** (`ITM-18`). From line 0.5 such a view is invalid. In an older line it stays valid, but the engine refuses to present it, because it would show only the first item of each note.
 - **A collection keeps the name of its metadata directory** in `update` and `add`, from line 0.5 of its `typedmark.md` (`SCE-198`). Both releases and the other sources are read below their own directories, and compared at the path in the collection. The plan, `--keep`, `--take`, and `--replace` have the paths of
   the collection. A new composition still needs one name (`SCE-58`).
 
@@ -34,6 +35,7 @@ In a collection with 2,000 notes of 1.7 KB, a tick takes as long as an edit of o
 ## Verification
 
 - `tests/item-status.test.ts`: the places of an item, each refusal, the answer of a view, a change by another program before a write on a disk and in a vault, and the command.
+- `tests/present.test.ts`: a tree of items in line 0.4 and in line 0.5, with two items in one note.
 - `tests/expansion-refresh.test.ts` and `tests/create.test.ts`: the link of an expansion with a rename, an alias, a creation, each mode, a code block, escapes, and hyphens.
 - `tests/names-with-md.test.ts`: the file name in a link, in each line. `tests/update-sources.test.ts`: three names of the metadata directory, with an unchanged and a changed artifact.
 - All golden vectors of the edition with their writer cases.
