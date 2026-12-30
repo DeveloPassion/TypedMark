@@ -12,6 +12,7 @@ import { readingOf } from "./folder";
 import { applyCreate, applyEdit } from "./folder-writes";
 import { parseMarkdown } from "./frontmatter";
 import { planItemStatus } from "./item-status";
+import { NoteCache } from "./note-cache";
 import type { SchemaRegistry } from "./schema-registry";
 import { applyUpdate, planUpdate } from "./update";
 import { readJson } from "./utf8";
@@ -53,7 +54,7 @@ export async function runWriteCases(vectorDirectory: string, schemaDirectory: st
   for (const entry of cases) {
     const temporary = mkdtempSync(join(tmpdir(), "typedmark-write-"));
     try {
-      results.push(await runCase(entry, vectorDirectory, join(temporary, "collection"), schemaDirectory));
+      results.push(await runCase(entry, vectorDirectory, join(temporary, "collection"), schemaDirectory, registry));
     } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
@@ -61,7 +62,7 @@ export async function runWriteCases(vectorDirectory: string, schemaDirectory: st
   return results;
 }
 
-async function runCase(entry: WriteCase, vectorDirectory: string, root: string, schemaDirectory: string): Promise<WriteCaseResult> {
+async function runCase(entry: WriteCase, vectorDirectory: string, root: string, schemaDirectory: string, registry: SchemaRegistry): Promise<WriteCaseResult> {
   cpSync(join(vectorDirectory, "collection"), root, { recursive: true });
   const { operation } = entry;
   // What a view or a person had before the other change.
@@ -73,7 +74,7 @@ async function runCase(entry: WriteCase, vectorDirectory: string, root: string, 
   const before = tree(root);
   let refusal: string | undefined;
   try {
-    refusal = await perform(operation, read, entry.now, vectorDirectory, root, schemaDirectory);
+    refusal = await perform(operation, read, entry.now, vectorDirectory, root, schemaDirectory, registry);
   } catch (error) {
     if (!(error instanceof InputError)) throw error;
     refusal = messageOf(error);
@@ -99,10 +100,11 @@ async function perform(
   vectorDirectory: string,
   collectionRoot: string,
   schemaDirectory: string,
+  registry: SchemaRegistry,
 ): Promise<string | undefined> {
   const system = (name: string) => join(vectorDirectory, "systems", name);
   const runtime = now === undefined ? undefined : { instant: () => now, uuid: () => crypto.randomUUID() };
-  const reading = readingOf(collectionRoot, schemaDirectory);
+  const reading = () => readingOf(collectionRoot, schemaDirectory, { registry, notes: new NoteCache() });
   const written = <T extends { unresolved: Array<{ rule: string; message: string }> }>(plan: T, apply: (root: string, plan: T) => void) => {
     if (plan.unresolved.length) return plan.unresolved.map(({ rule, message }) => `${rule}: ${message}`).join("; ");
     apply(collectionRoot, plan);
@@ -110,12 +112,12 @@ async function perform(
   };
   switch (operation.kind) {
     case "rename_note":
-      return written(planEdit(reading, { path: operation.path, renameTo: operation.to, runtime }), applyEdit);
+      return written(planEdit(reading(), { path: operation.path, renameTo: operation.to, runtime }), applyEdit);
     case "create_note":
-      return written(planCreate(reading, { noteType: operation.note_type, values: operation.values, runtime }), applyCreate);
+      return written(planCreate(reading(), { noteType: operation.note_type, values: operation.values, runtime }), applyCreate);
     case "set_item": {
       const { kind: _kind, ...item } = operation;
-      return written(planItemStatus(reading, { ...item, digest: read, runtime }), applyEdit);
+      return written(planItemStatus(reading(), { ...item, digest: read, runtime }), applyEdit);
     }
     case "update_system":
       return written(planUpdate({ collectionRoot, fromRoot: system(operation.from), toRoot: system(operation.to), schemaDirectory }), applyUpdate);
