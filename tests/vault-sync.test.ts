@@ -551,3 +551,15 @@ test("a note that another program holds is not a change of the collection", asyn
     noWork(vault);
   }
 });
+
+test("only the note of the stop can be half-written", async () => {
+  // `a` was complete at the stop, so a shorter text there is one of a person.
+  const vault = await stopped("create", "z.md");
+  const shorter = "the new text";
+  vault.put("a.md", shorter);
+  const copies = {};
+  const recovery = await recovered(vault, copies);
+  expect(recovery).toMatchObject({ half: [], edited: [{ path: "a.md" }] });
+  expect(copies).toEqual({ "a.md": shorter });
+  expect(vault.files()).toEqual(BEFORE);
+});
