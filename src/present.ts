@@ -8,6 +8,7 @@ import { withColumnsAsText } from "./exact-integers";
 import { exactJson } from "./exact-reading";
 import { compareFieldValues, compareNumbers, equalFieldValues, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
+import { isCopiedItem } from "./item-status";
 import { namesOf } from "./names";
 import { compareUnicodeCodePoints } from "./order";
 import { dirname } from "./posix-path";
@@ -38,6 +39,8 @@ export interface PresentedRow {
   path: string;
   line?: number;
   digest?: string;
+  /** The item is a copy in an expansion, so its status cannot change there, whatever `writable` says (RHT-160). */
+  read_only?: true;
   values: Row;
 }
 export interface PresentedTreeNode extends PresentedRow {
@@ -211,11 +214,15 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
       ...(column?.kind === "item" ? { writable: column.property as "status" | "checked" } : {}),
     };
   });
-  const digests = new Map(evaluation.lines ? model.documents.map((document) => [document.path, document.digest]) : []);
+  const notes = new Map(evaluation.lines ? model.documents.map((document) => [document.path, document]) : []);
+  const itemOf = (path: string, line: number) => {
+    const note = notes.get(path)!;
+    return { line, digest: note.digest, ...(isCopiedItem(note, line) ? { read_only: true as const } : {}) };
+  };
   const presented = (values: Row): Row => Object.fromEntries(fields.map(({ column }) => [column, values[column] ?? null]));
   const rows: PresentedRow[] = evaluation.result.rows.map((values, index) => ({
     path: evaluation.paths[index]!,
-    ...(evaluation.lines ? { line: evaluation.lines[index], digest: digests.get(evaluation.paths[index]!) } : {}),
+    ...(evaluation.lines ? itemOf(evaluation.paths[index]!, evaluation.lines[index]!) : {}),
     values: presented(values),
   }));
   const untyped = untypedNotes(model, query.note_types);

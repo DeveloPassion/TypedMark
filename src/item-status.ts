@@ -3,6 +3,7 @@ import { textOf } from "./bytes";
 import { digest } from "./digest";
 import { bodyStart, planInBody, type EditPlan } from "./edits";
 import type { MaterializationRuntime } from "./materialization";
+import { ofBody } from "./note-cache";
 import type { Reading } from "./reading";
 import { taskItems } from "./task-items";
 
@@ -32,18 +33,16 @@ export function planItemStatus(reading: Reading, { path, digest: read, line, sta
     if ((status === undefined) === (checked === undefined)) return refused("ITM-24", "Give a status or checked, and not both");
     if (status !== undefined && !isStatus(status))
       return refused("ITM-20", `A status is one character, and none of [ ] \\ \` or a line end. ${JSON.stringify(status)} is not one`);
-    if (!bytes) return refused(CHANGED_ITEM, `${path} is not a note of the collection any more`);
-    if (digest(bytes) !== read) return refused(CHANGED_ITEM, `${path} has another text by now`);
+    if (!bytes) return refused(CHANGED_ITEM, `${path} is not a note in the collection`);
+    if (digest(bytes) !== read) return refused(CHANGED_ITEM, `${path} changed since it was read. Read it or make the view again`);
     const text = textOf(bytes);
     const body = text.slice(bodyStart(text));
     const above = linesIn(text.slice(0, text.length - body.length));
     const item = taskItems(body, above + 1).find((candidate) => candidate.line === line);
     if (!item) return refused(CHANGED_ITEM, `${path} has no checklist item on line ${line}`);
     const inside = line - above - 1;
-    const region = parseBodyRegions(body, "expansion").regions.find((found) => found.line < inside && inside < found.endLine);
-    const { id, mode } = (region?.descriptor ?? {}) as { id?: unknown; mode?: unknown };
-    if (mode === "auto" || mode === "manual")
-      return refused("RHT-160", `Line ${line} of ${path} is a copy in the expansion ${id}. Change the item in its own note`);
+    const copy = copyAt(copiesIn(body), inside);
+    if (copy) return refused("RHT-160", `Line ${line} of ${path} is a copy in the expansion ${copy.id}. Change the item in its own note`);
     const next = status ?? (checked === item.checked ? item.status : checked ? "x" : " ");
     if (next === item.status) return undefined;
     // Only signs of lists and quotes are before the brackets.
@@ -51,6 +50,23 @@ export function planItemStatus(reading: Reading, { path, digest: read, line, sta
     return { start, end: start + item.status.length, text: next };
   });
 }
+
+interface Copies {
+  id: unknown;
+  line: number;
+  endLine: number;
+}
+/** The regions of a body that a refresh writes again, so a change in them would be lost (RHT-160). Lines count from 0. */
+const copiesIn = (body: string): Copies[] =>
+  parseBodyRegions(body, "expansion").regions.flatMap(({ descriptor, line, endLine }) => {
+    const { id, mode } = (descriptor ?? {}) as { id?: unknown; mode?: unknown };
+    return mode === "auto" || mode === "manual" ? [{ id, line, endLine }] : [];
+  });
+const copyAt = (copies: readonly Copies[], inside: number) => copies.find(({ line, endLine }) => line < inside && inside < endLine);
+const copiesOf = ofBody(copiesIn);
+/** Whether `planItemStatus` refuses the item on a line of a note, because it is a copy in an expansion. */
+export const isCopiedItem = (note: { stored: object; body: string; bodyLine?: number }, line: number): boolean =>
+  copyAt(copiesOf(note), line - (note.bodyLine ?? 1)) !== undefined;
 
 /** One Unicode code point that a writer sets: ITM-20 leaves out what could turn later text of the line into a link or code. */
 const isStatus = (status: string): boolean => /^[^[\]\\`\r\n\p{Cs}]$/u.test(status);

@@ -421,7 +421,7 @@ return rows;`,
     options: [{ name: "language", type: "text", about: "the language of the labels, such as fr" }],
     returns: "Presentation",
     types: `${PROJECTED}
-interface Row { path: string; line?: number; digest?: string; values: Record<string, unknown> } // a row of an item has line and digest, for setItem()
+interface Row { path: string; line?: number; digest?: string; read_only?: true; values: Record<string, unknown> } // a row of an item has line and digest, for setItem(), which refuses one with read_only
 interface TreeNode extends Row { context: boolean; derived: string[]; children: TreeNode[] }
 interface Presentation {
   view: string; label: string; layout: string; timezone: string;

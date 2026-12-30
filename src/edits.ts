@@ -696,7 +696,7 @@ function opened(link: ParsedNoteLink, source: string, model: CollectionModel): s
 
 type Move = EditPlan["moves"][number];
 /** Why a target is no place of the collection, whatever is on the disk (CM-548). */
-export function outsideCollection({ windows }: Reading, config: Data, path: string, isNote: boolean): string | undefined {
+export function outsideCollection({ windows }: Pick<Reading, "windows">, config: Data, path: string, isNote: boolean): string | undefined {
   const segments = path.split("/");
   if (path.startsWith("/") || (windows && /^[a-z]:/iu.test(path))) return "it must be a path from the root of the collection";
   if (segments.includes("..")) return "it is outside the collection";
@@ -926,13 +926,22 @@ export function planInBody(
 ): EditPlan {
   const collection = collectionToChange(reading);
   const own = logicalPath(path, reading);
+  const plan = emptyPlan(collection.state);
+  // Before the note itself, because its text can be half of a write.
+  plan.unresolved.push(...unusable(reading, collection.model));
+  if (plan.unresolved.length) return plan;
   const isNote = collection.model.documents.some((document) => document.path === own);
   const found = change(isNote ? reading.files.read(collection.disk.of(own)) : undefined);
   if (found && "start" in found) return planChange(collection, { path, runtime, inBody: found }).plan;
-  const plan = emptyPlan(collection.state);
   if (found) plan.unresolved.push(found);
   return plan;
 }
+
+/** Why no change of the collection can be planned: half of an interrupted write is no state to plan on, and a broken configuration none either. */
+const unusable = ({ interrupted }: Reading, model: CollectionModel): EditIssue[] => [
+  ...(interrupted ? [{ rule: "ER-14", message: interrupted }] : []),
+  ...configurationIssues(model, "ER-14"),
+];
 
 /** The collection as if a note was not there, so that the links to it count as new when it gets its first type. */
 const withoutNote = (model: CollectionModel, path: string): CollectionModel => ({
@@ -1013,9 +1022,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   };
   /** The plan as it is, when no repair brings the reason against it. */
   const stopped = (): Tried<EditPlan> => ({ plan, issues: issues.map((issue) => ({ ...issue, final: true })) });
-  // Half of an interrupted write is no state to plan on.
-  if (reading.interrupted) unresolved("ER-14", reading.interrupted);
-  for (const { rule, message } of [...configurationIssues(model, "ER-14"), ...cycleIssues(request.set), ...given.issues]) unresolved(rule, message);
+  for (const { rule, message } of [...unusable(reading, model), ...cycleIssues(request.set), ...given.issues]) unresolved(rule, message);
   if (issues.length) return stopped();
   const timezone = model.config.timezone ?? "UTC";
   // What a link reaches before the change. A new type can take a note from a field with `targets`, or bring it there.
@@ -1519,6 +1526,10 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       return () => causes.flatMap((each) => each());
     };
     const managedNote = managedNotes.get(candidate.path);
+    const opensAnother = (link: ParsedNoteLink, origin: CollectionModel): boolean => {
+      const file = opened(link, candidate.path, origin);
+      return file !== undefined && opened(link, mapped(candidate.path), after) !== mapped(file);
+    };
     const relink = (raw: string, targets?: string[], origin = linking(candidate.path)): string => {
       const link = parseNoteLink(raw);
       if (!link) return raw;
@@ -1526,10 +1537,6 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       // A name that its field did not read as a note before the new type stays as it is (ER-11, FDR-163).
       const found = (origin === model ? reached : strictly)(link, candidate.path, origin, admitted);
       const before = found?.path;
-    const opensAnother = (link: ParsedNoteLink, origin: CollectionModel): boolean => {
-      const file = opened(link, candidate.path, origin);
-      return file !== undefined && opened(link, mapped(candidate.path), after) !== mapped(file);
-    };
       if (before === undefined) {
         // Such a link may not change (ER-11), so the plan names the note.
         misled ||= opensAnother(link, origin);
@@ -1690,6 +1697,11 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (changed === undefined) unresolved("ER-14", `${candidate.path}: ${raw} in an expansion must change to ${next}, and the marker would not say the same`);
       else parts.push({ start, end: start + marker.length, text: changed });
     }
+    // Other links in a marker stay as they are, so the plan names the note when one of them opens another file.
+    for (const raw of keptExpansionLinksOf({ stored: candidate.stored, body })) {
+      const link = parseNoteLink(raw);
+      if (link) misled ||= opensAnother(link, request.before ?? earlier);
+    }
     if (request.inBody && candidate.path === request.path) parts.push(request.inBody);
     const rewrittenBody = parts
       .sort((one, other) => other.start - one.start)
@@ -1697,11 +1709,6 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     let content = text;
     if (Object.keys(changes).length) {
       const order = Object.keys(note && candidate.path === request.path ? note.fields : (managedNote?.fields ?? {}));
-    // Other links in a marker stay as they are, so the plan names the note when one of them opens another file.
-    for (const raw of keptExpansionLinksOf({ stored: candidate.stored, body })) {
-      const link = parseNoteLink(raw);
-      if (link) misled ||= opensAnother(link, request.before ?? earlier);
-    }
       try {
         content = editFrontmatter(text, changes, order, followed);
       } catch (error) {

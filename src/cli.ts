@@ -17,6 +17,7 @@ import { readJson } from "./utf8";
 import { InputError, messageOf, reasonOf } from "./errors";
 import { planRetype } from "./retype";
 import { planCreate } from "./create";
+import { diffOf } from "./diff";
 import { planEdit } from "./edits";
 import { itemDefinition, type GivenItems } from "./list-items";
 import { planMetadataDirectory } from "./metadata-directory";
@@ -287,17 +288,22 @@ async function main(): Promise<void> {
     // Dry run unless --write. The digest and the line come from `view` or `read`, and say which item is meant (ITM-21).
     const [checked, line] = [option("--checked"), Number(needed("--line"))];
     if (!Number.isSafeInteger(line) || line < 1) fail("--line must be the number of a line, from 1");
-    const plan = planItemStatus(readingOf(collectionAt(target), schemas()), {
+    const [status, reading] = [option("--status"), readingOf(collectionAt(target), schemas())];
+    if (status === undefined && checked === undefined) fail("Say what the item gets: --checked true, --checked false, or --status with one character");
+    if (status !== undefined && checked !== undefined) fail("Give --status or --checked, and not both");
+    const plan = planItemStatus(reading, {
       path: first,
       digest: needed("--digest"),
       line,
-      status: option("--status"),
+      status,
       checked: checked === undefined ? undefined : checked === "true",
     });
     const write = has("--write") && !plan.unresolved.length && plan.files.length > 0;
+    // Before the write, because it compares with the files as they are.
+    const diff = plan.unresolved.length ? [] : diffOf(reading, plan, first);
     if (write) applyEdit(resolve(target), plan);
     const { files, read, state, before, after, ...summary } = plan;
-    console.log(json({ ...summary, written: write }));
+    console.log(json({ ...summary, files: plan.unresolved.length ? [] : files.map(({ path }) => path), diff, written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "rename-metadata") {
     // Dry run unless --write. The folder and the value in typedmark.md change in one write.

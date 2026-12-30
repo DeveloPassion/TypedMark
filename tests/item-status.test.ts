@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { digest } from "../src/digest";
+import { planEdit } from "../src/edits";
 import { readingOf, validateCollection } from "../src/folder";
 import { viewInFolder } from "../src/folder-view";
 import { applyEdit } from "../src/folder-writes";
@@ -98,9 +99,48 @@ test("a refusal names its rule, and one because of another text has its own (ITM
   // In a code block, on another line, in a file that is gone or has another text.
   for (const request of [{ line: 8 }, { line: 6 }, { line: 4 }, { line: 99 }, { path: "Days/Two.md", digest: "" }, { digest: digest(new Uint8Array()) }])
     expect(rules(request)).toEqual([CHANGED_ITEM]);
+  const said = (request: Partial<ItemStatusRequest>) => planned(root, request).unresolved.map(({ message }) => message);
+  expect(said({ digest: digest(new Uint8Array()) })).toEqual(["Days/One.md changed since it was read. Read it or make the view again"]);
+  expect(said({ path: "Days/Two.md", digest: "" })).toEqual(["Days/Two.md is not a note in the collection"]);
   expect(rules({ path: ".typedmark/schemas/day.md" })).toEqual([CHANGED_ITEM]);
   expect(rules({ line: 11 })).toEqual(["RHT-160"]);
   expect(rules({ line: 14 })).toEqual([]);
+});
+
+test("an interrupted write and a broken configuration come before the reasons of the note (ER-14, CM-537, FND-92)", () => {
+  const unusable = (change: (root: string) => void) => {
+    const root = collection({ [DAY]: day("- [x] one\n") });
+    const seen = digest(readFileSync(join(root, DAY)));
+    change(root);
+    const reading = readingOf(root, schemaDirectory);
+    const edit = planEdit(reading, { path: DAY, set: { note_type: "day" } });
+    // Nothing to do, an old digest, and a note that is not there.
+    for (const request of [{ digest: seen }, { digest: digest(new Uint8Array()) }, { digest: seen, path: "Days/None.md" }]) {
+      const plan = planItemStatus(reading, { path: DAY, line: 5, checked: true, ...request });
+      expect([plan.unresolved, plan.files]).toEqual([edit.unresolved, []]);
+    }
+    return edit.unresolved.map(({ rule }) => rule);
+  };
+  expect(unusable((root) => write(root, ".typedmark-update/journal.json", "{}"))).toEqual(["ER-14"]);
+  expect(unusable((root) => write(root, "typedmark.md", "---\nname: [\n---\n"))).toEqual(["CM-537"]);
+  expect(unusable((root) => write(root, "typedmark.md", read(root, "typedmark.md").replace("0.5.0", "0.9.0")))).toEqual(["FND-92"]);
+});
+
+test("the row of a copy in an expansion that is written again is read-only (RHT-160)", () => {
+  const region = (id: string, mode: string) =>
+    `<!-- typedmark:expansion {"id":"${id}","mode":"${mode}","state":"materialized","source":{"kind":"self_field","field":"note_type"},"render":{"item":"- [ ] \${value}"}} -->\n- [ ] day\n<!-- /typedmark:expansion -->\n`;
+  const root = collection({ [DAY]: day(`- [ ] a\n\n${region("a", "manual")}${region("b", "once")}${region("c", "auto")}\n- [ ] z\n`) });
+  const { rows } = viewInFolder(root, schemaDirectory, "items");
+  expect(rows!.map(({ line, read_only }) => [line, read_only]).sort(([one], [other]) => Number(one) - Number(other))).toEqual([
+    [5, undefined],
+    [8, true],
+    [11, undefined],
+    [14, true],
+    [17, undefined],
+  ]);
+  // The view and the writer say the same about each row.
+  for (const { path, line, digest, read_only } of rows!)
+    expect([line, planned(root, { path, line, digest }).unresolved.map(({ rule }) => rule)]).toEqual([line, read_only ? ["RHT-160"] : []]);
 });
 
 test("a view says which columns a person may change, and names the item of each row (CM-626, ITM-21)", () => {
@@ -160,7 +200,19 @@ test("the command shows the plan, and writes it with --write", () => {
     return { status, stderr, answer: stdout ? JSON.parse(stdout) : undefined };
   };
   const own = digest(readFileSync(join(root, DAY)));
-  expect(run("--line", "5", "--digest", own, "--checked", "true")).toMatchObject({ status: 0, answer: { unresolved: [], written: false } });
+  const files = [{ path: DAY, parts: [{ line: 3 }, { line: 5, old: ["- [ ] one"], new: ["- [x] one"] }] }];
+  expect(run("--line", "5", "--digest", own, "--checked", "true")).toMatchObject({
+    status: 0,
+    answer: { unresolved: [], files: [DAY], diff: files, written: false },
+  });
+  // Nothing to do has another answer.
+  expect(run("--line", "5", "--digest", own, "--checked", "false")).toMatchObject({
+    status: 0,
+    answer: { unresolved: [], files: [], diff: [], written: false },
+  });
+  const [neither, both] = [run("--line", "5", "--digest", own), run("--line", "5", "--digest", own, "--checked", "true", "--status", "x")];
+  expect([neither.status, neither.stderr.trim()]).toEqual([2, "Say what the item gets: --checked true, --checked false, or --status with one character"]);
+  expect([both.status, both.stderr.trim()]).toEqual([2, "Give --status or --checked, and not both"]);
   expect(run("--line", "one", "--digest", own, "--checked", "true")).toMatchObject({ status: 2 });
   expect(run("--line", "5", "--digest", own, "--status", "x", "--write")).toMatchObject({ status: 0, answer: { written: true } });
   expect(read(root, DAY)).toEndWith("- [x] one\n");

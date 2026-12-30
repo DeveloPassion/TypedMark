@@ -295,8 +295,9 @@ plan names it in `refreshed`, and in `notEvaluated` when it has no new text. The
 link. See the [refresh decision](docs/decisions/076-create-and-refresh.md).
 `bun src/cli.ts set-item <collection> <note-path> --line <line> --digest <digest> [--status <character>] [--checked true|false]
 --schemas <dir> [--write]` changes the character between the brackets of one checklist item. `view --format json` gives the `path`, `line`, and
-`digest` of each row of items, and `writable` says which columns a person may change through the view. When the note has another text by now, nothing is
-written, and `unresolved` has the rule `ITM-22`: make the view again. See the
+`digest` of each row of items, and `writable` says which columns a person may change through the view. A row with `read_only` is a copy in an
+expansion, so its item changes only in its own note. Without `--write`, the command prints the `files` that change and their `diff`. When the note
+has another text by now, nothing is written, and `unresolved` has the rule `ITM-22`: make the view again. See the
 [decision about edition 0.5.0](docs/decisions/092-edition-0.5.0.md).
 `bun src/cli.ts create <collection> <note-type> [--set field=yaml]... [--name <name>]
 --schemas <dir> [--write]` creates one note from its type: its path, values, template, and

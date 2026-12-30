@@ -21,6 +21,8 @@ The edition lets a writer do four things that the format forbade or left open. T
 - **`planItemStatus` changes the status of an item.** It takes the path, the digest, the line, and `status` or `checked`, and gives a plan as an edit does, so `applyEdit`, `changeOf`, and `VaultWriter` take it. The time of the write, the derived values, and the `auto` expansions follow without code of their own.
   The command is `set-item`, and the operation of the MCP server is `setItem`.
 - **Another text has its own rule.** A file that is gone, another digest, and a line without an item give the one reason `ITM-22`, which the engine exports as `CHANGED_ITEM`. The caller reads again. A change between the plan and the write stops the write with `ER-14`, as for each plan.
+- **An interrupted write and a broken configuration come first.** `planItemStatus` gives the reasons of an edit for them (`ER-14`, `CM-537`, `FND-92`) before it looks at the note. A caller answers `ITM-22` with another reading, so that rule would hide them.
+- **A row says when its item is a copy.** `read_only` marks an item in an `auto` or `manual` expansion, which the writer refuses (`RHT-160`). `writable` belongs to the column and cannot say so.
 - **An item that has the status already gives a plan without files.** It is no error, and no time changes.
 - **A view says what a person may change.** `writable` of a field is `status` or `checked`, so the caller knows which of the two to send. Only rows of items have `line` and `digest`. `read` gives the digest of a note too, for a caller without a view.
 - **`writable` on a field of an older view has the rule `CM-413`,** in the code and not in the JSON Schema, because one set of schemas serves all lines.
@@ -31,6 +33,7 @@ The edition lets a writer do four things that the format forbade or left open. T
 ## Limits
 
 - A value in an artifact that spells the metadata directory of its system, such as `assets_directory`, is not translated.
+- `links` in the plan of an upgrade has the links of the notes, and not those of templates, canvases, and bases. The MCP server has no upgrade.
 - No plan writes a canvas or a base, so `notRewritten` still names those with a link to a moved note.
 
 ## Measurements
@@ -39,7 +42,8 @@ In a collection with 2,000 notes of 1.7 KB, a tick takes as long as an edit of o
 
 ## Verification
 
-- `tests/item-status.test.ts`: the places of an item, each refusal, the answer of a view, a change by another program before a write on a disk and in a vault, and the command.
+- `tests/writer-vectors.test.ts`: what the comparison of a writer case accepts, and what it does not. `tests/upgrade.test.ts`: the links that an upgrade lists.
+- `tests/item-status.test.ts`: the places of an item, each refusal, the answer of a view, a row that is a copy, a change by another program before a write on a disk and in a vault, and the command.
 - `tests/present.test.ts`: a tree of items in line 0.4 and in line 0.5, with two items in one note.
 - `tests/expansion-refresh.test.ts` and `tests/create.test.ts`: the link of an expansion with a rename, an alias, a creation, each mode, a code block, escapes, and hyphens.
 - `tests/names-with-md.test.ts`: the file name in a link, in each line. `tests/update-sources.test.ts`: three names of the metadata directory, with an unchanged and a changed artifact.
