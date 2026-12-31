@@ -6,10 +6,12 @@ import { dirname, join, resolve } from "node:path";
 import { findingsOfEdit } from "../src/added-findings";
 import { changeOf } from "../src/change";
 import { diffOf } from "../src/diff";
+import { planEdit } from "../src/edits";
 import { digest } from "../src/digest";
 import { readingOf, validateCollection } from "../src/folder";
 import { applyEdit } from "../src/folder-writes";
 import { planItemStatus } from "../src/item-status";
+import { planMove } from "../src/moves";
 import { planRefresh, type RefreshRequest } from "../src/plan-refresh";
 import { planRepair } from "../src/repair";
 import { VaultWriter } from "../src/vault-write";
@@ -222,6 +224,56 @@ test("the plan stops when the collection changed, or when another write is not a
     files: [],
     unresolved: [{ rule: "ER-14", message: "A write was interrupted" }],
   });
+});
+
+test("a move in a view refreshes what an edit with the same value refreshes, and leaves the same (ER-47, CM-577)", () => {
+  const loop = { ...OPEN, query: { ...OPEN.query, where: { kind: "item", property: "text", operator: "regex", value: ".*x.*" } } };
+  const board = `---
+specification_version: 0.5.0
+view: board
+description: Notes by summary.
+query: {specification_version: 0.5.0, note_types: [note], select: [{kind: path, as: path}, {kind: field, field: summary, as: summary}]}
+presentation: {layout: board, fields: [{column: path}], board: {column: summary, columns: [{value: One}, {value: xTwo}], writable: true}}
+---
+`;
+  const root = collection({
+    ".typedmark/views/board.md": board,
+    "Notes/A.md": note(region(field("summary"), "One"), "summary: One\n"),
+    "Notes/B.md": note(
+      region(field("summary", "[[A]]"), "One") +
+        region(field("summary", "[[A]]"), "Mine", { id: "old" }) +
+        region(field("summary", "[[A]]"), "One", { id: "hand", mode: "manual" }),
+    ),
+    // Its text has one more item with each round, from the moment that A has an x in its item.
+    "Notes/C.md": note(
+      region(field("summary", "[[A]]"), "- [ ] One", { id: "item", render: { item: "- [ ] ${value}" } }) +
+        region(loop, "", { id: "loop", render: { item: "- [ ] ${value}+" } }),
+    ),
+  });
+  expect(drifts(root)).toEqual(["Notes/B.md old"]);
+  const reading = readingOf(root, schemaDirectory);
+  const runtime = { instant: () => "2027-01-02T03:04:05Z", uuid: () => "" };
+  const move = planMove(reading, {
+    view: "board",
+    path: "Notes/A.md",
+    digest: digest(readFileSync(join(root, "Notes/A.md"))),
+    move: { to: "column", value: "xTwo" },
+    runtime,
+  });
+  const { undo, ...rest } = move;
+  expect(rest).toEqual(planEdit(reading, { path: "Notes/A.md", set: { summary: "xTwo" }, runtime }));
+  expect(move.unresolved).toEqual([]);
+  expect(move.refreshed).toEqual([
+    { path: "Notes/A.md", expansions: ["own"] },
+    { path: "Notes/B.md", expansions: ["own"] },
+    { path: "Notes/C.md", expansions: ["item"] },
+  ]);
+  expect(move.notEvaluated).toEqual([{ path: "Notes/C.md", expansion: "loop", reason: expect.stringContaining("It can read its own text") }]);
+  applyEdit(root, move);
+  expect(drifts(root)).toEqual(["Notes/B.md hand", "Notes/B.md old", "Notes/C.md loop"]);
+  // The undo of a move is an edit, so the expansions go back with it.
+  applyEdit(root, planEdit(readingOf(root, schemaDirectory), { ...undo!, runtime }));
+  expect(drifts(root)).toEqual(["Notes/B.md old"]);
 });
 
 test("a vault gets the refresh as one write", async () => {
