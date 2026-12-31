@@ -309,7 +309,9 @@ test("queries inside notes and templates move with the collection, and the plan 
   const root = await instantiated(from, { "firsts/A.md": note("first", "A").replace("Text.\n", text("- firsts/A.md\n")) });
   const early = plan(root, from, to);
   expect(problems(early)).toContain("RHT-247 firsts/A.md");
-  expect(early.warnings.join()).toContain("the upgrade command raises the collection, also first when an open point comes from the difference");
+  expect(early.warnings.join()).toContain(
+    "the upgrade command raises the collection, before this update or after it, and first when an open point comes from the difference",
+  );
   update(line02(root), from, to);
   expect(read(root, "firsts/A.md")).toContain('"specification_version":"0.2.0"');
   expect(data(root, "firsts/A.md")).toHaveProperty("email", null);

@@ -37,6 +37,7 @@ import { collectionState, refuseChanged, type CollectionState } from "./collecti
 import { digest, interruption, writeFiles } from "./journal";
 import { filedInMetadata, typesFiledIn } from "./metadata-directory";
 import { linkedNotePath, redirectedLinks } from "./note-links";
+import { adviceFor, type RedirectedLink, redirected } from "./redirected-links";
 import { formatPaths, namesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
 import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, without, type State, type StateFile } from "./recompose";
@@ -92,6 +93,8 @@ export interface UpdatePlan {
   operations: Array<Data & { version: string; notes: number }>;
   moves: Array<{ from: string; to: string }>;
   leftBehind: string[];
+  /** The links that reach another file after the update, because it raises their type to a line that reads a name in another way (NL-18). No link is rewritten for that. */
+  links: RedirectedLink[];
   /** Starter notes that only the new release has; an update does not create them. */
   newStarters: string[];
   /** Findings below error severity that the update introduces. */
@@ -149,6 +152,7 @@ export function planUpdate(input: {
     operations: [],
     moves: [],
     leftBehind: [],
+    links: [],
     newStarters: [],
     warnings: [],
     unresolved: [],
@@ -258,18 +262,25 @@ export function planUpdate(input: {
       };
       for (const note of before.notes)
         editing(note.path, unresolved, () => migrateNote(stage, disk, note, migrated.get(note.path), before, after, reach, inherits, options, unresolved));
+      // Before the notes move, because that plan keeps what a link reaches in the new line, and not what it reached before.
+      const raised = read();
+      plan.links = redirected(before, raised);
       if (stopped()) return plan;
 
-      refile(stage, schemaDirectory, before, read, plan, unresolved);
+      const moves = refile(stage, schemaDirectory, before, raised, plan, unresolved);
       if (plan.unresolved.length) return plan;
 
       const result = read();
+      plan.links = redirected(before, raised, { model: result, moves });
+      const origins = new Map(plan.moves.map(({ from, to }) => [to, from]));
       // A value that is not there has no operation that asks for it, so the finding names the option (MN-306).
-      compareFindings(before, result, plan, unresolved, ({ path, rule_id, field }) => {
+      compareFindings(before, result, plan, unresolved, ({ path, rule_id, field, expansion }) => {
+        const link = expansion === undefined ? undefined : plan.links.find((one) => one.path === (origins.get(path) ?? path) && one.expansion === expansion);
+        if (link) return adviceFor(link, "update", before, raised);
         const note = rule_id === "MN-98" ? result.notes.find((candidate) => candidate.path === path) : undefined;
         // An option gives the whole value of a field, and not a part of one that the note has.
         const whole = field !== undefined && note && Object.hasOwn(note.fields, field) && !Object.hasOwn(note.fields[field]!, "computed");
-        return whole ? valueOption(result, note.noteType, field) : undefined;
+        return whole ? `; ${valueOption(result, note.noteType, field)}` : undefined;
       });
       if (stopped()) return plan;
       collectChanges(found, tree(stage), plan);
@@ -282,7 +293,7 @@ export function planUpdate(input: {
   // The version of a collection is its own (SCE-67). The queries inside notes need that of their note type (RHT-247), and an update does not edit a body.
   if (declared !== undefined && newerVersion(version, declared))
     plan.warnings.push(
-      `FND-7 The release declares specification version ${version}, and ${CONFIG} keeps ${declared}; the upgrade command raises the collection, also first when an open point comes from the difference`,
+      `FND-7 The release declares specification version ${version}, and ${CONFIG} keeps ${declared}; the upgrade command raises the collection, before this update or after it, and first when an open point comes from the difference. A type that this update takes from the release reads the links of its notes by the new version already, and each of the two plans lists in links those that reach another file`,
     );
   return planned;
 }
@@ -319,7 +330,7 @@ export function interpretable(after: CollectionModel, plan: Pick<UpdatePlan, "un
   if (!plan.unresolved.length) unresolved("SCE-119", "The updated configuration or schemas cannot be interpreted");
   return false;
 }
-/** Every error stops the change; a finding below error severity is reported when it is new. */
+/** Every error stops the change, with what `advice` adds to its text; a finding below error severity is reported when it is new. */
 export function compareFindings(
   before: CollectionModel,
   after: CollectionModel,
@@ -331,7 +342,7 @@ export function compareFindings(
   for (const result of after.report.results) {
     const line = `${result.path}: ${result.message}`;
     const way = result.severity === "error" ? advice(result) : undefined;
-    if (result.severity === "error") unresolved(result.rule_id, way ? `${line}; ${way}` : line);
+    if (result.severity === "error") unresolved(result.rule_id, `${line}${way ?? ""}`);
     else if (!known.has(line)) plan.warnings.push(`${result.rule_id} ${line}`);
   }
   if (after.report.evaluation !== "complete") unresolved("SCE-119", "The updated collection cannot be fully validated");
@@ -1392,12 +1403,16 @@ function refile(
   stage: string,
   schemaDirectory: string,
   before: CollectionModel,
-  read: () => CollectionModel,
+  model: CollectionModel,
   plan: UpdatePlan,
   unresolved: (rule: string, message: string) => void,
-): void {
+): Array<{ from: string; to: string }> {
+  /** For a reason that stops the plan. */
+  const stop = (rule: string, message: string) => {
+    unresolved(rule, message);
+    return [];
+  };
   const timezone = before.config.timezone ?? "UTC";
-  const model = read();
   const previous = new Map(before.notes.map((note) => [note.path, note]));
   const targets = new Map<string, string>();
   const linked = (note: ManagedNote) => {
@@ -1432,11 +1447,11 @@ function refile(
   });
   // A note stored beside another follows it, so targets are resolved until none changes.
   for (let changed = true, rounds = 0; changed; rounds++) {
-    if (rounds > contracts.length + 1) return unresolved("ME-9", "The notes do not settle under the new storage rules");
+    if (rounds > contracts.length + 1) return stop("ME-9", "The notes do not settle under the new storage rules");
     changed = false;
     for (const { note, storage, name, carried } of contracts) {
       const resolution = resolveStoragePath(storage, note.values, note.fields, model.config.timezone ?? "UTC", name, linked(note), carried);
-      if ("failure" in resolution) return unresolved(resolution.failure.rule, `${note.path}: ${resolution.failure.message}`);
+      if ("failure" in resolution) return stop(resolution.failure.rule, `${note.path}: ${resolution.failure.message}`);
       if (resolution.path === (targets.get(note.path) ?? note.path)) continue;
       targets.set(note.path, resolution.path);
       changed = true;
@@ -1454,16 +1469,17 @@ function refile(
       unresolved("ER-14", `${other} and ${path} would differ only in case`);
     taken.set(path.toLowerCase(), path);
   }
-  if (!renames.length || plan.unresolved.length) return;
+  if (!renames.length || plan.unresolved.length) return [];
   const [first, ...rest] = renames;
   const edit = planEdit(readingOf(stage, schemaDirectory), { path: first!.from, renameTo: first!.to, alsoRename: rest });
   for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
   const leaving = new Set(edit.carried.map((move) => move.from));
   for (const { to } of edit.carried) if (leaving.has(to)) unresolved("ME-9", `${to} is replaced by a file of another note folder; this tool cannot swap them`);
-  if (plan.unresolved.length) return;
+  if (plan.unresolved.length) return [];
   applyEdit(stage, edit);
   plan.moves = edit.moves;
   plan.leftBehind = edit.leftBehind;
+  return [...edit.moves, ...edit.carried];
 }
 
 /** Every file below a folder, by its path with forward slashes. */

@@ -32,6 +32,7 @@ import { MaterializationError } from "./materialization";
 import { admittedBy, extractBodyLinks, resolveNoteLink, type FieldLink, storedLinks } from "./note-links";
 import { formatPaths, namesOnDisk, occupied } from "./names-on-disk";
 import { collectionState } from "./collection-state";
+import { adviceFor, redirected } from "./redirected-links";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./frontmatter";
 import { filedInMetadata, typesFiledIn } from "./metadata-directory";
@@ -67,7 +68,7 @@ export interface AddOptions {
   /** Create the starter notes of the system. */
   starters?: boolean;
 }
-export interface AddPlan extends Pick<UpdatePlan, "warnings" | "files" | "removed" | "state"> {
+export interface AddPlan extends Pick<UpdatePlan, "links" | "warnings" | "files" | "removed" | "state"> {
   system: { name: string; version: string };
   /** Governed files, and `typedmark.md#key` entries with the value that now applies to every note (SCE-68). */
   artifacts: Array<{
@@ -120,6 +121,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
     values: [],
     managed: [],
     starters: [],
+    links: [],
     warnings: [],
     unresolved: [],
     files: [],
@@ -256,7 +258,12 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       // A new tag can also select a type.
       checkAssociations(before, result, plan, unresolved);
       checkLinks(before, result, unresolved);
-      compareFindings(before, result, plan, unresolved);
+      // What checkLinks lets through: a link that reaches a file only now, a default value, and the marker of an expansion.
+      plan.links = redirected(before, result);
+      compareFindings(before, result, plan, unresolved, ({ path, expansion }) => {
+        const link = expansion === undefined ? undefined : plan.links.find((one) => one.path === path && one.expansion === expansion);
+        return link && adviceFor(link, "addition", before, result);
+      });
       if (open()) return plan;
       plan.automations = plan.artifacts
         .filter(({ path, action }) => path.startsWith(`${metadataDirectory}/automations/`) && ["add", "replace", "reviewed"].includes(action))
