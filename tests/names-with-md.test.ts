@@ -187,6 +187,8 @@ test("a plan names a note with a link of an expansion that stays and opens anoth
   for (const version of ["0.4.0", "0.5.0"]) {
     const stays = {
       "List.md": `- ${start("a")}\n  Hub\n  ${end}\n`,
+      "Task.md": `- [ ] ${start("a")}\n`,
+      "Table.md": `| a | b |\n| - | - |\n| x | ${start("a").replace("[[Hub]]", "[[Hub\\|y]]")} |\n`,
       "Quote.md": `> ${start("a")}\n> Hub\n> ${end}\n`,
       "Text.md": `${start("a", "[[Hub]] ${value}", self)}\nx\n${end}\n`,
       "Hyphens.md": `${start("a").replace("[[Hub]]", "[[Hub|a -- b]]")}\nHub\n${end}\n`,
@@ -197,7 +199,7 @@ test("a plan names a note with a link of an expansion that stays and opens anoth
         ...stays,
         // The first follows, the second is an example, and the others do not have the link.
         "Marker.md": `${start("a")}\nHub\n${end}\n`,
-        "Code.md": `\`\`\`\n${start("a")}\n\`\`\`\n\n    ${start("b")}\n`,
+        "Code.md": `\`\`\`\n${start("a")}\n\`\`\`\n\n    ${start("b")}\n\n| a |\n| - |\n| \`${start("c")}\` |\n\nAs \`${start("d")}\` here.\n`,
         "Else.md": `> ${start("a").replace("Hub", "Nobody")}\n\n${start("b", "${value}", self)}\nx\n${end}\n`,
       },
       version,

@@ -26,11 +26,14 @@ function expansionLinks(body: string): ExpansionLink[] {
   });
 }
 
-/** A line that starts an expansion for the eye. It is no marker in a list item, in a quote, or with two hyphens beside each other (RHT-97, RHT-175). */
-const LINE = /^ {0,3}<!-- typedmark:expansion (\{.*\}) -->$/gmu;
+/**
+ * A text that starts an expansion for the eye. It is no marker in a list item, in a quote, or with two hyphens beside each
+ * other (RHT-97, RHT-175), and none behind the box of a task item or in a cell of a table.
+ */
+const START = /(?:^ {0,3}|^\[[^\]\n]\][ \t]+|\|[ \t]*)<!-- typedmark:expansion (\{.*?\}) -->(?=[ \t]*(?:\||$))/gmu;
 /**
  * The links in the markers of a body that no writer changes (ER-49): those in the text of `render.item`, and the link of
- * a `note_field` source on a line that is no marker, although it looks like one. An example in a code block is none.
+ * a `note_field` source in a text that is no marker, although it looks like one. An example in a code block is none.
  */
 export const keptExpansionLinksOf = ofBody((body: string): string[] => {
   if (!body.includes("typedmark:expansion")) return [];
@@ -41,12 +44,12 @@ export const keptExpansionLinksOf = ofBody((body: string): string[] => {
     return typeof item === "string" ? inspectBodyLinks(item).links.map(({ raw }) => raw) : [];
   };
   const others = markdownBlockSources(body).flatMap(({ text, offsets }) =>
-    [...text.matchAll(LINE)].flatMap(({ 0: line, 1: json, index }) => {
-      const start = offsets[index + line.indexOf("<")]!;
-      // A marker below a list item can have the spaces of that item before it.
+    [...text.matchAll(START)].flatMap(({ 0: found, 1: json, index }) => {
+      const start = offsets[index + found.indexOf("<!--")]!;
+      // A cell of a table has a backslash before each `|` of its text, which JSON does not know. A marker below a list item can have the spaces of that item before it.
       if (markers.has(Math.max(body.lastIndexOf("\n", start), body.lastIndexOf("\r", start)) + 1)) return [];
       try {
-        const descriptor = parseJson(json!) as Descriptor | null;
+        const descriptor = parseJson(found.startsWith("|") ? json!.replaceAll("\\|", "|") : json!) as Descriptor | null;
         const note = descriptor?.source?.kind === "note_field" ? descriptor.source.note : undefined;
         return [...(typeof note === "string" ? [note] : []), ...texts(descriptor)];
       } catch {
