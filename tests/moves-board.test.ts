@@ -224,6 +224,72 @@ test("cards without a rank get one only when the place needs it (CM-578, CM-580)
   expect(plan.completed.map(({ path }) => path).sort()).toEqual([at("B"), at("C"), at("E")]);
 });
 
+test("a board whose rank is its column moves no card to a column that nobody asked for (CM-577, CM-579)", () => {
+  const all = start(
+    { A: { rank: 1 }, B: { rank: 2 } },
+    { ".typedmark/views/one.md": view("one", ["task"], ["rank"], board({ column: "rank", rank: "rank", columns: [{ value: 1 }, { value: 2 }] })) },
+  );
+  expect(all.do("one", at("A"), to(2))).toEqual(["CM-579"]);
+  expect(all.do("one", at("A"), to(1))).toEqual([]);
+});
+
+test("new ranks change the lane of no other card, also when the lane is the rank under another name (CM-580, CM-581)", () => {
+  const fields = { select: ["title", "status", "rank", "lane"].map((as) => ({ kind: "field", field: as === "lane" ? "rank" : as, as })) };
+  const all = start(
+    { A: { rank: 5 }, B: { rank: 5 }, C: { rank: 5 }, D: { rank: 5 }, E: { rank: 5 }, X: { status: "done", rank: 5 } },
+    { ".typedmark/views/ranks.md": view("ranks", ["task"], [], board({ rank: "rank", lanes: { column: "lane" } }), fields) },
+  );
+  // As the fifth of six cards, X would keep its 5 and each other card would get another one.
+  const plan = all.move("ranks", at("X"), to("todo", { after: at("D") }));
+  expect([plan.unresolved.map(({ rule }) => rule), plan.files, plan.undo]).toEqual([["CM-581"], [], undefined]);
+  // A column where its rank can stay.
+  expect(all.do("ranks", at("X"), to("doing"))).toEqual([at("X")]);
+  expect(all.stored(at("X"), "rank")).toBe("5");
+});
+
+test("a lane is found again when the plan can change it: a default, a new place, and a mapped field (CM-581, CM-623)", () => {
+  const area = { type: "text", default_value: "home" };
+  const lanes = (lane: object, storage = "Tasks") =>
+    start(
+      {},
+      {
+        ".typedmark/schemas/task.md": schema("Tasks", { ...FIELDS, area }, { storage: { folder_pattern: storage, note_name_pattern: "{title}" } }),
+        ".typedmark/views/other.md": view("other", ["task"], [], board({ lanes: { column: "lane" } }), {
+          select: [...["title", "status"].map((field) => ({ kind: "field", field, as: field })), lane],
+        }),
+        [storage === "Tasks" ? at("A") : "Tasks/todo/A.md"]: note("A", { status: "todo" }),
+      },
+    );
+  // The default of an omitted field stays the lane, also through another name.
+  expect(lanes({ kind: "field", field: "area", as: "lane" }).do("other", at("A"), to("done"))).toEqual([at("A")]);
+  const mapped = (field: string) => ({
+    kind: "mapped_field",
+    as: "lane",
+    definition: { type: "text", nullable: true },
+    sources: [{ note_types: ["task"], field }],
+  });
+  expect(lanes(mapped("area")).do("other", at("A"), to("done"))).toEqual([at("A")]);
+  expect(lanes(mapped("status")).do("other", at("A"), to("done"))).toEqual(["CM-581"]);
+  // The place of the note is its lane, or the note moves and its lane stays.
+  expect(lanes({ kind: "path", as: "lane" }, "Tasks/{status}").do("other", "Tasks/todo/A.md", to("done"))).toEqual(["CM-581"]);
+  expect(lanes({ kind: "field", field: "area", as: "lane" }, "Tasks/{status}").do("other", "Tasks/todo/A.md", to("done"))).toEqual(["Tasks/done/A.md"]);
+});
+
+test("a card in a wrong place that gets a new rank goes to the place of that rank (CM-580, ER-12)", () => {
+  const all = start(
+    {},
+    {
+      ".typedmark/schemas/task.md": schema("Tasks", FIELDS, { storage: { folder_pattern: "Ranks/{rank}", note_name_pattern: "{title}" } }),
+      "Ranks/5/A.md": note("A", { rank: 5 }),
+      "Ranks/9/B.md": note("B", { rank: 5 }),
+      "Ranks/7/X.md": note("X", { status: "done", rank: 7 }),
+    },
+  );
+  const plan = all.move("board", "Ranks/7/X.md", to("todo", { after: "Ranks/5/A.md" }));
+  expect(plan.unresolved).toEqual([]);
+  expect(plan.moves).toContainEqual({ from: "Ranks/9/B.md", to: "Ranks/3/B.md" });
+});
+
 test("a column gets new ranks when no number is between two neighbours, in one plan (CM-580)", () => {
   const next = 1 + Number.EPSILON;
   for (const [low, high] of [

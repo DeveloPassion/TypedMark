@@ -90,7 +90,7 @@ export function planMove(reading: Reading, { view: id, path: given, digest, move
     ["before", "after", "from", "under"].includes(key) && typeof value === "string" ? logicalPath(value, reading) : value;
   const move = Object.fromEntries(Object.entries(asked).map(([key, value]) => [key, named(key, value)])) as Move;
   let undo: MovePlan["undo"];
-  let laneOf: ((after: CollectionModel, path: string) => boolean) | undefined;
+  let otherLane: ReturnType<typeof laneCheck> | undefined;
   const plan: MovePlan = planAsked(reading, (model) => {
     try {
       const document = model.documents.find((candidate) => candidate.path === path);
@@ -112,7 +112,7 @@ export function planMove(reading: Reading, { view: id, path: given, digest, move
       });
       if (!Object.keys(own).length && !also.length) return undefined;
       assignable(view, note, own);
-      if (moves === "board" && presentation.board.lanes) laneOf = sameLane(view, own);
+      if (moves === "board" && presentation.board.lanes) otherLane = laneCheck(view, [{ path, set: own }, ...also]);
       const old = ({ stored }: ManagedNote, fields: Data) => Object.fromEntries(Object.keys(fields).map((field) => [field, stored[field]]));
       undo = {
         path,
@@ -127,9 +127,9 @@ export function planMove(reading: Reading, { view: id, path: given, digest, move
   if (plan.unresolved.length || !undo) return plan;
   const moved = new Map(plan.moves.map(({ from, to }) => [from, to]));
   const target = (own: string) => moved.get(own) ?? own;
-  // A derived value, or the new place, can be what gives the row its lane.
-  if (laneOf && !laneOf(modelOf(reading, { planned: plannedFiles(plan) }), target(path))) {
-    plan.unresolved.push({ rule: "CM-581", message: `${path} would go to another lane with this move, and a move in a board cannot do that` });
+  const strayed = otherLane?.(plan, () => modelOf(reading, { planned: plannedFiles(plan) }), target);
+  if (strayed !== undefined) {
+    plan.unresolved.push({ rule: "CM-581", message: `${strayed} would go to another lane with this move, and a move in a board cannot do that` });
     Object.assign(plan, { files: [], removed: [], carried: [] });
     delete plan.recased;
     return plan;
@@ -226,6 +226,9 @@ function boardWrites(view: View, { value, lane: wanted, before, after }: Extract
   const at = placeAmong(others, ranks, before, after);
   if (current === target && (at === undefined || paths(target.rows)[at] === note.path)) return { set };
   const rank = fieldOf(query, board.rank);
+  // Another rank would be another column too, so the card would go where nobody asked.
+  if (rank === fieldOf(query, board.column))
+    return refuse("CM-579", `The column and the rank of the board are both ${rank}, so a card cannot have a rank of its own`);
   const boundsOf = (path: string): Bounds => {
     const own = noteAt(view.model, path).fields[rank]!;
     return {
@@ -350,24 +353,40 @@ function between(low: Integer | undefined, high: Integer | undefined, { min, max
     .find((number) => isBetween(number, low, high) && fits(number));
 }
 
-/** Whether the note is in the lane that it has now, in another model of the collection. */
-function sameLane({ presentation, query, evaluation, timezone, row, note }: View, set: Data): (after: CollectionModel, path: string) => boolean {
+/**
+ * The first of the written notes that a plan puts in another lane, also one that only gets a new rank. A derived value, or the new place of a note, can
+ * be what gives it its lane. A value that the note stores and that the plan leaves cannot change, so only the other notes need the planned collection.
+ */
+function laneCheck({ presentation, query, evaluation, timezone, model }: View, written: ReadonlyArray<{ path: string; set: Data }>) {
   const { column } = presentation.board.lanes;
   const projection = query.select.find(({ as }) => as === column)!;
-  const definition: FieldDefinition = evaluation.rowDefinitions[row]![column]!;
-  const old = boardValues(evaluation, column, query.specification_version)[row];
-  const writes = projection.kind === "field" && Object.hasOwn(set, projection.field);
-  return (after, path) => {
-    // A new place of the note can change the text of a link and not its note (ER-10).
-    if (definition.type === "link" && !writes && note.path !== path) return true;
-    const found = evaluateQueryWithColumns(after, {
+  const field = projection.kind === "field" ? projection.field : undefined;
+  const lanes = boardValues(evaluation, column, query.specification_version);
+  const writes = (set: Data) => field !== undefined && Object.hasOwn(set, field);
+  return (plan: EditPlan, after: () => CollectionModel, target: (path: string) => string): string | undefined => {
+    const completes = (path: string) =>
+      plan.completed.some((note) => note.path === path && note.fields.includes(field!)) ||
+      plan.inverse.some((note) => note.path === path && note.field === field);
+    const keeps = ({ path, set }: { path: string; set: Data }) =>
+      field !== undefined && !plan.moves.length && Object.hasOwn(noteAt(model, path).stored, field) && !writes(set) && !completes(path);
+    const open = written.filter((note) => !keeps(note));
+    if (!open.length) return undefined;
+    const found = evaluateQueryWithColumns(after(), {
       specification_version: query.specification_version,
       include_deleted: true,
-      where: { kind: "path", operator: "equals", value: path },
+      where: { kind: "any", predicates: open.map(({ path }) => ({ kind: "path", operator: "equals", value: target(path) })) },
       select: query.select,
     } as Descriptor);
-    // A note that no query shows any more has no lane that could be another one.
-    return !found.paths.length || equalFieldValues(boardValues(found, column, query.specification_version)[0], old, definition, timezone);
+    const next = boardValues(found, column, query.specification_version);
+    return open.find(({ path, set }) => {
+      const row = evaluation.paths.indexOf(path);
+      const definition: FieldDefinition = evaluation.rowDefinitions[row]![column]!;
+      // A new place of the note can change the text of a link and not its note (ER-10).
+      if (definition.type === "link" && !writes(set) && target(path) !== path) return false;
+      const now = found.paths.indexOf(target(path));
+      // A note that no query shows any more has no lane that could be another one.
+      return now >= 0 && !equalFieldValues(next[now], lanes[row], definition, timezone);
+    })?.path;
   };
 }
 
@@ -376,6 +395,9 @@ function sameLane({ presentation, query, evaluation, timezone, row, note }: View
 function treeWrites({ model, presentation, query, evaluation, note, row }: View, { from, under }: Extract<Move, { to: "parent" }>): Writes {
   const { tree } = presentation;
   const field = fieldOf(query, tree.parent);
+  // A caller without types can leave one out, and another view would not help it.
+  if (from === undefined || under === undefined)
+    return refuse("CM-594", "A move in a tree needs `from`, the row above this one now, and `under`, the new one. null is the root");
   const forest = viewTree(model, query, evaluation, { parent: tree.parent, context: tree.context });
   const parents = new Set<string | null>();
   let found = false;
@@ -489,7 +511,7 @@ function timelineWrites(
   const write = (kind: Parameters<typeof timelineMove>[2]) => assigned(timelineMove(fields, { start, end }, kind, timezone, types));
   if (move.to === "backlog") return write({ kind: "backlog" });
   if (move.to === "span") {
-    if (!Number.isSafeInteger(move.days)) return refuse("CM-607", `${String(move.days)} is not a whole number of days`);
+    if (!Number.isSafeInteger(move.days)) return refuse("CM-607", `The number of days is not a whole one: ${String(move.days)}`);
     if (move.days === 0) return { set: {} };
     try {
       return write({ kind: "shift", day: Temporal.PlainDate.from(dayOf(start!, timezone)).add({ days: move.days }).toString() });
