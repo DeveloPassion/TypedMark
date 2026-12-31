@@ -144,6 +144,26 @@ test("a list that reads another list is current too, and so is an auto one that 
   expect(read(root, "Notes/D.md")).toContain("- [ ] New");
 });
 
+test("a chain that is longer than the limit goes on with the next refresh, and is not called a loop", () => {
+  const items = (path: string) => ({ ...OPEN, query: { ...OPEN.query, where: { kind: "path", operator: "equals", value: path } } });
+  const files = Object.fromEntries(
+    Array.from({ length: 45 }, (_, index) => {
+      const shown = region(index ? items(`Notes/L${index - 1}.md`) : field("summary"), `- [ ] Old ${index}`, { render: { item: "- [ ] ${value}" } });
+      return [`Notes/L${index}.md`, note(shown, "summary: New\n")];
+    }),
+  );
+  const root = collection(files);
+  const first = plan(root);
+  expect(first.notEvaluated.length).toBeGreaterThan(0);
+  expect(first.refreshed.length + first.notEvaluated.length).toBe(45);
+  for (const { reason } of first.notEvaluated) expect(reason).toEndWith("In a chain, the next refresh goes on");
+  applyEdit(root, first);
+  const second = plan(root);
+  expect([second.refreshed.length, second.notEvaluated]).toEqual([first.notEvaluated.length, []]);
+  applyEdit(root, second);
+  expect(drifts(root)).toEqual([]);
+});
+
 test("one that was out of date before stays when nobody asks for it (ER-47)", () => {
   const root = collection({
     "Notes/A.md": note(region(field("summary"), "Old"), "summary: New\n"),
@@ -174,7 +194,7 @@ test("one without a text that can be written is named with its reason, and the o
     "Notes/Broken.md own": expect.stringContaining("markers"),
     "Notes/Gone.md gone": expect.any(String),
     "Notes/Pending.md own": expect.stringContaining("pending"),
-    "Notes/Self.md own": expect.stringContaining("own source reads"),
+    "Notes/Self.md own": expect.stringContaining("It can read its own text"),
   });
   expect(plan(root, { path: "Notes/Gone.md", expansion: "gone" }).notEvaluated).toHaveLength(1);
   applyEdit(root, planned);
@@ -215,6 +235,15 @@ test("a vault gets the refresh as one write", async () => {
   expect(vault.get("Notes/A.md")).toBe(text.replace("Mine", "New"));
 });
 
+test("the command shows each text that goes away, however long all of them are", () => {
+  const own = (index: number) => `Mine ${index} ${"word ".repeat(2_000)}`.trim();
+  const files = Array.from({ length: 6 }, (_, index) => [`Notes/N${index}.md`, note(region(field("summary"), own(index)), "summary: New\n")] as const);
+  const root = collection(Object.fromEntries(files));
+  const { stdout } = spawnSync(process.execPath, [resolve(import.meta.dir, "../src/cli.ts"), "refresh", root, "--schemas", schemaDirectory]);
+  const { diff } = JSON.parse(stdout.toString()) as { diff: Array<{ parts?: Array<{ old: string[] }> }> };
+  expect(diff.map(({ parts }) => parts?.flatMap(({ old }) => old))).toEqual(files.map((_, index) => [own(index)]));
+});
+
 test("the command shows the difference, and writes only with --write", () => {
   const root = collection({ "Notes/A.md": note(region(field("summary"), "Mine"), "summary: New\n") });
   const text = read(root, "Notes/A.md");
@@ -234,7 +263,8 @@ test("the command shows the difference, and writes only with --write", () => {
   expect(JSON.stringify(shown.answer.diff)).toContain("Mine");
   expect(read(root, "Notes/A.md")).toBe(text);
   expect(run("--expansion", "own")).toMatchObject({ status: 1, stderr: expect.stringContaining("which note") });
-  expect(run("--write").answer).toMatchObject({ refreshed: [{ path: "Notes/A.md", expansions: ["own"] }], written: true });
+  // With its error text, so that a failure says why.
+  expect(run("--write")).toMatchObject({ status: 0, stderr: "", answer: { refreshed: [{ path: "Notes/A.md", expansions: ["own"] }], written: true } });
   expect(read(root, "Notes/A.md")).toBe(text.replace("Mine", "New"));
-  expect(run("--write").answer).toMatchObject({ files: [], refreshed: [], written: false });
+  expect(run("--write")).toMatchObject({ status: 0, stderr: "", answer: { files: [], refreshed: [], written: false } });
 });

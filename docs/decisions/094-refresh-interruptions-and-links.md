@@ -9,15 +9,17 @@ and which links reach another file after an update.
 
 - **`refresh` is a command of its own, and `RHT-164` gets no `fix`.** A person makes an expansion outdated when they write between its markers, or when they change what it reads
   in another editor. No writer can tell these two apart, and the text of the person is lost in both. `repair` without a scope does every fix of the collection, and `validate` shows a fix as something that is safe to take. So a
-  repair leaves the expansion, and `repair --rule RHT-164` stays empty.
+  repair leaves the expansion, and `repair --rule RHT-164` stays empty. The finding names `refresh`.
 - **One request names what it changes:** one expansion of a note, all of a note, or all of the collection. An id is unique only in its note, so `--expansion` needs `--note`. This is the explicit request that `RHT-156` asks for, so `manual`
   expansions are in it.
-- **The preview has the difference of each file.** `planRefresh` gives the plan of an edit, so `diffOf`, `changeOf`, and each writer take it as it is. An app can show `diffOf` at the finding, and write the same plan after it.
+- **The preview has the difference of each file.** `planRefresh` gives the plan of an edit, so `diffOf`, `changeOf`, and each writer take it as it is. An app can show `diffOf` at the finding, and write the same plan after it. The command shows every text, however long. The MCP server keeps its limit of 40,000 characters, and says what to do
+  about a file without its text. An app gives `diffOf` its own limit, or shows which files have no `parts`.
 - **`once` and `once_and_eject` stay** (`RHT-158`). One that a person names is a reason in `unresolved`. In a request for a note or for all, they are left out without a word. A pending expansion of a note that exists breaks `RHT-162`, and it is in
   `notEvaluated`: to fill it is another request.
 - **The rounds are those of each write.** An expansion can read what another one shows, so the refresh reads the collection again until all are current, with the limits of `refreshExpansions`. An `auto` expansion that was current and gets stale by
   the refresh follows (`ER-47`). One that was outdated before, and that nobody asks for, stays. A `manual` one that gets stale is in `findings`.
-- **What gets no text is in `notEvaluated`, and the others are done.** The source fails, the text would change how the markers are read, or the text changes what its own source reads.
+- **What gets no text is in `notEvaluated`, and the others are done.** The source fails, the text would change how the markers are read, or the text does not settle. A limit of rounds or of characters cannot tell an expansion that reads its own text from the end of a
+  long chain, so its reason names both. In a chain, the next refresh goes on.
 - **No time changes.** `MN-303` says that a refreshed expansion does not refresh `updated_at`, so `planRefresh` takes no clock.
 
 ## The files of an interrupted write

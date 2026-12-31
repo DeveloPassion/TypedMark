@@ -335,8 +335,8 @@ async function main(): Promise<void> {
     const reading = readingOf(collectionAt(target), schemas());
     const plan = planRefresh(reading, { path: option("--note"), expansion: option("--expansion") });
     const write = has("--write") && !plan.unresolved.length && plan.files.length > 0;
-    // Before the write, because it compares with the files as they are.
-    const diff = plan.unresolved.length ? [] : diffOf(reading, plan, plan.files[0]?.path ?? "");
+    // Before the write, because it compares with the files as they are. Without a limit: a text of a person that goes away is never left out.
+    const diff = plan.unresolved.length ? [] : diffOf(reading, plan, plan.files[0]?.path ?? "", Number.POSITIVE_INFINITY);
     const findings = findingsOfEdit(reading, "", plan);
     if (write) applyEdit(resolve(target), plan);
     const { files, read, state, before, after, ...summary } = plan;

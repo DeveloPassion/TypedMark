@@ -23,9 +23,12 @@ of specification 0.4.0, for the notes of every line. Extends the
   sign, and each round reads the whole collection. So this tool has three limits, for all
   expansions together:
   - **Rounds.** A chain gives in each round some expansion its first new text. Only the
-    other rounds can go on without an end, and they are counted. There can be 100 of them,
+    other rounds can go on without an end, and they are counted. There can be 40 of them,
     or 10,000 divided by the number of notes when that is less, but never less than 20.
     Then the expansion that changed most often stops. The next one gets half of the rounds.
+    Until 0.23.0 there could be 100. A list of open items that shows its own note goes one
+    level deeper in each round, and reading such nested items gets slower with each level, so a few
+    small notes could take minutes.
   - **Growth.** From their third text on, the expansions can grow by 50,000 characters in
     total. A list of tasks that finds its own tasks can double in each round, or worse.
   - **Growth of a chain.** After the second round, all texts can grow by 500,000
@@ -33,7 +36,10 @@ of specification 0.4.0, for the notes of every line. Extends the
 
   A limit can also stop an expansion that would settle. An example is a list that finds one
   more note in each round, for more rounds than the limit. It stays out of date, and the
-  plan names it.
+  plan names it. The other example is what 40 rounds cost: a long chain of expansions that are all out of date
+  at the start. Each round then brings only one of them to its last text. In a collection of up to 250 notes, about the
+  first 40 are done, and in a large one the first 20. The reason in the plan says that
+  the next [refresh](094-refresh-interruptions-and-links.md#an-outdated-expansion) goes on. A change at the start of a chain that was current has no such limit.
 - **What stays.** An expansion that was stale before the change stays, and stays a finding.
   A `manual` or `once` expansion is never refreshed. A note that is written only for a
   refresh keeps its `updated_at` (`MN-303`).

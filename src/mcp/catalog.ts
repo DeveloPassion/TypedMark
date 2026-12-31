@@ -664,7 +664,7 @@ return { path: plan.targetPath, kept_in_a_block: plan.preservedFields, unresolve
   {
     name: "repair",
     description:
-      "Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. A fix that would bring a new error or that has no free place is in skipped with the reason, and the other ones are done. It writes nothing before apply(plan). A finding without a fix needs a person, or edit.",
+      "Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. A fix that would bring a new error or that has no free place is in skipped with the reason, and the other ones are done. It writes nothing before apply(plan). A finding without a fix needs a person, or edit, and an outdated expansion (RHT-164) needs refresh.",
     words: "fix repair correct clean heal findings errors problems mandatory tag misplaced folder all bulk mass",
     writes: true,
     parameters: [],
@@ -705,7 +705,7 @@ return { count: repairs.length, first: repairs.slice(0, 10), skipped, unresolved
   {
     name: "refresh",
     description:
-      "Plans the current text of expansions, the copied values and lists between typedmark:expansion markers: one, all of a note, or all of the collection. It is the way to end a finding expansion_drift (RHT-164). What a person wrote between the markers is lost, so look at the diff first. An expansion with the mode once or once_and_eject stays, and one that has no new text is in notEvaluated with the reason. It writes nothing before apply(plan).",
+      "Plans the current text of expansions, the copied values and lists between typedmark:expansion markers: one, all of a note, or all of the collection. It is the way to end a finding expansion_drift (RHT-164). What a person wrote between the markers is lost, so look at the diff first. A file with lines and no parts there is too long to show: plan the refresh of that note alone, or of one expansion. When there are still no parts, ask the person before you apply it. An expansion with the mode once or once_and_eject stays, and one that has no new text is in notEvaluated with the reason. It writes nothing before apply(plan).",
     words: "expansion expansions drift outdated stale list region markers update current materialize",
     writes: true,
     parameters: [],

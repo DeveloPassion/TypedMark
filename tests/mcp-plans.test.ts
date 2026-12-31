@@ -96,6 +96,8 @@ test("a refresh of expansions is a plan like the others", async () => {
       extensions: Object.fromEntries(["expansion", "expressions", "queries", "views"].map((name) => [`typedmark:${name}`, "0.1.0"])),
     },
     "Tasks/List.md": `---\nnote_type: task\ntitle: List\n---\n${body("Mine")}`,
+    // The options say which note the plan is about, so this one stays.
+    "Tasks/Other.md": `---\nnote_type: task\ntitle: Other\n---\n${body("Mine too")}`,
   });
   const configuration = text(root, "typedmark.md");
   const { execute } = served(root, { writes: true });
@@ -105,7 +107,8 @@ test("a refresh of expansions is a plan like the others", async () => {
   expect((await execute(`return typedmark.apply("${result.plan}")`)).result).toMatchObject({ written: true, operation: "refresh", path: "Tasks/List.md" });
   expect(text(root, "Tasks/List.md")).toEndWith(body("List"));
   expect(text(root, "typedmark.md")).toBe(configuration);
-  const { result: nothing } = await execute("return typedmark.refresh()");
+  expect(text(root, "Tasks/Other.md")).toEndWith(body("Mine too"));
+  const { result: nothing } = await execute('return typedmark.refresh({ note: "List" })');
   expect(nothing).toMatchObject({ refreshed: [], notEvaluated: [], unresolved: [], written: false });
   expect(Object.keys(nothing)).not.toContain("plan");
 });

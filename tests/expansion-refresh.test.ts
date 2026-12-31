@@ -201,7 +201,7 @@ test("an expansion that reads its own text does not settle, stays as it was, and
   const planned = edit(root, { path: "A.md", set: { summary: "go" } });
   expect(planned.refreshed).toEqual([{ path: "A.md", expansions: ["plain"] }]);
   expect(planned.notEvaluated).toEqual([
-    { path: "A.md", expansion: "own", reason: "its text changes what its own source reads, and still changes after 100 rounds" },
+    { path: "A.md", expansion: "own", reason: expect.stringMatching(/^its text still changes after 40 rounds\. It can read its own text, or /u) },
   ]);
   expect(read(root, "A.md")).toBe(before.replace("summary: stop", "updated_at: 2027-01-01T00:00:00+00:00\nsummary: go").replace("-->\nstop", "-->\ngo"));
 });
@@ -389,7 +389,7 @@ test("a text that doubles in each round is given up before it is large", () => {
   };
   const root = collection({ "A.md": [note("A"), `- [ ] one\n\n${region(items, "", { render: { item: "- [ ] a ${value}\n- [ ] b ${value}" } })}`] });
   const planned = edit(root, { path: "A.md", set: { summary: "go" } });
-  expect(planned.notEvaluated[0]!.reason).toStartWith("its text changes what its own source reads, and grows to ");
+  expect(planned.notEvaluated[0]!.reason).toMatch(/^its text grows to \d+ characters in \d+ rounds\. It can read its own text, or /u);
 });
 
 test("a note_field link keeps its note, in each mode (ER-49)", () => {

@@ -169,7 +169,14 @@ export function validateExpansions(
         const stale = pending || expected !== marker.region;
         record(marker, { expected, stale });
         if (pending) throw persisted;
-        if (stale) finding(document.path, "expansion_drift", "RHT-164", "Stored expansion differs from current rendered source", context);
+        if (stale)
+          finding(
+            document.path,
+            "expansion_drift",
+            "RHT-164",
+            "Stored expansion differs from current rendered source; refresh writes the current text",
+            context,
+          );
       } catch (error) {
         const known = error instanceof QueryError || error instanceof NoteLinkError ? error.rule_id : (error as ExpansionError).rule;
         // A pending one that has its text was recorded already.

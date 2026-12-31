@@ -47,7 +47,7 @@ export interface Refresh extends ExpansionReport {
  * of its links. Such a round gives some expansion its first new text. Only the other rounds can go
  * on without an end, and each round reads the collection, so these limits are for all expansions together.
  */
-const ROUNDS = { most: 100, least: 20, notes: 10_000 };
+const ROUNDS = { most: 40, least: 20, notes: 10_000 };
 /** How many characters the texts can grow from their third one on, and how many in all rounds after the second. */
 const GROWTH = { again: 50_000, all: 500_000 };
 
@@ -137,7 +137,9 @@ export function refreshExpansions(input: RefreshInput): Refresh {
     texts.get(path)?.delete(expansion);
     seen.clear();
   };
-  const endless = "its text changes what its own source reads, and";
+  const loop = "its text changes what its own source reads, and comes back to an earlier text";
+  // A chain that is outdated from its start changes its last one as often as a loop does, so nothing here can tell which one it is.
+  const limit = "It can read its own text, or be at the end of a long chain of expansions. In a chain, the next refresh goes on";
   /** The text of a note whose markers the new texts break. They go in one by one, to find the one that does. */
   const withoutBreaking = (path: string, stale: readonly ExpansionState[]): string => {
     const fresh = stale.filter((state) => state.path === path && !given.has(key(path, state.expansion)));
@@ -163,7 +165,7 @@ export function refreshExpansions(input: RefreshInput): Refresh {
     const giveMost = (reason: string) => {
       const left = stale.filter((state) => !given.has(key(state.path, state.expansion)));
       const most = Math.max(...left.map(count));
-      for (const state of left) if (count(state) === most) give(state, "RHT-153", `${endless} ${reason}`);
+      for (const state of left) if (count(state) === most) give(state, "RHT-153", reason);
     };
     const larger = stale.filter((state) => {
       const last = texts.get(state.path)?.get(state.expansion) ?? known(state)?.expected ?? "";
@@ -180,17 +182,17 @@ export function refreshExpansions(input: RefreshInput): Refresh {
           state,
           "RHT-153",
           alone
-            ? `${endless} grows to ${state.expected!.length} characters in ${round} rounds`
+            ? `its text grows to ${state.expected!.length} characters in ${round} rounds. ${limit}`
             : `the texts that read each other grow by more than ${GROWTH.all} characters together`,
         );
     for (const state of stale)
       if (!given.has(key(state.path, state.expansion)))
         texts.set(state.path, (texts.get(state.path) ?? new Map<string, string>()).set(state.expansion, state.expected!));
     const all = digestOfText(JSON.stringify([...texts].map(([path, own]) => [path, [...own]])));
-    if (seen.has(all)) giveMost("comes back to an earlier text");
+    if (seen.has(all)) giveMost(loop);
     else seen.add(all);
     if (idle > allowed) {
-      giveMost(`still changes after ${allowed} rounds`);
+      giveMost(`its text still changes after ${allowed} rounds. ${limit}`);
       // Another one gets a shorter time, so that all of them together have an end.
       [idle, allowed] = [0, Math.floor(allowed / 2)];
     }
