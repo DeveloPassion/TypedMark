@@ -93,15 +93,29 @@ function whyNot(files: CollectionFiles, { config, schemas }: CollectionModel, { 
   const obstacle = folderObstacle(files, { from, to });
   if (obstacle) return no("ER-14", obstacle);
   // No note can be in the directory, so such a type could file no note any more.
-  for (const [type, { storage }] of schemas) if (filesInto(storage, to)) return no("CM-548", `the type ${type} files its notes there`);
+  const [type] = typesFiledIn(to, schemas);
+  if (type !== undefined) return no("CM-548", `the type ${type} files its notes there`);
   return undefined;
 }
 
-/** Whether a type files its notes, or its archived ones, in the metadata directory, where no note can be (CM-548). */
-export const filesInto = (storage: unknown, metadata: string): boolean =>
-  [storage as StorageDefinition | undefined, (storage as StorageDefinition | undefined)?.archive].some(
-    (branch) => typeof branch?.folder_pattern === "string" && isSameName(branch.folder_pattern.split("/")[0]!, metadata),
-  );
+type Schemas = Iterable<readonly [type: string, schema: { storage?: unknown } | undefined]>;
+/** The types that file their notes, or their archived ones, in the metadata directory, where no note can be (CM-548). With `before`, only those that did not have this folder there. */
+export function typesFiledIn(metadata: string, schemas: Schemas, before: Schemas = []): string[] {
+  const inside = (schema: { storage?: unknown } | undefined): string[] => {
+    const storage = schema?.storage as StorageDefinition | undefined;
+    return [storage?.folder_pattern, storage?.archive?.folder_pattern].filter(
+      (folder): folder is string => typeof folder === "string" && isSameName(folder.split("/")[0]!, metadata),
+    );
+  };
+  const known = new Map(before);
+  return [...schemas].flatMap(([type, schema]) => {
+    const old = inside(known.get(type));
+    return inside(schema).some((folder) => !old.includes(folder)) ? [type] : [];
+  });
+}
+/** Why an update or an addition of a system stops for such a type. */
+export const filedInMetadata = (type: string, metadata: string): string =>
+  `The type ${type} files its notes in ${metadata}, the metadata directory of the collection; rename that directory first`;
 
 /** typedmark.md with another name, and each other byte as it was. */
 function withName(text: string, to: string): string {

@@ -34,7 +34,7 @@ import { formatPaths, namesOnDisk, occupied } from "./names-on-disk";
 import { collectionState } from "./collection-state";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./frontmatter";
-import { filesInto } from "./metadata-directory";
+import { filedInMetadata, typesFiledIn } from "./metadata-directory";
 import { prepareStarters, prepareSystem } from "./system-import";
 import {
   checkPlaces,
@@ -174,12 +174,8 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
       const outdated = replacedTemplates(original, entries, system, metadataDirectory, plan);
       const removed = followsLine02(lines[0]) ? leaveOutTemplates(outdated, entries, leaves, plan) : [];
       finish();
-      for (const [type, { data }] of schemasOf(entries, metadataDirectory))
-        if (filesInto(data?.storage, metadataDirectory) && !filesInto(before.schemas.get(type)?.storage, metadataDirectory))
-          unresolved(
-            "CM-548",
-            `The type ${type} files its notes in ${metadataDirectory}, the metadata directory of the collection; rename that directory first`,
-          );
+      const schemas = [...schemasOf(entries, metadataDirectory)].map(([type, { data }]) => [type, data] as const);
+      for (const type of typesFiledIn(metadataDirectory, schemas, before.schemas)) unresolved("CM-548", filedInMetadata(type, metadataDirectory));
       const scaffold: Data[] = system.config.scaffold?.notes ?? [];
       // A hidden file is not in the snapshot, so the disk decides.
       const present = namesOnDisk(collectionRoot);

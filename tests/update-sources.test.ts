@@ -451,3 +451,27 @@ test("below line 0.5, a system with another metadata directory is refused (SCE-5
   renameSync(join(book, ".typedmark"), join(book, ".lib"));
   expect(planAddition({ collectionRoot: root, systemRoot: book, schemaDirectory }).unresolved.map(({ rule }) => rule)).toEqual(["SCE-58"]);
 });
+
+test("an update stops for a type that would file its notes in the metadata directory, and not for one that did so before (CM-548)", async () => {
+  const files = { [PERSON]: type("person", [EMAIL]) };
+  const field = ["{op: remove_field, note_type: person, field: email}", "{op: add_field, note_type: person, field: phone}"];
+  const kit = ["{op: add_note_type, note_type: kit}", "{op: add_field, note_type: kit, field: title}"];
+  const moved = ["{op: change_storage, note_type: person}"];
+  const old = named(release("trip", { files }), ".typedmark");
+  const next = (more: Record<string, string>, changes: string[]) => named(release("trip", { files: { ...files, ...more } }, changes), ".typedmark");
+  const inFolder = async (metadata: string) => named(await instantiated(old), metadata);
+  const stop = (name: string, metadata = "kits") =>
+    `CM-548 The type ${name} files its notes in ${metadata}, the metadata directory of the collection; rename that directory first`;
+  const root = await inFolder("kits");
+  // A new type, and another folder of a type that is there, for its notes or for its archived ones.
+  expect(problems(plan(root, old, next({ ".typedmark/schemas/kit.md": type("kit") }, kit), []))).toBe(stop("kit"));
+  const person = (storage: string) => ({ [PERSON]: files[PERSON]!.replace(/folder_pattern: "?persons"?/u, storage) });
+  expect(problems(plan(root, old, next(person("folder_pattern: Kits/more"), moved), []))).toBe(stop("person"));
+  const archive = "$&, archive: {folder_pattern: kits/old, note_name_pattern: '{title}'}";
+  expect(problems(plan(root, old, next(person(archive), moved), []))).toBe(stop("person"));
+  // The collection has this state already, and the release changes something else of the type.
+  const phone = { [PERSON]: type("person", [PHONE]) };
+  update(await inFolder("persons"), old, next(phone, field), []);
+  expect(problems(plan(await inFolder("persons"), old, next(person("folder_pattern: persons/more"), moved), []))).toBe(stop("person", "persons"));
+  update(root, old, next(phone, field), []);
+});

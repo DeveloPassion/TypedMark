@@ -34,6 +34,7 @@ import { compareReleaseVersions } from "./history";
 import { generate } from "./materialization";
 import { collectionState, refuseChanged, type CollectionState } from "./collection-state";
 import { digest, interruption, writeFiles } from "./journal";
+import { filedInMetadata, typesFiledIn } from "./metadata-directory";
 import { linkedNotePath, redirectedLinks } from "./note-links";
 import { formatPaths, namesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
@@ -210,6 +211,7 @@ export function planUpdate(input: {
       if (plan.unresolved.length) return plan;
       const after = read();
       if (!interpretable(after, plan, unresolved)) return plan;
+      for (const type of typesFiledIn(metadataDirectory, after.schemas, before.schemas)) unresolved("CM-548", filedInMetadata(type, metadataDirectory));
 
       plan.operations = changes.map((change) => ({ ...change, notes: 0 }));
       const sources = new RegExp(`^${metadataDirectory.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}/(views|datasets)/`, "u");
