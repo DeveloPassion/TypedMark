@@ -3,7 +3,7 @@ import type { Change } from "../src/change";
 import { MemoryFiles } from "../src/collection-files";
 import { collectionState } from "../src/collection-state";
 import { isWork, WORK } from "../src/paths";
-import { type Device, type Recovery, type Seen, type VaultFiles, vaultName, VaultWriter } from "../src/vault-write";
+import { type Device, type InterruptedFile, type Recovery, type Seen, type VaultFiles, vaultName, VaultWriter } from "../src/vault-write";
 
 export const bytes = (text: string) => new TextEncoder().encode(text);
 export const text = (content: Uint8Array) => new TextDecoder().decode(content);
@@ -402,20 +402,51 @@ export const copying = (copies: Copies) => async (path: string, content: Uint8Ar
   copies[path] = text(content);
   return `copy of ${path}`;
 };
+/** The files of a disk, by the names that the app shows, after exactly these files went back. Their texts are the ones of `after`. */
+export function wentBack(before: Record<string, string>, files: readonly InterruptedFile[], after: Record<string, string>): Record<string, string> {
+  const own = (path: string) => vaultName(path);
+  const result = { ...before };
+  // A file with an entry of its own is not one that only goes along with its folder.
+  const named = new Set(files.map(({ path, now = path }) => own(now)));
+  const folders = files.filter(({ folder }) => folder).sort((left, right) => right.now!.length - left.now!.length);
+  const along = Object.keys(before).flatMap((from) => {
+    const folder = named.has(from) ? undefined : folders.find(({ now }) => from.startsWith(`${own(now!)}/`));
+    return folder ? [{ from, to: own(folder.path) + from.slice(own(folder.now!).length) }] : [];
+  });
+  for (const { path, now = path } of files) delete result[own(now)];
+  for (const { from } of along) delete result[from];
+  for (const { from, to } of along) result[to] = before[from]!;
+  for (const { path, created, folder } of files) if (!created && !folder) result[own(path)] = after[own(path)] ?? "it is not there";
+  return sorted(result);
+}
+/** Each file in the list is another one after the way back, and each other file is the same. */
+export function expectFiles(vault: Vault, before: Record<string, string>, files: readonly InterruptedFile[] | undefined): void {
+  const after = vault.files();
+  expect({ files, after: wentBack(before, files!, after) }).toEqual({ files, after });
+  for (const { path, now = path, created, folder } of files!) {
+    const [from, to] = [vaultName(now), vaultName(path)];
+    if (folder) expect(from).not.toBe(to);
+    else if (created) expect({ files, path, there: before[from] !== undefined }).toEqual({ files, path, there: true });
+    else expect({ files, path, same: from === to && before[from] === after[to] }).toEqual({ files, path, same: false });
+  }
+}
 /** What a person does after a start: look, and let the files go back. Undefined when nothing was interrupted. */
 export async function recovered(vault: Vault, copies: Copies = {}): Promise<Recovery | undefined> {
   const writer = new VaultWriter(vault, DEVICE);
   const found = await writer.look();
   if (!found) return undefined;
   expect(found.recovery).toBeDefined();
+  const before = vault.files();
   const result = await writer.recover(found.recovery!, copying(copies));
   if (result.kind === "written") {
     expect(found.reason.message).toContain("is complete");
     expect(found.recovery).toEqual(CLEAN);
+    expect(found.files).toEqual([]);
     return CLEAN;
   }
   if (result.kind !== "recovered") throw new Error(JSON.stringify(result));
   expect(result.recovery).toEqual(found.recovery!);
+  expectFiles(vault, before, found.files);
   return result.recovery;
 }
 /** What a person does to a file while a write or a recovery is interrupted. */

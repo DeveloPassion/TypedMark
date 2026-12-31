@@ -39,6 +39,7 @@ export type { ExtensionMap, FixAction, ValidationMode, ValidationReport, Validat
 export { type ModelOptions, readModel } from "./validator";
 export {
   type Device,
+  type InterruptedFile,
   type Interruption,
   type Recovery,
   type RecoveryResult,

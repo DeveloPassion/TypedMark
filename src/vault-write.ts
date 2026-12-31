@@ -87,10 +87,28 @@ export interface Recovery {
   lost: string[];
 }
 
+/** A file that the way back changes: one that gets its old text or its old place, one that comes back, or a new one that goes away. */
+export interface InterruptedFile {
+  /** Its place before the write. A file that the write created has the place that it got. */
+  path: string;
+  /** Its place now, when that is another one. Absent for a file that is not in the collection now, because the write or a person removed it. */
+  now?: string;
+  /** The write created it, so it goes away. Another file with this `path` can be in the list too, one that made room for it. */
+  created?: true;
+  /** It is a folder that got another name. It goes back with everything in it, and only its files with another change have an entry of their own. */
+  folder?: true;
+}
+
 /** A write or a recovery that keeps each new one from starting. `recovery` is there when this device can put the files back. */
 export interface Interruption {
   reason: ErrorReason;
   recovery?: Recovery;
+  /**
+   * What the way back changes, by path, together with `recovery`. A file is not here when the write did not come to it, when it is back already, or when it
+   * keeps what it has, as one that is `missing` or `lost` in the same place. With `taken`, nothing goes back yet, and the list has what goes back when these places are free. A
+   * file is left out when both of its places are in `taken`, because then nobody can tell whether it moved. So look again when they are free.
+   */
+  files?: InterruptedFile[];
   /** All of the write is done, and it waits for an answer, as after `changed`: `keep` completes it, and `recover` goes back. */
   waits?: true;
   /** Nobody can read who writes. `recover` needs the word of the person that no other device does. */
@@ -433,7 +451,7 @@ export class VaultWriter {
       }
       if (!found || found.whose === "nobody") return undefined;
       if (found.whose === "other") return { reason: found.reason };
-      const { state, recovery, undo, isLate } = await look(found.whose);
+      const { state, recovery, undo, files, isLate } = await look(found.whose);
       const late = isLate ? undo.flatMap(({ move }) => move?.to ?? []) : [];
       const reason =
         state === "complete"
@@ -448,6 +466,7 @@ export class VaultWriter {
       return {
         reason: { ...found.reason, message: reason },
         recovery,
+        files,
         ...(waits && state === "begun" ? { waits: true } : {}),
         ...(found.whose === "unnamed" ? { unnamed: true } : {}),
       };
@@ -974,7 +993,8 @@ interface Undo {
   folder?: string;
   /** An edited text to copy away first. */
   copy?: { path: string; content: Uint8Array };
-  move?: { from: string; to: string; content?: Uint8Array };
+  /** With `content` for a file that the write created, and that goes away. */
+  move?: { from: string; to: string; content?: Uint8Array; folder?: true };
   /** Without `now`, the file is gone and comes back. */
   text?: { path: string; now?: Uint8Array; old: Uint8Array };
 }
@@ -985,9 +1005,46 @@ interface Found {
   write?: string;
   recovery: Recovery;
   undo: Undo[];
+  files: InterruptedFile[];
   /** All files were back, and a removed note came into the folder after that. */
   isLate?: boolean;
 }
+/** What the steps of a way back do to each file, all together. A file can move several times, and get its text between two moves. */
+function filesOf(undo: readonly Undo[]): InterruptedFile[] {
+  /** Each file or folder with its place now, and the one that it has after the steps up to here. */
+  const found: Array<{ now?: string; place: string; text?: true; created?: true; folder?: true }> = [];
+  const isIn = (path: string, folder: string) => `${path}/`.startsWith(`${folder}/`);
+  const at = (path: string) => {
+    const own = found.find(({ place }) => place === path);
+    if (own) return own;
+    // A folder that moved before took this file along.
+    const above = found.filter(({ place }) => isIn(path, place)).sort((left, right) => right.place.length - left.place.length)[0];
+    const now = above ? above.now && above.now + path.slice(above.place.length) : path;
+    return found[found.push({ now, place: path }) - 1]!;
+  };
+  for (const { move, text } of undo) {
+    if (text) {
+      const own = at(text.path);
+      own.text = true;
+      if (!text.now) own.now = undefined;
+    }
+    if (!move) continue;
+    const own = at(move.from);
+    if (move.content) own.created = true;
+    if (move.folder) own.folder = true;
+    for (const other of found) if (other !== own && isIn(other.place, move.from)) other.place = move.to + other.place.slice(move.from.length);
+    own.place = move.to;
+  }
+  return found
+    .flatMap(({ now, place, text, created, folder }): InterruptedFile[] => {
+      if (created) return [{ path: now!, created }];
+      const isAway = now === undefined || isIn(now, WORK);
+      if (!isAway && now === place && !text) return [];
+      return [{ path: place, ...(isAway || now === place ? {} : { now }), ...(folder ? { folder } : {}) }];
+    })
+    .sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
+}
+
 /** Whether the end of a write would change a file, or has something to say. */
 const hasQuestion = ({ state, recovery, undo }: Found) =>
   state === "begun" && (Object.values(recovery).some((paths) => paths.length) || undo.some(({ copy, move, text }) => copy ?? move ?? text));
@@ -1102,7 +1159,7 @@ async function examinedOnce(files: VaultFiles, windows: boolean, id: string | un
     if (tokens.some((token) => token !== write) || (id !== undefined && [...journals.values()].some((own) => (parsed(own)?.id ?? id) !== id)))
       throw new InputError(`${WORK} has the files of two writes, so nothing was restored. ${BY_HAND}`);
   }
-  if (state !== "begun" || !journal || write === undefined) return { state, write, recovery, undo };
+  if (state !== "begun" || !journal || write === undefined) return { state, write, recovery, undo, files: [] };
 
   const { steps } = journal;
   const look = looker(files, (await files.stat(`${WORK}/${WRITER.toUpperCase()}`)) !== undefined);
@@ -1220,6 +1277,8 @@ async function examinedOnce(files: VaultFiles, windows: boolean, id: string | un
 
   /** Where the write stopped, or a recovery after it: only of this step can the file be in each of its two places. */
   const stop = steps.findLastIndex((_, step) => step <= last && !isBack(step));
+  /** The moves that go back when their place is free again. */
+  const waiting: Undo[] = [];
   for (let step = last; step >= 0; step--) {
     const own = steps[step]!;
     const { path } = own;
@@ -1229,9 +1288,13 @@ async function examinedOnce(files: VaultFiles, windows: boolean, id: string | un
     if (own.kind === "move") {
       const { from } = own;
       const before = await at(from);
-      if (kind && before) recovery.taken.push(from, ...(step === stop ? [path] : []));
-      else if (kind) {
-        undo.push({ step, ...(await place(from, kind)), move: { from: path, to: from } });
+      const back = { from: path, to: from, ...(kind === "folder" ? { folder: true as const } : {}) };
+      if (kind && before) {
+        recovery.taken.push(from, ...(step === stop ? [path] : []));
+        // At the stop, nobody can tell which of the two files is the one of the write, except in its folder.
+        if (step !== stop || path === file(step, "gone")) waiting.push({ step, move: back });
+      } else if (kind) {
+        undo.push({ step, ...(await place(from, kind)), move: back });
         later.set(vaultName(path), undefined);
         continue;
       } else if (!before) {
@@ -1286,7 +1349,7 @@ async function examinedOnce(files: VaultFiles, windows: boolean, id: string | un
       undo.push({ step, ...(edited ? { copy: { path, content: now } } : {}), text: { path, now, old } });
     }
   }
-  return { state, write, recovery, undo, isLate };
+  return { state, write, recovery, undo, files: filesOf([...undo, ...waiting].sort((left, right) => right.step - left.step)), isLate };
 }
 
 /**

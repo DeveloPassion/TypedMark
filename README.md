@@ -652,7 +652,8 @@ gets the files as bytes and the JSON Schemas as data. It reads, and it plans wha
 `OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `exportEffectiveSchema` and `hintsOf` say what a form has to know of a type, and `resolveNoteLink` which note a link reaches. `changeOf`
 gives the files of a plan with their old and new bytes, `VaultWriter` writes such a change through the files of an app, such as
 Obsidian, and puts the old files back after a stop, and `src/folder-writes.ts` writes a plan to a
-folder. `bun run engine` bundles the entry for a browser and runs the golden vectors through the
+folder. After a stop, `VaultWriter.look` names in `files` each file that goes back, with its place before the write and now, and each new one that goes away.
+See the [decision about interrupted writes](docs/decisions/094-refresh-interruptions-and-links.md#the-files-of-an-interrupted-write). `bun run engine` bundles the entry for a browser and runs the golden vectors through the
 bundle. See the [engine decision](docs/decisions/087-engine-without-node.md) the
 [planner decision](docs/decisions/088-planners-on-files.md), and the [vault writer decision](docs/decisions/089-vault-writer.md).
 

@@ -111,7 +111,7 @@ test("a write that is complete is not taken back, and only a folder that stays i
   const hold = held(stuck);
   const writer = new VaultWriter(stuck, DEVICE);
   const reason = { rule_id: "ER-14", message: expect.stringContaining("An earlier write is complete") };
-  expect(await writer.look()).toEqual({ reason, recovery: CLEAN });
+  expect(await writer.look()).toEqual({ reason, recovery: CLEAN, files: [] });
   expect(await written(stuck, { edit: { "a.md": "2" } }).result).toEqual({ kind: "refused", reason });
   // The new files stay, and the answer says so.
   expect(await writer.recover(CLEAN, copying({}))).toMatchObject({ kind: "refused", recovery: CLEAN, complete: true });
@@ -470,7 +470,7 @@ test("a person ends a write whose name nobody can read, and an empty folder stop
     const writer = new VaultWriter(vault, DEVICE);
     const reason = { rule_id: "ER-14", message: expect.stringContaining("When no other one does, recover on this device") };
     const found = (await writer.look())!;
-    expect(found).toEqual({ reason, recovery: CLEAN, unnamed: true });
+    expect(found).toEqual({ reason, recovery: CLEAN, files: [{ path: "a.md" }, { path: "b.md", now: "B2.md" }, { path: "gone.md" }], unnamed: true });
     expect(await writer.recover(found.recovery!, copying({}))).toEqual({ kind: "refused", reason });
     expect(vault.get("a.md")).toBe(AFTER["a.md"]!);
     expect(await writer.recover(found.recovery!, copying({}), true)).toMatchObject({ kind: "recovered" });
