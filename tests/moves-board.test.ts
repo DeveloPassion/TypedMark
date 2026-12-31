@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
 import { digest } from "../src/digest";
+import { changeOf } from "../src/change";
+import { VaultWriter } from "../src/vault-write";
+import { DEVICE, Vault } from "./vault-fixture";
 import { bytesOf } from "../src/bytes";
 import { compareNumbers } from "../src/field-values";
 import { findingsOfEdit } from "../src/added-findings";
@@ -411,4 +414,56 @@ test("a move files its note, and the other findings are for the caller (ER-12, M
   // A taken place stops the move, as it stops each edit.
   all.write("Tasks/done/A.md", "In the way.\n");
   expect(all.do("board", "Tasks/todo/A.md", to("done"))).toEqual(["ER-14"]);
+});
+
+test("a view over a dataset moves its rows as one with a query", () => {
+  const { query, ...rest } = view("shared", ["task"], ["status"], board());
+  const { select, ...wanted } = query;
+  const all = start(
+    { A: { status: "todo" } },
+    {
+      ".typedmark/datasets/all.md": {
+        specification_version: "0.5.0",
+        dataset: "all",
+        description: "Tasks.",
+        row_identity: "title",
+        query: { ...wanted, select },
+      },
+      ".typedmark/views/shared.md": { ...rest, dataset: "all" },
+    },
+  );
+  expect(all.findings()).toEqual([]);
+  expect(all.do("shared", at("A"), to("doing"))).toEqual([at("A")]);
+  expect(cards(all.view("shared"))).toEqual({ todo: "", doing: "A", done: "" });
+});
+
+test("the writer of a vault takes a move with new ranks, and its undo", async () => {
+  const all = start({ A: { rank: 1 }, B: { rank: 1 }, C: { status: "done" } });
+  const vault = new Vault(Object.fromEntries(all.files));
+  const write = async (plan: ReturnType<typeof all.edit>) => {
+    expect(await new VaultWriter(vault, DEVICE).write(changeOf(all.reading(), plan), plan.state)).toMatchObject({ kind: "written" });
+    all.apply(plan);
+    for (const [path, content] of all.files) expect([path, vault.get(path)]).toEqual([path, content]);
+  };
+  const plan = all.move("board", at("C"), to("todo", { after: at("A") }));
+  await write(plan);
+  expect(["A", "C", "B"].map((title) => all.stored(at(title), "rank"))).toEqual(["1", "2", "3"]);
+  await write(all.edit(plan.undo!));
+  expect(["A", "C", "B"].map((title) => all.stored(at(title), "rank"))).toEqual(["1", undefined, "1"]);
+  expect(cards(all.view("board"))).toEqual({ todo: "A B", doing: "", done: "C" });
+});
+
+test("an edit with values for further notes takes each note once, and no link with another side", () => {
+  const link = { type: "link", format: "note_link", nullable: true, relationship_kind: "belongs_to", inverse: "parts" };
+  const parts = { type: "list", items: { type: "link", format: "note_link" }, relationship_kind: "contains", inverse: "whole" };
+  const all = start({ A: {}, B: {} }, { ".typedmark/schemas/task.md": schema("Tasks", { ...FIELDS, whole: link, parts }) });
+  const edit = (...alsoSet: Array<{ path: string; set: Record<string, unknown> }>) => all.edit({ path: at("A"), set: { rank: 1 }, alsoSet });
+  const rules = (...others: Parameters<typeof edit>) => edit(...others).unresolved.map(({ rule }) => rule);
+  expect(rules({ path: at("X"), set: { rank: 2 } })).toEqual(["ER-12"]);
+  expect(rules({ path: at("A"), set: { rank: 2 } })).toEqual(["ER-12"]);
+  expect(rules({ path: at("B"), set: { rank: 2 } }, { path: at("B"), set: { rank: 3 } })).toEqual(["ER-12"]);
+  expect(rules({ path: at("B"), set: { whole: "[[A]]" } })).toEqual(["RHT-299"]);
+  expect(edit({ path: at("B"), set: { rank: 2 } }).files.map(({ path }) => path)).toEqual([at("A"), at("B")]);
+  // A value that a note has already writes nothing there.
+  expect(edit({ path: at("B"), set: { status: undefined } }).files.map(({ path }) => path)).toEqual([at("A")]);
 });
