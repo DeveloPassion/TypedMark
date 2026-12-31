@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { diskFiles } from "./disk-files";
+import { diskFiles, namesIn } from "./disk-files";
 import { readCollectionModel } from "./folder";
 import { InputError } from "./errors";
 import { exactJson } from "./exact-reading";
@@ -17,7 +17,7 @@ import { plainDataViolation } from "./plain-yaml";
 
 /** Prepare source-owned bytes and new notes before creating a destination. */
 export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
-  const includePaths = readdirSync(sourceRoot).filter((name) => /^(?:licen[cs]es?|notices?|copying|copyright|authors|attribution)(?:$|[._-])/iu.test(name));
+  const includePaths = namesIn(sourceRoot).filter((name) => /^(?:licen[cs]es?|notices?|copying|copyright|authors|attribution)(?:$|[._-])/iu.test(name));
   return readStableCollection(
     sourceRoot,
     (root, info) => {
@@ -48,7 +48,7 @@ export function prepareSystem(sourceRoot: string, schemaDirectory: string) {
         if (entry.isSymbolicLink()) throw new InputError(`System import refuses symbolic link: ${path}`);
         if (entry.isDirectory()) {
           directories.add(logical(path));
-          for (const child of readdirSync(absolute)) capture(`${path}/${child}`);
+          for (const child of namesIn(absolute)) capture(`${path}/${child}`);
         } else if (entry.isFile()) files.set(logical(path), readFileSync(absolute));
         else throw new InputError(`System import refuses non-file artifact: ${path}`);
       };

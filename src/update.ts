@@ -1,4 +1,5 @@
 import { type NamesOnDisk, obstacles, sharedPaths } from "./names";
+import { byName } from "./collection-files";
 import { diskFiles } from "./disk-files";
 import { readCollectionModel, readingOf } from "./folder";
 import { applyEdit } from "./folder-writes";
@@ -1469,7 +1470,7 @@ function refile(
 export function tree(root: string): Files {
   const files: Files = new Map();
   const visit = (directory: string, prefix: string) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    for (const entry of readdirSync(directory, { withFileTypes: true }).sort(byName)) {
       if (entry.isDirectory()) visit(join(directory, entry.name), `${prefix}${entry.name}/`);
       else if (entry.isFile()) files.set(prefix + entry.name, readFileSync(join(directory, entry.name)));
     }

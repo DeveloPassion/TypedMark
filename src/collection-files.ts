@@ -24,8 +24,8 @@ export interface CollectionFiles {
   realName?(path: string): string;
 }
 
-/** The order of the entries that a folder lists. */
-export const byName = (left: Entry, right: Entry) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+/** The order of the entries that a folder lists, by code units: each disk lists them in an order of its own. */
+export const byName = (left: Pick<Entry, "name">, right: Pick<Entry, "name">) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
 
 /** The files of a folder with new ones beside them, which are not written yet. */
 export function withFiles(base: CollectionFiles, added: MemoryFiles): CollectionFiles {

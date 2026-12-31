@@ -36,6 +36,9 @@ export function kindAt(path: string): EntryKind | undefined {
   }
 }
 
+/** The names in a folder, in the same order on each system. */
+export const namesIn = (folder: string): string[] => readdirSync(folder).sort();
+
 /** The files on the disk, as they are at each question. */
 export function diskFiles(root: string): CollectionFiles {
   const at = (path: string) => (path ? join(root, path) : root);

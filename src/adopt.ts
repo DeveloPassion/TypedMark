@@ -5,7 +5,7 @@ import { diskFiles } from "./disk-files";
 import { readCollectionModel } from "./folder";
 import { getCapabilities } from "./adapter";
 import { checkLinks } from "./add-system";
-import { MemoryFiles, withFiles } from "./collection-files";
+import { byName, MemoryFiles, withFiles } from "./collection-files";
 import type { CollectionModel } from "./collection-model";
 import { collectionState } from "./collection-state";
 import { composeSystems, CompositionError, nfc, type CompositionResult } from "./compose";
@@ -150,12 +150,14 @@ const isEmptyFolder = (path: string) => lstatSync(path).isDirectory() && readdir
 function innerCollections(folder: string, metadata: string, { config }: CollectionModel): string[] {
   const excludes = exclusionPatterns(config.exclude_paths);
   const visit = (inner: string): string[] =>
-    readdirSync(join(folder, inner), { withFileTypes: true }).flatMap((entry) => {
-      const path = inner + entry.name;
-      if (!entry.isDirectory() || path.normalize("NFC") === metadata || isSubtreeExcluded(path, excludes)) return [];
-      if (!existsSync(join(folder, path, CONFIG))) return visit(`${path}/`);
-      return [`${path}/${readdirSync(join(folder, path)).find((name) => name.toLowerCase() === CONFIG) ?? CONFIG}`];
-    });
+    readdirSync(join(folder, inner), { withFileTypes: true })
+      .sort(byName)
+      .flatMap((entry) => {
+        const path = inner + entry.name;
+        if (!entry.isDirectory() || path.normalize("NFC") === metadata || isSubtreeExcluded(path, excludes)) return [];
+        if (!existsSync(join(folder, path, CONFIG))) return visit(`${path}/`);
+        return [`${path}/${readdirSync(join(folder, path)).find((name) => name.toLowerCase() === CONFIG) ?? CONFIG}`];
+      });
   return visit("");
 }
 

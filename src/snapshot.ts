@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { type FolderState, MemoryFiles } from "./collection-files";
+import { byName, type FolderState, MemoryFiles } from "./collection-files";
 import { InputError } from "./errors";
 import { diskFiles } from "./disk-files";
 import { CONFIGURATION, ignoresCase, isCollection } from "./names";
@@ -85,7 +85,7 @@ function capture(root: string, options: CaptureOptions): Capture {
   const selections = (options.includePaths ?? []).map((path) => path.normalize("NFC"));
   const folds = ignoresCase(diskFiles(root));
   const visit = (directory: string, prefix = "", onlyGoverned = options.artifactsOnly === true) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    for (const entry of readdirSync(directory, { withFileTypes: true }).sort(byName)) {
       if (!prefix && isWork(entry.name)) continue;
       // The configuration was read already, also when the folder lists it in another case.
       if (!prefix && folds && files.has("typedmark.md") && CONFIGURATION.test(entry.name)) continue;
