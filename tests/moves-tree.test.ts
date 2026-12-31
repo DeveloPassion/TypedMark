@@ -254,7 +254,7 @@ test("a tree whose types keep the parent in different fields is read-only (CM-59
 test("a move without the old or the new parent says what is missing (CM-594)", () => {
   const all = start(one, { A: undefined, B: "[[A]]" });
   for (const move of [{ under: null }, { from: at("A") }]) {
-    const { unresolved, files } = all.move("all", at("B"), { to: "parent", ...move } as Move);
+    const { unresolved, files } = all.move("all", at("B"), { to: "parent", ...move } as unknown as Move);
     expect([unresolved, files]).toEqual([[{ rule: "CM-594", message: expect.stringMatching(/needs `from`.*and `under`/u) }], []]);
   }
   expect(all.do("all", at("B"), to("A", null))).toEqual([at("B")]);
