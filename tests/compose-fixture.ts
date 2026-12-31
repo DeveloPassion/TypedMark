@@ -1,7 +1,7 @@
 import { afterEach, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { getCapabilities } from "../src/adapter";
 import { composeSystems } from "../src/compose";
 import { instantiateSystem } from "../src/system";
@@ -16,6 +16,19 @@ export const folder = () => {
   roots.push(root);
   return root;
 };
+
+const EXAMPLE = resolve(import.meta.dir, "../../TypedMarkExample");
+/** The version that the checkout of the example system has. */
+export const EXAMPLE_VERSION = /^version: (.+?)\r?$/mu.exec(read(EXAMPLE, "typedmark.md"))![1]!;
+/** The example system as it is, and with line 0.1 in each file: an old line has to combine with a new one, also when the example is new. */
+export const EXAMPLES: ("example as it is" | "example at line 0.1")[] = ["example as it is", "example at line 0.1"];
+export function example(line: (typeof EXAMPLES)[number]): string {
+  if (line === "example as it is") return EXAMPLE;
+  const root = folder();
+  for (const path of ["typedmark.md", ".typedmark/schemas/note.md", ".typedmark/templates/note.md", ".typedmark/views/notes.md"])
+    write(root, path, read(EXAMPLE, path).replace(/^( *specification_version: ).*?(\r?)$/gmu, "$10.1.0$2"));
+  return root;
+}
 
 export const TITLE = "title: {type: text, not_blank: true}";
 const storage = (name: string) => `{folder_pattern: ${name}, note_name_pattern: "{title}"}`;

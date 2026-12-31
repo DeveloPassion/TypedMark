@@ -6,7 +6,7 @@ import { getCapabilities } from "../src/adapter";
 import { type AddOptions, planAddition } from "../src/add-system";
 import { parseMarkdown } from "../src/frontmatter";
 import { applyUpdate, planUpdate, type UpdateOptions } from "../src/update";
-import { composed, folder, instantiated, propertySet, release, REUSE, type } from "./compose-fixture";
+import { composed, example as exampleAt, EXAMPLE_VERSION, EXAMPLES, folder, instantiated, propertySet, release, REUSE, type } from "./compose-fixture";
 import { read, schemaDirectory, snapshot, write } from "./update-fixture";
 
 const EMAIL = "email: {type: text, nullable: true}";
@@ -39,10 +39,8 @@ function update(...input: Parameters<typeof plan>) {
 }
 const actions = (result: ReturnType<typeof plan>) => Object.fromEntries(result.artifacts.map(({ path, action }) => [path, action]));
 
-test("each source of a real collection updates, whether it was instantiated, added, or composed (SCE-109 to SCE-119)", async () => {
-  const [meetings, example] = ["../../TypedMarkSystemsMarketplace/systems/meeting-management", "../../TypedMarkExample"].map((path) =>
-    resolve(import.meta.dir, path),
-  ) as [string, string];
+test.each(EXAMPLES)("each source of a collection updates: instantiated, added, or composed, %s (SCE-109 to SCE-119)", async (line) => {
+  const [meetings, example] = [resolve(import.meta.dir, "../../TypedMarkSystemsMarketplace/systems/meeting-management"), exampleAt(line)];
   const next = folder();
   for (const [path, content] of Object.entries({ ...snapshot(join(meetings, ".typedmark"), "") })) write(next, `.typedmark/${path}`, content);
   write(next, "typedmark.md", read(meetings, "typedmark.md").replace(/^version: .*$/mu, "version: 9.0.0"));
@@ -62,7 +60,7 @@ test("each source of a real collection updates, whether it was instantiated, add
   expect(actions(first)).toEqual({ ".typedmark/history.md": "replace", [PERSON]: "replace" });
   expect(first.operations.map(({ notes }) => notes)).toEqual([2]);
   expect(data(added, "People/Alex Martin.md")).toHaveProperty("nickname", null);
-  expect(data(added, "typedmark.md").composition.sources.map(({ version }: { version: string }) => version)).toEqual(["9.0.0", "0.1.0"]);
+  expect(data(added, "typedmark.md").composition.sources.map(({ version }: { version: string }) => version)).toEqual(["9.0.0", EXAMPLE_VERSION]);
 
   const both = await composed([meetings, example]);
   const license = ".typedmark/licenses/@developassion/meeting-management/source.md";

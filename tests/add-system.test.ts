@@ -8,7 +8,7 @@ import { instantiateSystem } from "../src/system";
 import { recoverFiles } from "../src/journal";
 import { applyUpdate } from "../src/update";
 import { getCapabilities } from "../src/adapter";
-import { folder, propertySet, REUSE, system, type } from "./compose-fixture";
+import { example as exampleAt, EXAMPLE_VERSION, EXAMPLES, folder, propertySet, REUSE, system, type } from "./compose-fixture";
 import { read, schemaDirectory, snapshot, write } from "./update-fixture";
 
 const EMAIL = "email: {type: text, nullable: true}";
@@ -42,20 +42,18 @@ function add(root: string, systemRoot: string, options?: AddOptions) {
   return result;
 }
 
-test("a real system joins a collection with notes (SCE-52, SCE-55, SCE-144)", async () => {
-  const [meetings, example] = ["../../TypedMarkSystemsMarketplace/systems/meeting-management", "../../TypedMarkExample"].map((path) =>
-    resolve(import.meta.dir, path),
-  );
-  const root = await collection(meetings!, { "Reading list.md": "No type.\n" });
+test.each(EXAMPLES)("a real system joins a collection with notes, %s (SCE-52, SCE-55, SCE-144)", async (line) => {
+  const [meetings, example] = [resolve(import.meta.dir, "../../TypedMarkSystemsMarketplace/systems/meeting-management"), exampleAt(line)];
+  const root = await collection(meetings, { "Reading list.md": "No type.\n" });
   const before = snapshot(root);
-  const result = plan(root, example!);
+  const result = plan(root, example);
   expect(snapshot(root)).toEqual(before);
   expect(result.artifacts).toContainEqual({ path: "typedmark.md#mandatory_tags", action: "add", value: ["typedmark/example"] });
   // Seven starter notes of the first system are notes of the user now.
   expect(result.tagged).toHaveLength(7);
   expect(result.starters).toEqual([{ path: "Notes/Welcome.md", action: "left_out" }]);
   expect(result.warnings).toEqual([]);
-  add(root, example!);
+  add(root, example);
   expect(data(root, "typedmark.md").composition.sources.map(({ name }: { name: string }) => name)).toEqual([
     "@developassion/meeting-management",
     "@developassion/typedmark-example",
@@ -65,7 +63,7 @@ test("a real system joins a collection with notes (SCE-52, SCE-55, SCE-144)", as
   expect(existsSync(join(root, "Notes/Welcome.md"))).toBe(false);
   expect(read(root, ".typedmark/licenses/@developassion/typedmark-example/source.md")).toContain("license: MIT");
   // A second time is an update, not an addition.
-  expect(problems(plan(root, example!))).toContain("already comes from @developassion/typedmark-example 0.1.0");
+  expect(problems(plan(root, example))).toContain(`already comes from @developassion/typedmark-example ${EXAMPLE_VERSION}`);
 });
 
 test("starter notes are created only on request, and never over a note (SCE-44, SCE-45)", async () => {

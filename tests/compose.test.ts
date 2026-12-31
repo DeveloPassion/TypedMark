@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { composeSystems, CompositionError } from "../src/compose";
 import { parseMarkdown } from "../src/frontmatter";
-import { folder, propertySet, REUSE, system, type } from "./compose-fixture";
+import { example, EXAMPLES, folder, propertySet, REUSE, system, type } from "./compose-fixture";
 import { read, schemaDirectory, snapshot, write } from "./update-fixture";
 
 const compose = (sourceRoots: string[], targetRoot = join(folder(), "deep", "mine")) =>
@@ -24,14 +24,15 @@ async function refused(sourceRoots: string[]): Promise<string> {
 }
 const config = (root: string) => parseMarkdown(read(root, "typedmark.md")).data as Record<string, any>;
 
-test("two real systems combine into one valid collection, and two runs are identical (SCE-52, SCE-70, SCE-144)", async () => {
-  const sources = ["../../TypedMarkSystemsMarketplace/systems/meeting-management", "../../TypedMarkExample"].map((path) => resolve(import.meta.dir, path));
+test.each(EXAMPLES)("real systems combine into one valid collection, and two runs are identical, %s (SCE-52, SCE-70, SCE-144)", async (line) => {
+  const sources = [resolve(import.meta.dir, "../../TypedMarkSystemsMarketplace/systems/meeting-management"), example(line)];
   const [first, second] = await Promise.all([compose(sources), compose(sources)]);
   expect(snapshot(first.root)).toEqual(snapshot(second.root));
   expect(first.report).toMatchObject({ evaluation: "complete", valid: true, results: [] });
   expect(first.validateOffline().valid).toBe(true);
   expect(first.collisions).toEqual([]);
   // The specification version is in the list only when the two releases declare different ones.
+  if (line === "example at line 0.1") expect(first.settings.map(({ setting }) => setting)).toContain("specification_version");
   expect(first.settings.filter(({ setting }) => setting !== "specification_version")).toEqual([
     { setting: "mandatory_tags", value: "typedmark/example", declared_by: ["@developassion/typedmark-example"] },
   ]);
