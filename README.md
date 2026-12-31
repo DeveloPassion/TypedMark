@@ -304,7 +304,8 @@ has another text by now, nothing is written, and `unresolved` has the rule `ITM-
 [decision about edition 0.5.0](docs/decisions/092-edition-0.5.0.md).
 `bun src/cli.ts move <collection> <view-id> <note-path> --digest <digest> <place> --schemas <dir> [--write]` moves one row of a view with
 `writable: true`. `view --format json` says in `moves` what the layout is, and gives the `digest` of each row that can move. The place is
-`--column <value>` in a board, with `--before <note>`, `--after <note>`, `--first`, or `--last` when the board has a rank; `--under <note>` or
+`--column <value>` in a board, where `null` is the column without a value, with `--before <note>`, `--after <note>`, `--first`, or `--last` when
+the board has a rank, and `--lane <value>` to check the lane of the card; `--under <note>` or
 `--root` in a tree, with `--from <note>` for a row that is under another one now; `--day <day>` or `--backlog` with
 `--dimension <column>` in a calendar; and `--shift <days>`, `--start <day>`, `--end <day>`, or `--backlog` in a timeline. The move is an edit
 of the note, so everything that `edit` does follows. When the row is not where the request says, nothing is written, and `unresolved` has the

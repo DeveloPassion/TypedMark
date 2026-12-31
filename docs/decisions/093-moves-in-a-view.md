@@ -15,14 +15,14 @@ A view with `writable: true` promises that a person can move a card, a branch, a
 - **The place that the row has already gives a plan without files.** No time changes. A note without the field is in the column of its default value, so a move to that column writes nothing. In line 0.1 such a note has no column, and the move writes the value.
 - **A move writes only a valid value.** A move is a `set_field` or an `unset_field`, so an invalid value is refused with `MN-165`, and the removal of a field that cannot be empty with `MN-320`. That includes a link to a note whose type the field does not take.
   Everything else that the move makes worse, such as a field that the new status needs, is a finding in the answer and no refusal, as for `edit`.
-- **A move in a board never changes the lane** (`CM-581`). The planned collection is read again, so a move is also refused when a derived value or the new place of the note would change the lane. The unmapped column is no target, and a card in it can move out.
+- **A move in a board never changes the lane** (`CM-581`). The planned collection is read again where the lane can change, so a move is also refused when a derived value or the new place of the note would change the lane. So it is when a new rank would change the lane of another card, as on a board whose lanes show the rank. The unmapped column is no target, and a card in it can move out.
 - **A rank is a whole number when one is between the neighbors** (`CM-578`, `CM-579`), and else the middle. A rank that fits the place already stays. A card without a place in the request goes behind the last card with a rank. A card that goes behind cards without a rank gives them one too, because they stand after all others without it.
 - **A column without a free number gets new ranks in one plan** (`CM-580`): 1, 2, 3, and so on, or numbers inside `min` and `max`. Only the cards of that column and that lane change, and those without a rank behind the place stay without. `alsoSet` of `planEdit` takes these notes, so all of them are written or none. When the limits have no place for so many
-  cards, the move is refused.
+  cards, the move is refused. So is each new rank on a board whose rank and column are one field (`CM-579`), because the card would go to another column.
 - **A move in a tree changes one occurrence** (`CM-617`, `CM-618`). The request has the parent under which the row is now. The other items of a list of parents stay as they are written. The new link reaches the parent also for a reader that does not know the field (`ER-9`), so it can be a path.
 - **A cycle over a note that the view does not show is a cycle** (`CM-595`). The filter of a view hides notes and not their links. The way up is looked for in all notes that are not logically deleted.
 - **A date moves by days in the timezone of the collection** (`CM-606` to `CM-608`). The clock time and the form of the value stay. A time that the clock skips or repeats on the new day is refused.
-- **`undo` has the values of before,** as one request for `planEdit` with the paths after the move. It has the fields that the move itself set, and `alsoSet` for new ranks. It brings no quotes and no comments of a removed field back.
+- **`undo` has the values of before,** as one request for `planEdit` with the paths after the move. It has the fields that the move itself set, and `alsoSet` for new ranks. It brings values back, and not the quotes of a changed one, nor the comments of a removed field or of a list item that was replaced.
 
 ## Where the text does not decide
 
@@ -49,7 +49,7 @@ The planners of `edit`, `rename`, `retype`, and `set-item` give the same plans a
 ## Verification
 
 - `tests/moves-board.test.ts`, `tests/moves-tree.test.ts`, and `tests/moves-dates.test.ts`: each rule with the move that is refused and the one beside it that works.
-- `tests/moves-random.test.ts`: random views and moves. The view shows the row where it was put, nothing else moves except by the rules, and `undo` gives the bytes of the changed fields back.
+- `tests/moves-random.test.ts`: random views and moves. The view shows the row where it was put, nothing else moves except by the rules, and `undo` gives the values of the changed fields back.
 - `tests/moves-command.test.ts` and `tests/mcp.test.ts`: the command with each kind of move and its wrong options, and the operation.
 
 Sources: [Saved Views](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/datasets-and-views.md#saved-views).
