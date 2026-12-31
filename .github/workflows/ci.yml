@@ -28,14 +28,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: DeveloPassion/TypedMarkExample
-          ref: 2d6473b40228bd4bc0f12eb27bdcd02cda6f1b1c
+          ref: 9d698d1b716453ae641542a6e6563169d507e6f1
           path: TypedMarkExample
 
       - name: Check out the systems marketplace
         uses: actions/checkout@v4
         with:
           repository: DeveloPassion/TypedMarkSystemsMarketplace
-          ref: d398b46089bb353cd7e2c3dcfbe5e00c055ad434
+          ref: 7559a12e8646349a4ecff82d29730cd8669609d5
           path: TypedMarkSystemsMarketplace
 
       - uses: oven-sh/setup-bun@v2
