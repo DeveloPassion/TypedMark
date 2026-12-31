@@ -80,6 +80,11 @@ export const TYPES = {
         }),
       ),
   },
+  move: {
+    typescript: "Move",
+    read: (raw: unknown, place: Place) =>
+      Object.fromEntries(entriesOf(raw, place).flatMap(([key, item]) => (item === ABSENT ? [] : [[key, valueOf(item, `${place}.${key}`)]]))),
+  },
   query: {
     typescript: "Query",
     read: (raw: unknown, place: Place) => {

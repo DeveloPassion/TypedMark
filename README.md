@@ -57,6 +57,9 @@ bun run validate upgrade <collection-or-system> --schemas <specification-schema-
 # Plan another status for a checklist item of a note; add --write to apply
 bun run validate set-item <collection-directory> <note-path> --line <line> --digest <digest> --checked true --schemas <specification-schema-directory>
 
+# Plan the move of a row in a writable view: a card, a branch, a day, or a span; add --write to apply
+bun run validate move <collection-directory> <view-id> <note-path> --digest <digest> --column <value> --schemas <specification-schema-directory>
+
 # Plan another name for the metadata directory, such as a visible one; add --write to apply
 bun run validate rename-metadata <collection-directory> <new-name> --schemas <specification-schema-directory>
 
@@ -299,6 +302,13 @@ link. See the [refresh decision](docs/decisions/076-create-and-refresh.md).
 expansion, so its item changes only in its own note. Without `--write`, the command prints the `files` that change and their `diff`. When the note
 has another text by now, nothing is written, and `unresolved` has the rule `ITM-22`: make the view again. See the
 [decision about edition 0.5.0](docs/decisions/092-edition-0.5.0.md).
+`bun src/cli.ts move <collection> <view-id> <note-path> --digest <digest> <place> --schemas <dir> [--write]` moves one row of a view with
+`writable: true`. `view --format json` says in `moves` what the layout is, and gives the `digest` of each row that can move. The place is
+`--column <value>` in a board, with `--before <note>`, `--after <note>`, `--first`, or `--last` when the board has a rank; `--under <note>` or
+`--root` in a tree, with `--from <note>` for a row that is under another one now; `--day <day>` or `--backlog` with
+`--dimension <column>` in a calendar; and `--shift <days>`, `--start <day>`, `--end <day>`, or `--backlog` in a timeline. The move is an edit
+of the note, so everything that `edit` does follows. When the row is not where the request says, nothing is written, and `unresolved` has the
+rule `CM-421`: make the view again. See the [decision about moves](docs/decisions/093-moves-in-a-view.md).
 `bun src/cli.ts create <collection> <note-type> [--set field=yaml]... [--name <name>]
 --schemas <dir> [--write]` creates one note from its type: its path, values, template, and
 headings, and the other side of its links. Without `--write` it prints the plan. `needs`
@@ -342,7 +352,7 @@ a path that starts with `--` is written the same way, or goes after a separate `
 `bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`. All options go before that `--`.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`create`, `edit`, `set-item`, `rename`, `retype`, `repair`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
+`create`, `edit`, `set-item`, `move`, `rename`, `retype`, `repair`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. It also does so for a write that an app
 in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. When that
@@ -637,7 +647,7 @@ empty validation report.
 
 A program without Node or a folder, such as an editor on a phone, uses `src/engine.ts`. It
 gets the files as bytes and the JSON Schemas as data. It reads, and it plans what `create`,
-`edit`, `set-item`, `rename`, `repair`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
+`edit`, `set-item`, `move`, `rename`, `repair`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
 `OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `exportEffectiveSchema` and `hintsOf` say what a form has to know of a type, and `resolveNoteLink` which note a link reaches. `changeOf`
 gives the files of a plan with their old and new bytes, `VaultWriter` writes such a change through the files of an app, such as
 Obsidian, and puts the old files back after a stop, and `src/folder-writes.ts` writes a plan to a

@@ -60,17 +60,18 @@ This table comes from `src/mcp/catalog.ts`. A test compares them, and shows the 
 | `typedmark.create(type: string, options?: { values?: Record<string, Value>; name?: string }): CreatePlan` | yes | Plans one new note of a type, with its path, its text, and the changes to other notes. It writes nothing before apply(plan). needs says what to give next. |
 | `typedmark.edit(path: string, options?: { set?: Record<string, Value>; unset?: string[]; add?: Record<string, Value[]>; remove?: Record<string, Value[]>; onlyNote?: boolean }): EditPlan` | yes | Plans new values, or items to add to lists and to remove from them, for the frontmatter of one note, with the move, the links, and the other notes that follow from them. It writes nothing before apply(plan). It does not change the body. |
 | `typedmark.setItem(path: string, digest: string, line: number, options?: { checked?: boolean; status?: string }): EditPlan` | yes | Plans another status for one checklist item in the text of a note: the character between its brackets. The path, the digest, and the line come from a row of view(), or from read() and the lines of the file. It writes nothing before apply(plan). When the note has another text by now, or no item on the line, unresolved has the rule ITM-22: read it again. An item that has the status already gives no plan. |
+| `typedmark.move(view: string, path: string, digest: string, move: Move): EditPlan` | yes | Plans the move of one row in a view with moves: a card to another column or place, a row under another one, a date to another day, or a span. It is an edit of the fields that the view shows. The path and the digest come from a row of view(). It writes nothing before apply(plan). When the view is out of date, unresolved has the rule CM-421: call view() again. A move to the place that the row has already gives no plan. |
 | `typedmark.rename(path: string, to: string, options?: { onlyNote?: boolean }): EditPlan` | yes | Plans a new path for one note, and rewrites the links of the other notes to it. It writes nothing before apply(plan). |
 | `typedmark.retype(path: string, to: string, options?: { map?: Record<string, string>; values?: Record<string, Value>; accept?: string[] }): RetypePlan` | yes | Plans another type for one note. Values and sections that the new type does not have stay in the note, in a block. A note without a type gets its first one, and a note that has the type already gets the headings, tags, and place that it lacks. It writes nothing before apply(plan). |
 | `typedmark.repair(options?: { note?: string; type?: string; rules?: string[]; field?: string; tag?: string; skip?: string[] }): RepairPlan` | yes | Plans the fixes that validate() shows in fix, for all notes or for a part of them, as one change: missing tags, constant and derived values, a null that must go, and notes in a wrong place. A fix that would bring a new error or that has no free place is in skipped with the reason, and the other ones are done. It writes nothing before apply(plan). A finding without a fix needs a person, or edit. |
 | `typedmark.renameMetadata(to: string): MetadataPlan` | yes | Plans another name for the metadata directory, which holds the types and the views: the folder with everything in it, and metadata_directory in typedmark.md. A name with a dot at its start is hidden in many programs. No link is rewritten: notRewritten has the files that name the directory by its old path. It writes nothing before apply(plan). |
-| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, setItem, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it. |
+| `typedmark.apply(plan: string): Applied` | yes | Writes a plan of create, edit, setItem, move, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it. |
 
 <!-- /operations -->
 
 ## Writes
 
-`create`, `edit`, `rename`, `retype`, `repair`, and `renameMetadata` never write. Without `--write`, they are previews. With it, a plan
+`create`, `edit`, `setItem`, `move`, `rename`, `retype`, `repair`, and `renameMetadata` never write. Without `--write`, they are previews. With it, a plan
 with nothing in `unresolved` has an id in `plan`, and `typedmark.apply(id)` writes it, completely or not
 at all. `diff` has the lines that change in each file, with the old and the new text, and `content` has the text of a new
 note. When all parts of the diff have more than 40,000 characters, the later files only have their numbers of lines.
@@ -88,6 +89,14 @@ for (const path of ["Tasks/A.md", "Tasks/B.md"]) {
 ```
 
 `edit` with `add` and `remove` changes items of a list, so the other items do not have to be read and given again.
+`move` moves a row of a view that has `moves`. The digest comes from the row:
+
+```js
+const { lanes } = typedmark.view("tasks-by-status");
+const { path, digest } = lanes[0].columns[0].rows[0];
+const { plan, unresolved } = typedmark.move("tasks-by-status", path, digest, { to: "column", value: "done" });
+```
+
 `repair` plans all fixes that `validate` shows in `fix` as one change, so many notes need one plan and one `apply`.
 A fix that cannot be done does not stop the other ones: it is in `skipped`, with the reason. A note in `skip` is not
 repaired itself, and can still move with a note that it depends on:

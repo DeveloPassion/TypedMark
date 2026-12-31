@@ -18,6 +18,7 @@ import { planMetadataDirectory } from "../metadata-directory";
 import { sharedNotes } from "../names";
 import type { OpenCollection } from "../open-collection";
 import { planItemStatus } from "../item-status";
+import { type Move, planMove } from "../moves";
 import { viewAnswer } from "../present";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
@@ -421,15 +422,17 @@ return rows;`,
     options: [{ name: "language", type: "text", about: "the language of the labels, such as fr" }],
     returns: "Presentation",
     types: `${PROJECTED}
-interface Row { path: string; line?: number; digest?: string; read_only?: true; values: Record<string, unknown> } // a row of an item has line and digest, for setItem(), which refuses one with read_only
+interface Row { path: string; line?: number; digest?: string; read_only?: true; values: Record<string, unknown> } // a row of an item has line and digest, for setItem(), which refuses one with read_only; with moves, a row that move() can move has a digest
 interface TreeNode extends Row { context: boolean; derived: string[]; children: TreeNode[] }
 interface Presentation {
   view: string; label: string; layout: string; timezone: string;
+  moves?: "board" | "tree" | "calendar" | "timeline"; // move() may move rows here; ranked: a card can have a place between two others; ends: a span has an end
+  ranked?: true; ends?: true;
   fields: Array<{ column: string; label: string; writable?: "status" | "checked" }>; // writable: setItem() may change it through this view
   rows?: Row[]; groups?: Array<{ key: unknown[]; rows: Row[] }>;
   lanes?: Array<{ label: string; value: unknown; columns: Array<{ label: string; value: unknown; unmapped: boolean; rows: Row[] }> }>;
-  tree?: TreeNode[]; days?: Array<{ day: string; entries: Array<Row & { dimension: string }> }>;
-  spans?: Array<Row & { start: string; end: string }>; backlogs?: Record<string, Row[]>; backlog_labels?: Record<string, string>;
+  tree?: TreeNode[]; days?: Array<{ day: string; entries: Array<Row & { dimension: string; column?: string }> }>;
+  spans?: Array<Row & { start: string; end: string; days?: { start: string; end?: string } }>; backlogs?: Record<string, Row[]>; backlog_labels?: Record<string, string>;
   skipped?: string[]; skipped_details?: Reasons; unreadable?: Reasons; untyped?: string[];
   numbers_as_text?: string[];              // columns with an integer above 2^53 as text
   notices?: string[];                      // why a translation is not used
@@ -569,6 +572,43 @@ return { unresolved, plan };`,
     },
   },
   {
+    name: "move",
+    description:
+      "Plans the move of one row in a view with moves: a card to another column or place, a row under another one, a date to another day, or a span. It is an edit of the fields that the view shows. The path and the digest come from a row of view(). It writes nothing before apply(plan). When the view is out of date, unresolved has the rule CM-421: call view() again. A move to the place that the row has already gives no plan.",
+    words: "drag drop card kanban column lane rank order position parent child calendar day reschedule postpone timeline span backlog",
+    writes: true,
+    parameters: [
+      { name: "view", type: "text", about: "the id of the view" },
+      { name: "path", type: "text", about: "the path of the note from the root of the collection, with .md" },
+      { name: "digest", type: "text", about: "the digest of its row in the view" },
+      { name: "move", type: "move", about: "where the row goes" },
+    ],
+    returns: "EditPlan",
+    types: `type Move =
+  | { to: "column"; value: unknown; lane?: unknown; before?: string | null; after?: string | null } // the value of a column. With ranked, before is the path of the card that comes directly behind this one, and after the one in front of it. before: null is the end, and after: null the start
+  | { to: "parent"; from: string | null; under: string | null }                                    // the paths of the old and the new parent; null is the root
+  | { to: "day"; dimension: string; day: string | null }                                           // the column of the entry, and a day such as "2027-01-31"; null is the backlog
+  | { to: "span"; days: number } | { to: "start" | "end"; day: string } | { to: "backlog" };       // a timeline
+${EDITED}`,
+    example: `${SAMPLE}const { lanes } = typedmark.view("board");
+const { path, digest } = lanes[0].columns[0].rows[0];
+const { unresolved, plan } = typedmark.move("board", path, digest, { to: "column", value: "done" });
+return { unresolved, plan };`,
+    run: (session, { view, path, digest, move }) => {
+      const { collectionRoot } = session.collection;
+      const reading = session.reading();
+      const plan = planMove(reading, { view, path, digest, move: move as Move });
+      const findings = findingsOfEdit(reading, path, plan, Object.keys(plan.undo?.set ?? {}));
+      const { files, read, state, before, after, undo, ...summary } = plan;
+      const answer = { ...summary, ...(findings ? { findings } : {}) };
+      return session.planned("move", answer, {
+        path: undo?.path ?? path,
+        ...(files.length ? { edit: plan } : {}),
+        write: () => applyEdit(collectionRoot, plan),
+      });
+    },
+  },
+  {
     name: "rename",
     description: "Plans a new path for one note, and rewrites the links of the other notes to it. It writes nothing before apply(plan).",
     words: "move file folder path name relocate links",
@@ -687,7 +727,7 @@ return { from, notRewritten, unresolved, plan };`,
   {
     name: "apply",
     description:
-      "Writes a plan of create, edit, setItem, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
+      "Writes a plan of create, edit, setItem, move, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
     words: "write save commit execute confirm plan perform several many",
     writes: true,
     parameters: [{ name: "plan", type: "text", about: "the id in the field plan of a plan. It works once" }],

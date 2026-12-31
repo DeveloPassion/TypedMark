@@ -32,6 +32,7 @@ import { findingsOfEdit } from "./added-findings";
 import { planSuggestions, suggestTypes } from "./suggest-types";
 import { exportEffectiveSchema } from "./effective-schema";
 import { planItemStatus } from "./item-status";
+import { type Move, planMove } from "./moves";
 import { renderPresentation, viewAnswer } from "./present";
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
@@ -44,6 +45,17 @@ import { serveMcp } from "./mcp/server";
 
 const call = parsed();
 const { command, has, option, needed, all } = call;
+/** The options that say where a row goes, each with those that can stand beside it. */
+const PLACES: Record<string, string[]> = {
+  "--column": ["--lane", "--before", "--after", "--first", "--last"],
+  "--under": ["--from"],
+  "--root": ["--from"],
+  "--day": ["--dimension"],
+  "--backlog": ["--dimension"],
+  "--shift": [],
+  "--start": [],
+  "--end": [],
+};
 /** The folder of the call, and what stands after it. */
 const [target, first, second] = call.places as [string, string, string];
 
@@ -305,6 +317,18 @@ async function main(): Promise<void> {
     const { files, read, state, before, after, ...summary } = plan;
     console.log(json({ ...summary, files: plan.unresolved.length ? [] : files.map(({ path }) => path), diff, written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
+  } else if (command === "move") {
+    // Dry run unless --write. The digest comes from `view --format json`, and says that the row is the one that the caller saw.
+    const [reading, path] = [readingOf(collectionAt(target), schemas()), second!];
+    const plan = planMove(reading, { view: first, path, digest: needed("--digest"), move: moveOf() });
+    const write = has("--write") && !plan.unresolved.length && plan.files.length > 0;
+    // Both before the write, because they compare with the files as they are.
+    const diff = plan.unresolved.length ? [] : diffOf(reading, plan, plan.undo?.path ?? path);
+    const findings = findingsOfEdit(reading, path, plan, Object.keys(plan.undo?.set ?? {}));
+    if (write) applyEdit(resolve(target), plan);
+    const { files, read, state, before, after, undo, ...summary } = plan;
+    console.log(json({ ...summary, files: files.map((file) => file.path), diff, ...(findings ? { findings } : {}), written: write }));
+    process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "rename-metadata") {
     // Dry run unless --write. The folder and the value in typedmark.md change in one write.
     const plan = planMetadataDirectory(readingOf(collectionAt(target), schemas()), first);
@@ -341,6 +365,33 @@ function parsed(): Call {
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     return fail(error.message);
+  }
+}
+function moveOf(): Move {
+  const [place, other] = Object.keys(PLACES).filter(has);
+  if (!place || other) return fail(`Say where the row goes with one of ${Object.keys(PLACES).join(", ")}`);
+  const beside = [...new Set(Object.values(PLACES).flat())].find((name) => has(name) && !PLACES[place]!.includes(name));
+  if (beside) return fail(`${beside} does not go with ${place}`);
+  const [from, dimension] = [option("--from") ?? null, option("--dimension")];
+  switch (place) {
+    case "--column": {
+      if (has("--first") && has("--after")) return fail("Give --first or --after, and not both");
+      if (has("--last") && has("--before")) return fail("Give --last or --before, and not both");
+      const [before, after] = [has("--last") ? null : option("--before"), has("--first") ? null : option("--after")];
+      return { to: "column", value: option("--column"), lane: option("--lane"), before, after };
+    }
+    case "--under":
+      return { to: "parent", from, under: option("--under")! };
+    case "--root":
+      return { to: "parent", from, under: null };
+    case "--day":
+      return { to: "day", dimension: dimension ?? fail("--day needs --dimension, the date column of the calendar"), day: option("--day")! };
+    case "--backlog":
+      return dimension === undefined ? { to: "backlog" } : { to: "day", dimension, day: null };
+    case "--shift":
+      return { to: "span", days: Number(option("--shift")) };
+    default:
+      return { to: place === "--start" ? "start" : "end", day: option(place)! };
   }
 }
 function languageTag(): string | undefined {

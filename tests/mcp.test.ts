@@ -147,8 +147,55 @@ test("a wrong collection or schema folder ends the server at the start, as in th
   expect(cli("mcp", link).stderr).toBe(cli("describe", link).stderr);
 });
 
+/** A board in which a card can move. */
+const BOARD = {
+  specification_version: "0.4.0",
+  view: "board",
+  description: "Tasks by status.",
+  query: {
+    specification_version: "0.4.0",
+    note_types: ["task"],
+    select: [
+      { kind: "field", field: "title", as: "title" },
+      { kind: "field", field: "status", as: "status" },
+      { kind: "field", field: "size", as: "size" },
+    ],
+  },
+  presentation: {
+    layout: "board",
+    fields: [{ column: "title" }],
+    board: { column: "status", columns: [{ value: "open" }, { value: "done" }], writable: true },
+  },
+};
+
+test("move plans the move of a card, and a view says which rows can move", async () => {
+  const root = collection({ ".typedmark/views/board.md": BOARD });
+  const { execute } = served(root, { writes: true });
+  const { result } = await execute(`
+const { moves, lanes } = typedmark.view("board");
+const { path, digest } = lanes[0].columns[0].rows[0];
+const refused = typedmark.move("board", path, digest, { to: "column", value: "blocked" });
+const same = typedmark.move("board", path, digest, { to: "column", value: "open", lane: undefined });
+const { unresolved, diff, findings, undo, plan } = typedmark.move("board", path, digest, { to: "column", value: "done" });
+const { files } = typedmark.apply(plan);
+const late = typedmark.move("board", path, digest, { to: "column", value: "open" });
+return { moves, refused: refused.unresolved[0].rule, same: [same.unresolved, same.plan], unresolved, diff, findings, undo, files, late: late.unresolved[0].rule };`);
+  expect(result).toEqual({
+    moves: "board",
+    refused: "CM-581",
+    same: [[], null],
+    unresolved: [],
+    diff: [{ path: "Tasks/Call Ana.md", parts: [{ line: expect.any(Number), old: [], new: ["status: done"] }] }],
+    findings: [],
+    files: ["Tasks/Call Ana.md"],
+    late: "CM-421",
+  });
+  expect(readFileSync(join(root, "Tasks/Call Ana.md"), "utf8")).toContain("status: done\n");
+  expect((await execute('return typedmark.move("board", "Tasks/Paint.md", "", 7)')).error?.message).toStartWith("move must be an object");
+});
+
 test("each example runs, and its types name each key of its answer", async () => {
-  const { execute } = served(collection({ "Loose.md": "---\nstatus: open\n---\n" }), { writes: true });
+  const { execute } = served(collection({ "Loose.md": "---\nstatus: open\n---\n", ".typedmark/views/board.md": BOARD }), { writes: true });
   const calls: Record<string, string> = {
     capabilities: "capabilities()",
     describe: 'describe({ language: "fr" })',
@@ -162,6 +209,7 @@ test("each example runs, and its types name each key of its answer", async () =>
     create: 'create("task", { values: { title: "New" } })',
     edit: 'edit("Tasks/Call Ana.md", { set: { status: "new" } })',
     setItem: 'setItem("Tasks/Call Ana.md", "", 9, { checked: true })',
+    move: 'move("board", "Tasks/Call Ana.md", "", { to: "column", value: "done" })',
     rename: 'rename("Tasks/Call Ana.md", "Tasks/B.md")',
     retype: 'retype("Tasks/Call Ana.md", "project", { map: { note: "description" } })',
     repair: "repair()",
@@ -220,6 +268,8 @@ test("search finds the operation for a need", async () => {
     "mark a task as done": "edit",
     "move a note to another folder": "rename",
     "rename a file": "rename",
+    "drag a card to another column": "move",
+    "reschedule a task to another day": "move",
     "add a tag to a note": "edit",
     "remove an item from a list": "edit",
     "fix errors": "repair",
