@@ -19,6 +19,8 @@ type, CM-578 when `rank` is not a projected number field, and CM-579 when a
 writable board's rank is not assignable. The reference tooling validates views
 and performs no board moves.
 
+Moves are built since: see the [decision about moves](093-moves-in-a-view.md).
+
 ## Verification
 
 Two golden vectors cover a valid writable board with a rank, a constant board

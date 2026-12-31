@@ -2,7 +2,7 @@
 
 Status: design, 2026-12-29. Step 1 is built: see the [engine decision](087-engine-without-node.md). So is step 4:
 see the [planner decision](088-planners-on-files.md). And step 5: see the [vault writer decision](089-vault-writer.md), which corrects a few
-points below. The engine has the tick of step 8 too: see the [decision about edition 0.5.0](092-edition-0.5.0.md). Changed on 2026-12-30: a phone only reads. Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
+points below. The engine has the tick of step 8 too: see the [decision about edition 0.5.0](092-edition-0.5.0.md), and moves in a view: see the [decision about moves](093-moves-in-a-view.md). Changed on 2026-12-30: a phone only reads. Decides [#45](https://github.com/DeveloPassion/TypedMark/issues/45) and
 [TypedMarkSpecification#185](https://github.com/DeveloPassion/TypedMarkSpecification/issues/185). The rest is not built.
 Extends the [safe-writes decision](068-safe-writes.md), the [planned-state decision](078-the-collection-as-planned.md), and the
 [open-collection decision](081-open-collection.md).
