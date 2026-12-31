@@ -93,13 +93,15 @@ function whyNot(files: CollectionFiles, { config, schemas }: CollectionModel, { 
   const obstacle = folderObstacle(files, { from, to });
   if (obstacle) return no("ER-14", obstacle);
   // No note can be in the directory, so such a type could file no note any more.
-  for (const [type, { storage }] of schemas)
-    for (const branch of [storage, (storage as StorageDefinition | undefined)?.archive]) {
-      const [first] = typeof branch?.folder_pattern === "string" ? branch.folder_pattern.split("/") : [];
-      if (first !== undefined && isSameName(first, to)) return no("CM-548", `the type ${type} files its notes there`);
-    }
+  for (const [type, { storage }] of schemas) if (filesInto(storage, to)) return no("CM-548", `the type ${type} files its notes there`);
   return undefined;
 }
+
+/** Whether a type files its notes, or its archived ones, in the metadata directory, where no note can be (CM-548). */
+export const filesInto = (storage: unknown, metadata: string): boolean =>
+  [storage as StorageDefinition | undefined, (storage as StorageDefinition | undefined)?.archive].some(
+    (branch) => typeof branch?.folder_pattern === "string" && isSameName(branch.folder_pattern.split("/")[0]!, metadata),
+  );
 
 /** typedmark.md with another name, and each other byte as it was. */
 function withName(text: string, to: string): string {

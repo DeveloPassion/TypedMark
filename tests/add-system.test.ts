@@ -267,6 +267,10 @@ test("a starter note never lands outside the collection, and its type must be th
     write(root, "typedmark.md", config.replace("name: mine\n", "name: mine\nmetadata_directory: nexts\n"));
   };
   expect(await stop(rename)).toContain("SCE-44 The starter note nexts/Bob.md cannot be created: nexts does not hold notes; run without --starters");
+  // Without the starter, the type could still file no note (CM-548).
+  expect(await stop(rename, { starters: false })).toBe(
+    "CM-548 The type next files its notes in nexts, the metadata directory of the collection; rename that directory first",
+  );
 });
 
 test("a link of an existing note keeps its target, or the plan stops (ER-10)", async () => {

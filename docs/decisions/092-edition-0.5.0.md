@@ -28,7 +28,7 @@ The edition lets a writer do four things that the format forbade or left open. T
 - **`writable` on a field of an older view has the rule `CM-413`,** in the code and not in the JSON Schema, because one set of schemas serves all lines.
 - **A tree never shows checklist items** (`ITM-18`). From line 0.5 such a view is invalid. In an older line it stays valid, but the engine refuses to present it, because it would show only the first item of each note.
 - **A collection keeps the name of its metadata directory** in `update` and `add`, from line 0.5 of its `typedmark.md` (`SCE-198`). Both releases and the other sources are read below their own directories, and compared at the path in the collection. The plan, `--keep`, `--take`, and `--replace` have the paths of
-  the collection. A new composition still needs one name (`SCE-58`).
+  the collection. A new composition still needs one name (`SCE-58`). An addition stops when a new type files its notes in that directory, because no note can be there (`CM-548`).
 
 ## Limits
 
