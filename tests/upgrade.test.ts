@@ -308,6 +308,15 @@ test("an upgrade to line 0.5 lists what another reading of [[Name.md]] changes (
   ]);
   write(root, "Text.md", own.replace("[[Hub.md]]", "[[/One]]"));
   expect(plan(root).unresolved.map(({ rule }) => rule)).toEqual(["NL-19"]);
+  // The path stays one that a person can copy, also in the JSON of the command.
+  renameSync(join(root, "One.md"), join(root, "O--ne.md"));
+  write(root, "O--ne.md", note("O--ne", "aliases: [Hub.md]\n").replace("O--ne\n", "O--ne\nlabel: One\n"));
+  write(root, "Text.md", own.replace("\nOne\n", "\nO--ne\n"));
+  const [stop] = plan(root).unresolved;
+  expect(stop!.message).toEndWith(
+    "write [[/O--ne]] in its start marker, and upgrade then. In a marker, each hyphen that follows another one is written as a backslash and u002d",
+  );
+  expect(stop!.message).not.toContain("\\");
 });
 
 test("an upgrade lists each link that reaches another file after it (NL-18)", () => {
@@ -316,6 +325,13 @@ test("an upgrade lists each link that reaches another file after it (NL-18)", ()
   const root = collection({
     "typedmark.md": raised(configuration),
     ".typedmark/schemas/note.md": raised(schema("note", "frontmatter: {up: {type: link, format: note_link, nullable: true}}\n")),
+    ".typedmark/schemas/memo.md": raised(schema("memo", 'frontmatter: {to: {type: link, format: note_link, default_value: "[[Hub.md]]"}}\n')).replace(
+      'folder_pattern: ""',
+      "folder_pattern: Memos",
+    ),
+    "Memos/A.md": note("A").replace("note_type: note", "note_type: memo"),
+    "Memos/B.md": note("B").replace("note_type: note", "note_type: memo"),
+    "Memos/C.md": note("C", 'to: "[[Alias]]"\n').replace("note_type: note", "note_type: memo"),
     "Hub.md": note("Hub"),
     "Other.md": note("Other", "aliases: [Hub.md]\n"),
     "a/B.md": "",
@@ -332,7 +348,9 @@ test("an upgrade lists each link that reaches another file after it (NL-18)", ()
     { ...hub, link: "[[Hub.md|x]]" },
     { path: "Free.md", link: "[[B.md]]", before: null, after: null, problem: expect.stringContaining("Ambiguous") },
     { path: "Free.md", link: "[[Alias.md]]", before: null, after: "Alias.md" },
+    // Once for all notes of the type without the field.
+    { path: "Memos/A.md", link: "[[Hub.md]]", field: "to", type: "memo", before: "Other.md", after: "Hub.md" },
   ]);
   const { stdout } = Bun.spawnSync([process.execPath, cli, "upgrade", root, "--schemas", schemaDirectory]);
-  expect(JSON.parse(stdout.toString()).links).toHaveLength(5);
+  expect(JSON.parse(stdout.toString()).links).toHaveLength(6);
 });

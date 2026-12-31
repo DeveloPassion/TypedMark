@@ -33,7 +33,7 @@ The edition lets a writer do four things that the format forbade or left open. T
 ## Limits
 
 - A value in an artifact that spells the metadata directory of its system, such as `assets_directory`, is not translated.
-- `links` in the plan of an upgrade has the links of the notes, and not those of templates, canvases, and bases. The MCP server has no upgrade.
+- `links` in the plan of an upgrade has the links of the notes and the default values that their types give them, and not those of templates, canvases, and bases. The MCP server has no upgrade.
 - No plan writes a canvas or a base, so `notRewritten` still names those with a link to a moved note.
 
 ## Measurements
