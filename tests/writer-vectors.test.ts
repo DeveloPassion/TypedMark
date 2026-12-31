@@ -26,6 +26,7 @@ async function differences(vector: string, change: (entry: Case, collection: str
   const [result] = await runWriteCases(root, schemaDirectory, registry);
   return result!.differences.map((text) => text.split(":")[0]!);
 }
+const NOW = "2026-12-30T10:00:00+00:00";
 const VECTOR = "task-item-status-valid";
 const append = (line: string, expected: string) => (entry: Case, collection: string) => {
   const path = Object.keys(entry.expected_files).find((path) => entry.expected_files[path]!.includes("updated_at"))!;
@@ -44,18 +45,55 @@ test("only the instant of the write can have another form", async () => {
   expect(await differences(VECTOR, written(/updated_at: \S+$/mu, "updated_at: 2020-01-01T00:00:00Z"))).toHaveLength(1);
 }, 60_000);
 
-test("a tool can start a path from the root with a slash, and not leave one out", async () => {
-  expect(await differences(VECTOR, append("[[/Days/One]]", "[[Days/One]]"))).toEqual([]);
-  expect(await differences(VECTOR, append("[[Days/One]]", "[[/Days/One]]"))).toHaveLength(1);
-  expect(await differences(VECTOR, append("[[/One]]", "[[One]]"))).toHaveLength(1);
-}, 60_000);
+/** Whether a tool may leave a listed file with another text than the case has. */
+const accepted = (wanted: string, received: string | Buffer, { before = "", path = "Note.md", now = NOW } = {}) =>
+  fileDifferences({ expected_files: { [path]: wanted }, now }, { [path]: Buffer.from(before) }, { [path]: Buffer.from(received) }, "_types").length === 0;
+
+test("a tool can start a path from the root with a slash where it wrote the link, and not leave one out", async () => {
+  const pairs = {
+    "[[Hubs/A]]": "[[/Hubs/A]]",
+    "[[ Hubs/A |x]]": "[[ /Hubs/A |x]]",
+  };
+  for (const [wanted, received] of Object.entries(pairs)) {
+    expect([wanted, accepted(wanted, received)]).toEqual([wanted, true]);
+    expect([wanted, accepted(received, wanted)]).toEqual([wanted, false]);
+    // The file had this link already.
+    expect([wanted, accepted(wanted, received, { before: wanted })]).toEqual([wanted, false]);
+    expect([wanted, accepted(`${wanted} ${wanted}`, `${received} ${received}`, { before: `${wanted} [[Hubs/Old]]` })]).toEqual([wanted, false]);
+  }
+  for (const other of ["../Hubs/A", "./Hubs/A", "/Hubs/A", "A", "A|b/c"]) expect([other, accepted(`[[${other}]]`, `[[/${other}]]`)]).toEqual([other, false]);
+  // The old text of a note that moves is at its old path.
+  const moved = (old: string) =>
+    fileDifferences({ expected_files: { "A.md": null, "B.md": "[[Hubs/A]]" } }, { "A.md": Buffer.from(old) }, { "B.md": Buffer.from("[[/Hubs/A]]") }, "_types");
+  expect([moved("[[Hubs/Old]]").length, moved("[[Hubs/A]]").length]).toEqual([0, 1]);
+});
+
+test("an instant is the one of the write by its value, and only where the tool wrote it", () => {
+  const forms = { "2026-12-30T10:00:00Z": true, "2026-12-30T11:00:00.000+01:00": true, "2026-12-30T10:00:00.000000001Z": false, "2026-12-30T10:00:01Z": false };
+  for (const [form, same] of Object.entries(forms)) expect([form, accepted(`at: ${NOW}`, `at: ${form}`)]).toEqual([form, same]);
+  expect(accepted(`at: ${NOW}`, "at: 2026-12-30T10:00:00Z", { before: `at: ${NOW}` })).toBe(false);
+  expect(accepted(`at: ${NOW}`, "at: \0")).toBe(false);
+});
+
+test("the files of a license keep their bytes, and the record of their source is the tool's own (SCE-191, SCE-194)", () => {
+  const [wanted, received] = ["---\nname: a\n---\n", "---\nname: 'a'\n---\n"];
+  for (const path of ["a/LICENSE", "a/LICENSES/source.md", "@b/a/NOTICE.md"])
+    expect([path, accepted(wanted, received, { path: `_types/licenses/${path}` })]).toEqual([path, false]);
+  for (const path of ["a/source.md", "@b/a/source.md"]) expect([path, accepted(wanted, received, { path: `_types/licenses/${path}` })]).toEqual([path, true]);
+});
+
+test("a file that nobody can read fails its case and does not stop the other ones", async () => {
+  for (const path of ["typedmark.md", "_types/schemas/a.md"]) expect(accepted("---\na: 1\n---\n", "---\na: [\n---\n", { path })).toBe(false);
+  const broken = await differences(VECTOR, (entry) => Object.assign(entry, { changed_after_read: { "typedmark.md": "---\na: [\n---\n" } }));
+  expect(broken).toContain("Refused");
+});
 
 test("a file that the case does not list keeps its bytes, and an artifact that it lists has another form at most (SCE-71)", () => {
-  const now = "2026-12-30T10:00:00+00:00";
   /** Whether a tool may leave a file with one text, when the case lists the other one, and when it lists nothing and the file had it. */
   const accepts = (path: string, wanted: string, received: string | Buffer) => {
-    const [before, after] = [{ [path]: Buffer.from(wanted) }, { [path]: Buffer.from(received) }];
-    return [{ [path]: wanted }, {}].map((expected_files) => fileDifferences({ expected_files, now }, before, after, "_types").length === 0);
+    const after = { [path]: Buffer.from(received) };
+    const unlisted = fileDifferences({ now: NOW }, { [path]: Buffer.from(wanted) }, after, "_types").length === 0;
+    return [accepted(wanted, received, { path }), unlisted];
   };
   const artifact = "---\nname: a\ndescription: b\n---\n";
   for (const path of ["typedmark.md", "_types/history.md"]) {
@@ -63,7 +101,7 @@ test("a file that the case does not list keeps its bytes, and an artifact that i
     expect(accepts(path, artifact, "---\n# Mine.\nname: 'a'\ndescription: b\n---\n")).toEqual([true, false]);
     expect(accepts(path, artifact, artifact.replace("b", "c"))).toEqual([false, false]);
   }
-  expect(accepts("Note.md", `at: ${now}`, "at: 2026-12-30T10:00:00Z")).toEqual([true, false]);
+  expect(accepts("Note.md", `at: ${NOW}`, "at: 2026-12-30T10:00:00Z")).toEqual([true, false]);
   // Bytes that are no text do not become equal as one.
   expect(accepts("Note.md", "\ufffd", Buffer.from([0xff]))).toEqual([false, false]);
 });

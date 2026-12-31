@@ -11,7 +11,7 @@ import { planEdit } from "./edits";
 import { InputError, messageOf } from "./errors";
 import { readingOf } from "./folder";
 import { applyCreate, applyEdit } from "./folder-writes";
-import { parseMarkdown } from "./frontmatter";
+import { FrontmatterError, parseMarkdown } from "./frontmatter";
 import { planItemStatus } from "./item-status";
 import { NoteCache } from "./note-cache";
 import type { SchemaRegistry } from "./schema-registry";
@@ -82,7 +82,8 @@ async function runCase(entry: WriteCase, vectorDirectory: string, root: string, 
   }
   const after = tree(root);
   const refuses = entry.expected_refusal !== undefined;
-  const metadata = String(parseMarkdown(readFileSync(join(root, "typedmark.md"))).data.metadata_directory ?? ".typedmark");
+  // From before the operation, because a tool can leave a file that nobody can read. Only `rename-metadata` changes the name, and no case does that.
+  const metadata = String(readable(before["typedmark.md"])?.data.metadata_directory ?? ".typedmark");
   const differences = fileDifferences(entry, before, after, metadata);
   if (refuses && refusal === undefined) differences.push(`Expected a refusal with ${entry.expected_refusal}`);
   if (!refuses && refusal !== undefined) differences.push(`Refused: ${refusal}`);
@@ -159,34 +160,63 @@ export function fileDifferences(
   metadata: string,
 ): string[] {
   const expected = withChanges(before, listed);
+  // A note that moves has its old text at another path.
+  const gone = Object.keys(before).filter((path) => !after[path]);
+  const old = (path: string) => (before[path] ? [path] : gone).map((name) => before[name]!.toString("utf8")).join("\n");
+  const same = (path: string) => {
+    const [one, other] = [expected[path], after[path]];
+    if (!one || !other) return one === other;
+    return one.equals(other) || (Object.hasOwn(listed, path) && sameFile(path, one, other, metadata, old(path), now));
+  };
   return [...new Set([...Object.keys(expected), ...Object.keys(after)])]
     .sort()
-    .filter((path) => !sameFile(path, expected[path], after[path], Object.hasOwn(listed, path) ? { metadata, now } : undefined))
+    .filter((path) => !same(path))
     .map((path) => `${path}: expected ${shown(expected[path])}, received ${shown(after[path])}`);
 }
 
-/** A file keeps its bytes, unless the case lists it. Of those, a governed artifact says the same (SCE-71), and a note can differ in the two choices of a tool. */
-function sameFile(path: string, expected: Buffer | undefined, received: Buffer | undefined, listed: { metadata: string; now?: string } | undefined): boolean {
-  if (!expected || !received) return expected === received;
-  if (expected.equals(received)) return true;
-  if (!listed || !isUtf8(received)) return false;
-  if (path !== "typedmark.md" && !path.startsWith(`${listed.metadata}/`)) return alike(expected.toString("utf8"), received.toString("utf8"), listed.now);
-  const [one, other] = [expected, received].map((bytes) => {
-    const { data, body } = parseMarkdown(bytes);
-    return canonicalArtifact(data, body);
-  });
-  return one === other;
+/** A listed file with other bytes: a governed artifact can say the same (SCE-71), and a note can differ in the two choices of a tool. */
+function sameFile(path: string, expected: Buffer, received: Buffer, metadata: string, old: string, now: string | undefined): boolean {
+  if (!isUtf8(received)) return false;
+  if (path !== "typedmark.md" && !path.startsWith(`${metadata}/`)) return alike(expected.toString("utf8"), received.toString("utf8"), old, now);
+  // The files of a license keep their content (SCE-191, SCE-194). The tool makes only the record of its source.
+  const license = path.startsWith(`${metadata}/licenses/`) ? path.slice(`${metadata}/licenses/`.length) : undefined;
+  if (license !== undefined && !/^(?:@[^/]+\/)?[^/]+\/source\.md$/u.test(license)) return false;
+  const [one, other] = [readable(expected), readable(received)];
+  return one !== undefined && other !== undefined && canonicalArtifact(one.data, one.body) === canonicalArtifact(other.data, other.body);
+}
+/** Undefined for a file whose frontmatter nobody can read. That is a failed case, and no reason to stop the other ones. */
+function readable(content: Buffer | undefined): ReturnType<typeof parseMarkdown> | undefined {
+  try {
+    return content && parseMarkdown(content);
+  } catch (error) {
+    if (error instanceof FrontmatterError) return undefined;
+    throw error;
+  }
 }
 
-const INSTANT = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)/gu;
-/** The start of a wikilink, with the `/` that a path from the root can have. */
-const WIKILINK = /!?\[\[(\/?)[^\]|#]*/gu;
-/** Whether two texts differ only in the form of the instant of the write, and in a `/` that the tool puts before a path from the root. */
-function alike(expected: string, received: string, now: string | undefined): boolean {
-  const instant = now === undefined ? Number.NaN : Date.parse(now);
-  const [one, other] = [expected, received].map((text) => text.replace(INSTANT, (found) => (Date.parse(found) === instant ? "\0" : found)));
-  const slashes = [one!, other!].map((text) => [...text.matchAll(WIKILINK)].map((match) => match[1] !== ""));
-  if (slashes[0]!.some((slash, index) => slash && !slashes[1]![index])) return false;
-  const plain = (text: string) => text.replace(/(!?\[\[)\/(?=[^\]|#]*\/)/gu, "$1");
-  return plain(one!) === plain(other!);
+/** The places where a tool has a choice: an instant, and the start of a wikilink up to the end of its target. */
+const CHOICE = /(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)|!?\[\[[^\]|#\n]*)/gu;
+/** Whether two texts differ only in the form of the instant of the write, and in a `/` that the tool puts before a path from the root, each where the operation wrote. */
+function alike(expected: string, received: string, old: string, now: string | undefined): boolean {
+  const [wanted, got] = [expected, received].map((text) => text.split(CHOICE));
+  if (wanted!.length !== got!.length) return false;
+  const times = (parts: readonly string[], part: string) => parts.filter((other) => other === part).length;
+  const [before, others] = [old.split(CHOICE), new Map<string, number>()];
+  for (const [index, part] of wanted!.entries()) {
+    if (part === got![index]) continue;
+    if (index % 2 === 0 || !isChoice(part, got![index]!, now)) return false;
+    others.set(part, (others.get(part) ?? 0) + 1);
+  }
+  // What the file had before and still has is not from the operation, so it keeps its form.
+  return [...others].every(([part, count]) => count <= times(wanted!, part) - times(before, part));
 }
+function isChoice(wanted: string, got: string, now: string | undefined): boolean {
+  const [, start, path] = /^(!?\[\[[ \t]*)(?!\.{0,2}\/)([^/]+\/.*)$/u.exec(wanted) ?? [];
+  if (path !== undefined) return got === `${start}/${path}`;
+  return now !== undefined && [wanted, got].every((instant) => sameInstant(instant, now));
+}
+/** JavaScript reads milliseconds only, so the digits of the fraction are compared as text. */
+const sameInstant = (one: string, other: string): boolean => {
+  const [left, right] = [one, other].map((instant) => /\.(\d+)/u.exec(instant)?.[1]!.replace(/0+$/u, "") ?? "");
+  return Date.parse(one) === Date.parse(other) && left === right;
+};
