@@ -26,6 +26,7 @@ export { type Presentation, type PresentedRow, type ReadCollection, presentView,
 export * from "./read";
 export type { GivenItems } from "./list-items";
 export type { MaterializationRuntime } from "./materialization";
+export { CHANGED_ROW, type Move, type MovePlan, type MoveRequest, planMove } from "./moves";
 export { type MetadataPlan, planMetadataDirectory } from "./metadata-directory";
 export { isCollection, type Recased } from "./names";
 export type { Reading } from "./reading";

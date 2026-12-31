@@ -137,10 +137,27 @@ export function moveDate(value: string, day: string, timezone: string): string {
   return `${moved.toPlainDateTime().toString(precision)}${moved.offset}`;
 }
 
+export type DateType = "date" | "datetime";
+
+/**
+ * The first value of a date field on a day. A `datetime` always has a time (FDR-15), and the rules do not say which one. So it begins with its
+ * day, and an end covers its day.
+ */
+function firstDate(day: string, type: DateType, time: "00:00" | "23:59", timezone: string): string {
+  const date = Temporal.PlainDate.from(day).toString();
+  if (type === "date") return date;
+  try {
+    zoned(`${date}T${time}`, timezone);
+  } catch {
+    throw new DateMoveError("CM-608", `${date}T${time} is skipped or repeated in ${timezone}`);
+  }
+  return `${date}T${time}`;
+}
+
 /** The write for dropping a calendar entry on a day, or on the backlog when day is null (CM-606). */
-export function calendarMove(field: string, value: string | null, day: string | null, timezone: string): DateWrite {
+export function calendarMove(field: string, value: string | null, day: string | null, timezone: string, type: DateType = "date"): DateWrite {
   if (day === null) return { kind: "unset_field", field };
-  return { kind: "set_field", field, value: value === null ? Temporal.PlainDate.from(day).toString() : moveDate(value, day, timezone) };
+  return { kind: "set_field", field, value: value === null ? firstDate(day, type, "00:00", timezone) : moveDate(value, day, timezone) };
 }
 
 /** The writes for shifting a span, resizing one endpoint, or sending a row to the backlog (CM-607). */
@@ -149,11 +166,12 @@ export function timelineMove(
   values: { start: string | null; end?: string | null },
   move: { kind: "shift"; day: string } | { kind: "resize"; endpoint: "start" | "end"; day: string } | { kind: "backlog" },
   timezone: string,
+  types: { start: DateType; end?: DateType } = { start: "date" },
 ): DateWrite[] {
   if (move.kind === "backlog") return [{ kind: "unset_field", field: fields.start }];
   const end = values.end ?? null;
   if (move.kind === "shift") {
-    if (values.start === null) return [{ kind: "set_field", field: fields.start, value: Temporal.PlainDate.from(move.day).toString() }];
+    if (values.start === null) return [{ kind: "set_field", field: fields.start, value: firstDate(move.day, types.start, "00:00", timezone) }];
     const days = Temporal.PlainDate.from(dayOf(values.start, timezone)).until(Temporal.PlainDate.from(move.day)).days;
     const shift = (value: string) => moveDate(value, Temporal.PlainDate.from(dayOf(value, timezone)).add({ days }).toString(), timezone);
     const writes: DateWrite[] = [{ kind: "set_field", field: fields.start, value: shift(values.start) }];
@@ -163,7 +181,9 @@ export function timelineMove(
   const field = move.endpoint === "start" ? fields.start : fields.end;
   if (field === undefined) throw new DateMoveError("CM-607", "The timeline has no end column");
   const current = move.endpoint === "start" ? values.start : end;
-  const value = current === null ? Temporal.PlainDate.from(move.day).toString() : moveDate(current, move.day, timezone);
+  const first = () =>
+    move.endpoint === "start" ? firstDate(move.day, types.start, "00:00", timezone) : firstDate(move.day, types.end ?? "date", "23:59", timezone);
+  const value = current === null ? first() : moveDate(current, move.day, timezone);
   const start = move.endpoint === "start" ? value : values.start;
   const finish = move.endpoint === "end" ? value : end;
   if (start !== null && finish !== null && reversed(start, finish, timezone))

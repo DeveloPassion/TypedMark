@@ -534,6 +534,8 @@ export interface EditRequest {
   renameTo?: string;
   /** Further notes to move in the same plan, for a change of storage rules (ME-9). */
   alsoRename?: Array<{ from: string; to: string }>;
+  /** Values of further notes that change in the same plan, such as the ranks of a column (CM-580). None of these fields has an `inverse`. */
+  alsoSet?: Array<{ path: string; set: Record<string, unknown> }>;
   /** Move only the note, not the rest of its note folder (ER-16). */
   onlyNote?: boolean;
   /** The collection before the note got the type that it has now. The links of the other notes keep the notes that they reach there (ER-10). */
@@ -924,16 +926,27 @@ export function planInBody(
   { path, runtime }: Pick<EditRequest, "path" | "runtime">,
   change: (bytes: Uint8Array | undefined) => NonNullable<EditRequest["inBody"]> | EditIssue | undefined,
 ): EditPlan {
+  return planAsked(reading, (model, disk) => {
+    const own = logicalPath(path, reading);
+    const isNote = model.documents.some((document) => document.path === own);
+    const found = change(isNote ? reading.files.read(disk.of(own)) : undefined);
+    return found && "start" in found ? { path, runtime, inBody: found } : found;
+  });
+}
+
+/**
+ * Plan an edit that the collection itself decides. `ask` gets the model that the plan is made from, so nothing can change between the two. It
+ * gives the edit, a reason against it, or nothing to change.
+ */
+export function planAsked(reading: Reading, ask: (model: CollectionModel, disk: NamesOnDisk) => EditRequest | EditIssue | undefined): EditPlan {
   const collection = collectionToChange(reading);
-  const own = logicalPath(path, reading);
   const plan = emptyPlan(collection.state);
   // Before the note itself, because its text can be half of a write.
   plan.unresolved.push(...unusable(reading, collection.model));
   if (plan.unresolved.length) return plan;
-  const isNote = collection.model.documents.some((document) => document.path === own);
-  const found = change(isNote ? reading.files.read(collection.disk.of(own)) : undefined);
-  if (found && "start" in found) return planChange(collection, { path, runtime, inBody: found }).plan;
-  if (found) plan.unresolved.push(found);
+  const asked = ask(collection.model, collection.disk);
+  if (asked && "path" in asked) return planChange(collection, asked).plan;
+  if (asked) plan.unresolved.push(asked);
   return plan;
 }
 
@@ -1056,10 +1069,20 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   const managedNotes = new Map([...model.notes].reverse().map((managed) => [managed.path, managed]));
   const noteAt = (path: string) => managedNotes.get(path);
   const repairs = request.repairs ?? new Map<string, NoteRepair>();
+  const others = new Map<string, Data>();
+  for (const { path: other, set: values } of request.alsoSet ?? []) {
+    const managed = noteAt(logicalPath(other, reading));
+    if (!managed || managed.path === request.path || others.has(managed.path))
+      unresolved("ER-12", `${other} is not another managed note, or it is given twice`);
+    else if (Object.keys(values).some((field) => managed.fields[field]?.inverse !== undefined))
+      unresolved("RHT-299", `${other}: a link with another side changes in a plan of its own`);
+    else others.set(managed.path, realChanges(managed.stored, values));
+  }
   /** The values that the plan assigns, for each note that has some. */
   const assigned = new Map<string, Data>([
     ...(note ? [[request.path, set] as const] : []),
     ...[...repairs].map(([path, repair]) => [path, realChanges(noteAt(path)!.stored, repair.set)] as const),
+    ...others,
   ]);
   // Both sides of an inverse pair change together, in this one plan.
   let inverse: InversePlan | undefined;
@@ -1183,7 +1206,12 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   // A re-typing completes its note itself, and moves for a new release change no value.
   const completes = !asked.before && !request.alsoRename;
   const renamed = completes && request.renameTo !== undefined && request.renameTo !== request.path;
-  const writtenNotes = new Set([...(note && (changesNote || renamed || typed) ? [request.path] : []), ...(inverse?.changes.keys() ?? []), ...repairs.keys()]);
+  const writtenNotes = new Set([
+    ...(note && (changesNote || renamed || typed) ? [request.path] : []),
+    ...(inverse?.changes.keys() ?? []),
+    ...repairs.keys(),
+    ...[...others].flatMap(([path, values]) => (Object.keys(values).length ? [path] : [])),
+  ]);
   const completeAll = () => {
     for (const path of writtenNotes) complete(noteAt(path)!, path === request.path ? request.renameTo : undefined);
   };
@@ -1250,6 +1278,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     if (next === undefined && conformed.get(path) && !lowered(model, "path"))
       unresolved("NTS-130", `${path}: its place in the collection depends on ${[...inverse!.changes.get(path)!.keys()].join(", ")}`);
   }
+  for (const path of others.keys()) if (readsChange(noteAt(path)!)) refiling.add(path);
   /** The repaired notes that go to another place only because theirs is wrong, so each one can stay when the new place is not free. */
   const movable = new Set<string>();
   for (const [path, { refile }] of repairs) {

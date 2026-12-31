@@ -1,7 +1,7 @@
 import type { CollectionFiles } from "./collection-files";
 import { Temporal } from "@js-temporal/polyfill";
 import { InputError } from "./errors";
-import { arrangeCalendar, arrangeTimeline } from "./calendar-views";
+import { arrangeCalendar, arrangeTimeline, dayOf } from "./calendar-views";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { withoutCycles } from "./cycles";
 import { withColumnsAsText } from "./exact-integers";
@@ -38,6 +38,7 @@ export class ViewPresentationError extends InputError {
 export interface PresentedRow {
   path: string;
   line?: number;
+  /** Also on a row that `planMove` can move. */
   digest?: string;
   /** The item is a copy in an expansion, so its status cannot change there, whatever `writable` says (RHT-160). */
   read_only?: true;
@@ -59,6 +60,12 @@ export interface Presentation {
   view: string;
   label: string;
   layout: string;
+  /** What a person can move with `planMove`: each row that has a digest. Absent in a view that is not writable. */
+  moves?: "board" | "tree" | "calendar" | "timeline";
+  /** On a board with `moves`: a card can have a place between two others (CM-578). */
+  ranked?: true;
+  /** On a timeline with `moves`: a span has an end that can move. */
+  ends?: true;
   /** The collection timezone that calendar days and timeline spans use. */
   timezone: string;
   /** With `writable`, a person can change the value of an item through the view: its status, or whether it is checked (CM-626). */
@@ -69,8 +76,9 @@ export interface Presentation {
   groups?: Array<{ key: unknown[]; rows: PresentedRow[] }>;
   lanes?: Array<{ label: string; value: unknown; columns: BoardColumn[] }>;
   tree?: PresentedTreeNode[];
-  days?: Array<{ day: string; entries: Array<PresentedRow & { dimension: string }> }>;
-  spans?: Array<PresentedRow & { start: string; end: string }>;
+  days?: Array<{ day: string; entries: Array<PresentedRow & { dimension: string; column?: string }> }>;
+  /** With `moves`, `days` has the days of the stored values. */
+  spans?: Array<PresentedRow & { start: string; end: string; days?: { start: string; end?: string } }>;
   backlogs?: Record<string, PresentedRow[]>;
   /** Notes the query left out because their own model could not be resolved (CM-619 to CM-621). */
   skipped?: string[];
@@ -89,17 +97,8 @@ export interface ReadCollection {
   model: CollectionModel;
 }
 
-/**
- * Evaluate and arrange one saved view for display, read-only. The view must
- * validate first; a finding on it is reported instead of a partial view. A language
- * changes only the texts about the structure (TRN-13); `notice` gets why a translation is not used.
- */
-export function presentView(
-  { files, registry, model }: ReadCollection,
-  viewId: string,
-  language?: string,
-  notice: (message: string) => void = () => {},
-): Presentation {
+/** One saved view with its rows. It throws when the view is not valid, so no caller works with a part of it. */
+export function evaluatedView({ files, registry, model }: ReadCollection, viewId: string): { data: Data; query: Descriptor; evaluation: QueryEvaluation } {
   const declared = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
   // The folder can have the other Unicode form on the disk; a finding has the normalized path.
   const metadata = namesOf(files).forms(declared, "folder")[0]!;
@@ -111,21 +110,35 @@ export function presentView(
   if (!source) throw new ViewPresentationError("CM-409", `No saved view ${viewId}`);
   if (source.error) throw new ViewPresentationError(source.error.rule_id, source.error.message);
   if (!source.evaluation || !source.query) throw new ViewPresentationError("CM-421", `View ${viewId} could not be evaluated`);
-  const data = parseMarkdown(files.read(path)).data as Data;
+  return { data: parseMarkdown(files.read(path)).data as Data, query: source.query, evaluation: source.evaluation };
+}
+
+/** The layout of a view that a person can change by moving rows. */
+export const movesOf = ({ layout, ...presentation }: Data): Presentation["moves"] =>
+  ["board", "tree", "calendar", "timeline"].includes(layout) && presentation[layout]?.writable === true ? layout : undefined;
+
+/**
+ * Evaluate and arrange one saved view for display, read-only. The view must
+ * validate first; a finding on it is reported instead of a partial view. A language
+ * changes only the texts about the structure (TRN-13); `notice` gets why a translation is not used.
+ */
+export function presentView(collection: ReadCollection, viewId: string, language?: string, notice: (message: string) => void = () => {}): Presentation {
+  const { model } = collection;
+  const { data, query, evaluation } = evaluatedView(collection, viewId);
   const known = <T extends Presentation>(presentation: T): T => {
     keys.set(presentation, {
-      groups: source.query!.group_by,
+      groups: query.group_by,
       lanes: (data.presentation as Data).board?.lanes?.column,
       board: (data.presentation as Data).board?.column,
     });
     return presentation;
   };
-  if (language === undefined) return known(arrange(model, data, source.query, source.evaluation));
+  if (language === undefined) return known(arrange(model, data, query, evaluation));
   const { artifacts, problems } = usableTranslations(model);
   for (const problem of problems) notice(`${problem.path}: ${problem.rule_id} ${problem.message}`);
   const find = translator(artifacts, language);
   const found = new Set<string>();
-  const presentation = arrange(model, data, source.query, source.evaluation, (text) => {
+  const presentation = arrange(model, data, query, evaluation, (text) => {
     const translation = find(text);
     if (translation !== undefined) found.add(translation);
     return translation;
@@ -214,7 +227,8 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
       ...(column?.kind === "item" ? { writable: column.property as "status" | "checked" } : {}),
     };
   });
-  const notes = new Map(evaluation.lines ? model.documents.map((document) => [document.path, document]) : []);
+  const moves = movesOf(presentation);
+  const notes = new Map(evaluation.lines || moves ? model.documents.map((document) => [document.path, document]) : []);
   const itemOf = (path: string, line: number) => {
     const note = notes.get(path)!;
     return { line, digest: note.digest, ...(isCopiedItem(note, line) ? { read_only: true as const } : {}) };
@@ -222,7 +236,7 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
   const presented = (values: Row): Row => Object.fromEntries(fields.map(({ column }) => [column, values[column] ?? null]));
   const rows: PresentedRow[] = evaluation.result.rows.map((values, index) => ({
     path: evaluation.paths[index]!,
-    ...(evaluation.lines ? itemOf(evaluation.paths[index]!, evaluation.lines[index]!) : {}),
+    ...(evaluation.lines ? itemOf(evaluation.paths[index]!, evaluation.lines[index]!) : moves ? { digest: notes.get(evaluation.paths[index]!)!.digest } : {}),
     values: presented(values),
   }));
   const untyped = untypedNotes(model, query.note_types);
@@ -230,6 +244,9 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
     view: data.view,
     label: shown(data.label ?? data.view),
     layout: presentation.layout,
+    ...(moves ? { moves } : {}),
+    ...(moves === "board" && presentation.board.rank !== undefined ? { ranked: true as const } : {}),
+    ...(moves === "timeline" && presentation.timeline.end !== undefined ? { ends: true as const } : {}),
     timezone,
     fields,
     ...(evaluation.result.skipped ? { skipped: evaluation.result.skipped } : {}),
@@ -281,7 +298,8 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
           values[column] = rollup.value;
           if (rollup.derived) derived.push(column);
         }
-        return { path: tree.path, values, context: tree.context, derived, children: tree.children.map(node) };
+        const own = moves && !tree.context ? { digest: byPath.get(tree.path)!.digest } : {};
+        return { path: tree.path, ...own, values, context: tree.context, derived, children: tree.children.map(node) };
       };
       return { ...base, tree: (rolled ?? forest).map(node) };
     }
@@ -295,7 +313,10 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
       });
       return {
         ...base,
-        days: arranged.days.map(({ day, entries }) => ({ day, entries: entries.map((entry) => ({ ...rows[Number(entry.path)]!, dimension: entry.label })) })),
+        days: arranged.days.map(({ day, entries }) => ({
+          day,
+          entries: entries.map(({ path, label, column }) => ({ ...rows[Number(path)]!, dimension: label, ...(moves ? { column } : {}) })),
+        })),
         backlogs: Object.fromEntries(Object.entries(arranged.backlogs).map(([column, keys]) => [column, keys.map((key) => rows[Number(key)]!)])),
         ...(backlogLabels.length ? { backlog_labels: Object.fromEntries(backlogLabels) } : {}),
       };
@@ -303,9 +324,13 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
     case "timeline": {
       const timeline = presentation.timeline as Data;
       const arranged = arrangeTimeline(dated, { start: timeline.start, end: timeline.end }, { timezone, backlog: timeline.backlog === true });
+      const daysOf = (index: number) => {
+        const [start, end] = [timeline.start, timeline.end].map((column) => evaluation.result.rows[index]![column] ?? null);
+        return { start: dayOf(String(start), timezone), ...(end === null ? {} : { end: dayOf(String(end), timezone) }) };
+      };
       return {
         ...base,
-        spans: arranged.spans.map((span) => ({ ...rows[Number(span.path)]!, start: span.start, end: span.end })),
+        spans: arranged.spans.map(({ path, start, end }) => ({ ...rows[Number(path)]!, start, end, ...(moves ? { days: daysOf(Number(path)) } : {}) })),
         backlogs: timeline.backlog === true ? { [timeline.start]: arranged.backlog.map((key) => rows[Number(key)]!) } : {},
       };
     }
@@ -323,7 +348,7 @@ function arrange(model: CollectionModel, data: Data, query: Descriptor, evaluati
  * the effective value, so storing a default does not move a card (CM-623). In line 0.1 it
  * is the projected value, and a note that omits a field with a default has null.
  */
-function boardValues(evaluation: QueryEvaluation, column: string, version: unknown): unknown[] {
+export function boardValues(evaluation: QueryEvaluation, column: string, version: unknown): unknown[] {
   const place = followsLine02(version) ? evaluation.effective : (row: number) => evaluation.result.rows[row]![column];
   return evaluation.result.rows.map((_, row) => place(row, column) ?? null);
 }

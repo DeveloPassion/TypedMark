@@ -9,7 +9,8 @@ type Data = Record<string, any>;
 export const ORDERING_OPERATORS = ["less_than", "less_than_or_equal", "greater_than", "greater_than_or_equal"] as const;
 export const ORDERED_TYPES = new Set(["text", "link", "integer", "number", "checkbox", "date", "time", "datetime"]);
 // Core fields whose absence falls back to a concrete value (Core-defined fields table).
-const CORE_FALLBACKS = new Set(["note_type", "title", "tags", "aliases", "deleted", "archived"]);
+/** The Core fields that have a value when a note omits them. */
+export const CORE_FALLBACKS = new Set(["note_type", "title", "tags", "aliases", "deleted", "archived"]);
 export interface AutomationFailure extends ValueFailure {
   field?: string;
   note_type?: string;

@@ -127,15 +127,16 @@ export function arrangeTree(rows: TreeRow[], options: TreeOptions = {}): TreeNod
   return forest;
 }
 
-/** Arrange a tree view's evaluated rows, resolving its parent column as note links. */
-export function viewTree(
-  model: CollectionModel,
-  query: Descriptor,
-  evaluation: QueryEvaluation,
-  tree: { parent: string; context?: "none" | "ancestors" },
-): TreeNode[] {
+/** How the parent column of a tree reads the parents of a note (CM-584, CM-591). */
+export interface ParentLinks {
+  /** The note that a stored parent link of `source` reaches; undefined for a link that reaches no managed note. */
+  resolve: (source: string, item: unknown) => string | undefined;
+  /** The parents of any note, also one outside the result; undefined when it is not a non-deleted managed note. */
+  above: (path: string) => string[] | undefined;
+}
+export function parentLinks(model: CollectionModel, query: Descriptor, parent: string): ParentLinks {
   const notes = new Map(model.notes.map((note) => [note.path, note]));
-  const column = query.select.find((candidate) => candidate.as === tree.parent);
+  const column = query.select.find((candidate) => candidate.as === parent);
   // A context row reads its parent through the field, or through the mapped source for its type (CM-591).
   const fieldFor = (noteType: string): string | undefined =>
     column?.kind === "field"
@@ -154,28 +155,45 @@ export function viewTree(
     const definition = rest.reduce<FieldDefinition | undefined>((outer, name) => outer?.fields?.[name], note.fields[first!]);
     return admittedBy(model, (definition?.type === "list" ? definition.items : definition)?.targets);
   };
-  const resolved = (source: string, value: unknown): string[] =>
-    (Array.isArray(value) ? value : [value]).flatMap((item) => {
-      const link = typeof item === "string" ? parseNoteLink(item) : undefined;
-      if (!link) return [];
-      try {
-        const resolution = resolveNoteLink(link, source, model, admitted(source));
-        return resolution.kind === "note" && notes.has(resolution.path) ? [resolution.path] : [];
-      } catch {
-        return [];
-      }
-    });
-  const rows = evaluation.paths.map((path, index) => ({ path, parents: resolved(path, evaluation.result.rows[index]![tree.parent]) }));
+  const resolve = (source: string, item: unknown): string | undefined => {
+    const link = typeof item === "string" ? parseNoteLink(item) : undefined;
+    if (!link) return undefined;
+    try {
+      const resolution = resolveNoteLink(link, source, model, admitted(source));
+      return resolution.kind === "note" && notes.has(resolution.path) ? resolution.path : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const above = (path: string): string[] | undefined => {
+    const note = notes.get(path);
+    if (!note || note.values.deleted === true) return undefined;
+    const field = fieldFor(note.noteType);
+    const value = field === undefined ? undefined : read(note.values, field);
+    return linksIn(value).flatMap((item) => resolve(path, item) ?? []);
+  };
+  return { resolve, above };
+}
+/** The links in a value of a parent field: one, a list of them, or none. */
+export const linksIn = (value: unknown): unknown[] => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]);
+
+/** Arrange a tree view's evaluated rows, resolving its parent column as note links. */
+export function viewTree(
+  model: CollectionModel,
+  query: Descriptor,
+  evaluation: QueryEvaluation,
+  tree: { parent: string; context?: "none" | "ancestors" },
+): TreeNode[] {
+  const { resolve, above } = parentLinks(model, query, tree.parent);
+  const rows = evaluation.paths.map((path, index) => ({
+    path,
+    parents: linksIn(evaluation.result.rows[index]![tree.parent]).flatMap((item) => resolve(path, item) ?? []),
+  }));
   return arrangeTree(rows, {
     // A view, its query, and its dataset have one version (CM-420, CM-521).
     version: query.specification_version,
     context: tree.context,
-    contextParents: (path) => {
-      const note = notes.get(path);
-      if (!note || note.values.deleted === true) return undefined;
-      const field = fieldFor(note.noteType);
-      return field ? resolved(path, read(note.values, field)) : [];
-    },
+    contextParents: above,
   });
 }
 
