@@ -1,9 +1,24 @@
 # Expansions made again, the files of an interrupted write, and links in an update
 
-Status: 2026-12-31. Extends the [vault writer decision](089-vault-writer.md).
+Status: 2026-12-31. Extends the [vault writer decision](089-vault-writer.md) and the [refresh decision](076-create-and-refresh.md).
 
 This record has the choices for three questions of callers: which command brings an outdated expansion back, which files an interrupted write puts back,
 and which links reach another file after an update.
+
+## An outdated expansion
+
+- **`refresh` is a command of its own, and `RHT-164` gets no `fix`.** A person makes an expansion outdated when they write between its markers, or when they change what it reads
+  in another editor. No writer can tell these two apart, and the text of the person is lost in both. `repair` without a scope does every fix of the collection, and `validate` shows a fix as something that is safe to take. So a
+  repair leaves the expansion, and `repair --rule RHT-164` stays empty.
+- **One request names what it changes:** one expansion of a note, all of a note, or all of the collection. An id is unique only in its note, so `--expansion` needs `--note`. This is the explicit request that `RHT-156` asks for, so `manual`
+  expansions are in it.
+- **The preview has the difference of each file.** `planRefresh` gives the plan of an edit, so `diffOf`, `changeOf`, and each writer take it as it is. An app can show `diffOf` at the finding, and write the same plan after it.
+- **`once` and `once_and_eject` stay** (`RHT-158`). One that a person names is a reason in `unresolved`. In a request for a note or for all, they are left out without a word. A pending expansion of a note that exists breaks `RHT-162`, and it is in
+  `notEvaluated`: to fill it is another request.
+- **The rounds are those of each write.** An expansion can read what another one shows, so the refresh reads the collection again until all are current, with the limits of `refreshExpansions`. An `auto` expansion that was current and gets stale by
+  the refresh follows (`ER-47`). One that was outdated before, and that nobody asks for, stays. A `manual` one that gets stale is in `findings`.
+- **What gets no text is in `notEvaluated`, and the others are done.** The source fails, the text would change how the markers are read, or the text changes what its own source reads.
+- **No time changes.** `MN-303` says that a refreshed expansion does not refresh `updated_at`, so `planRefresh` takes no clock.
 
 ## The files of an interrupted write
 
@@ -20,5 +35,6 @@ and which links reach another file after an update.
 
 ## Verification
 
+- `tests/plan-refresh.test.ts`: each scope, each mode, a list that reads another list, the reasons in `notEvaluated`, the lines and the time that stay, and the writes in a folder and in a vault. `tests/mcp-plans.test.ts` has the operation of the MCP server.
 - `tests/interrupted-files.test.ts`: each kind of entry, a circle of names, a folder, a mark without its move, and a sweep over the stops of three writes with lost marks and with what a person did to each file since then.
 - `tests/vault-fixture.ts`: each recovery in the tests of the vault writer compares the files before and after it with the list, also in 3,000 random changes with random stops.

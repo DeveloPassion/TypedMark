@@ -7,7 +7,7 @@ import { modelOf, type Reading } from "./reading";
 import { InputError } from "./errors";
 import { addedFindings, findingsAddedByRepair, plannedFiles } from "./added-findings";
 import { sameData } from "./canonical";
-import { noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ManagedNote, configurationIssues } from "./collection-model";
+import { noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ExpansionState, type ManagedNote, configurationIssues } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { equalValues, holdsItself } from "./cycles";
 import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
@@ -947,6 +947,21 @@ export function planAsked(reading: Reading, ask: (model: CollectionModel, disk: 
   const asked = ask(collection.model, collection.disk);
   if (asked && "path" in asked) return planChange(collection, asked).plan;
   if (asked) plan.unresolved.push(asked);
+  return plan;
+}
+
+/** Plan the current text of the expansions that `choose` names, also of those that were stale before, and of what they make stale (ER-47, RHT-156). */
+export function planExpansions(reading: Reading, choose: (model: CollectionModel) => ((state: ExpansionState) => boolean) | EditIssue): EditPlan {
+  const { model, state, disk } = collectionToChange(reading);
+  const plan = emptyPlan(state);
+  plan.unresolved.push(...unusable(reading, model));
+  if (plan.unresolved.length) return plan;
+  const asked = choose(model);
+  if (typeof asked !== "function") plan.unresolved.push(asked);
+  for (const message of sharedPaths(disk, model.documents)) plan.unresolved.push({ rule: "ER-14", message });
+  if (plan.unresolved.length || typeof asked !== "function") return plan;
+  plan.before = model.report.results;
+  refresh(plan, model, { path: "" }, reading, asked);
   return plan;
 }
 
@@ -1920,14 +1935,14 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
 
 /**
  * Bring the expansions that the plan makes stale up to date, as a part of the plan (ER-47).
- * A collection without an expansion that can change is not read again.
+ * A collection without an expansion that can change is not read again. `asked` are those that a person wants to have current.
  */
-function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, reading: Reading): void {
+function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, reading: Reading, asked?: (state: ExpansionState) => boolean): void {
   // A re-typed note is in the model already, so its change is no file of the plan.
   const changed = request.before && !request.typed ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
   const { created } = request;
   const follows = model.expansions?.some(({ mode, path }) => mode === "auto" || (created && path === request.path));
-  if (!(plan.files.length || plan.carried.length || changed.length) || !follows) return;
+  if (!asked && (!(plan.files.length || plan.carried.length || changed.length) || !follows)) return;
   const disk = namesOf(reading.files);
   const origins = new Map(plan.moves.map(({ from, to }) => [to, from]));
   const before = request.before ?? created?.before ?? model;
@@ -1938,6 +1953,7 @@ function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, r
     origin: (path) => origins.get(path) ?? path,
     files: new Map(plan.files.map(({ path, content }) => [path, content])),
     changed,
+    asked,
     text: (path) => textOf(reading.files.read(disk.of(path))),
     bodyStart,
     notes: model.documents.length,

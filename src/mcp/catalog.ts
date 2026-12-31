@@ -19,6 +19,7 @@ import { sharedNotes } from "../names";
 import type { OpenCollection } from "../open-collection";
 import { planItemStatus } from "../item-status";
 import { type Move, planMove } from "../moves";
+import { planRefresh } from "../plan-refresh";
 import { viewAnswer } from "../present";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
@@ -702,6 +703,34 @@ return { count: repairs.length, first: repairs.slice(0, 10), skipped, unresolved
     },
   },
   {
+    name: "refresh",
+    description:
+      "Plans the current text of expansions, the copied values and lists between typedmark:expansion markers: one, all of a note, or all of the collection. It is the way to end a finding expansion_drift (RHT-164). What a person wrote between the markers is lost, so look at the diff first. An expansion with the mode once or once_and_eject stays, and one that has no new text is in notEvaluated with the reason. It writes nothing before apply(plan).",
+    words: "expansion expansions drift outdated stale list region markers update current materialize",
+    writes: true,
+    parameters: [],
+    options: [
+      { name: "note", type: "text", about: "only the expansions of this note: its path, id, name, or alias" },
+      { name: "expansion", type: "text", about: "only the expansion of that note with this id" },
+    ],
+    returns: "EditPlan",
+    types: EDITED,
+    example: `const { refreshed, notEvaluated, diff, plan } = typedmark.refresh();
+return { refreshed, notEvaluated, diff, plan }; // without an outdated expansion, there is no diff and no plan`,
+    run: (session, { note, expansion }) => {
+      const { collectionRoot } = session.collection;
+      const reading = session.reading();
+      const plan = planRefresh(reading, { path: note, expansion });
+      const findings = findingsOfEdit(reading, "", plan);
+      const { files, read, state, before, after, ...summary } = plan;
+      return session.planned(
+        "refresh",
+        { ...summary, ...(findings ? { findings } : {}) },
+        { path: files[0]?.path ?? "", ...(files.length ? { edit: plan } : {}), write: () => applyEdit(collectionRoot, plan) },
+      );
+    },
+  },
+  {
     name: "renameMetadata",
     description:
       "Plans another name for the metadata directory, which holds the types and the views: the folder with everything in it, and metadata_directory in typedmark.md. A name with a dot at its start is hidden in many programs. No link is rewritten: notRewritten has the files that name the directory by its old path. It writes nothing before apply(plan).",
@@ -727,13 +756,13 @@ return { from, notRewritten, unresolved, plan };`,
   {
     name: "apply",
     description:
-      "Writes a plan of create, edit, setItem, move, rename, retype, repair, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
+      "Writes a plan of create, edit, setItem, move, rename, retype, repair, refresh, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
     words: "write save commit execute confirm plan perform several many",
     writes: true,
     parameters: [{ name: "plan", type: "text", about: "the id in the field plan of a plan. It works once" }],
     returns: "Applied",
     types:
-      "interface Applied { written: true; operation: string; path: string; /* of a repair: its first note */ files: string[]; removed: string[]; carried: Array<{ from: string; to: string }> /* of renameMetadata: the folder */ }",
+      "interface Applied { written: true; operation: string; path: string; /* of a repair or a refresh: its first note */ files: string[]; removed: string[]; carried: Array<{ from: string; to: string }> /* of renameMetadata: the folder */ }",
     example: `${SAMPLE}const { plan, unresolved } = typedmark.edit("Tasks/Call Ana.md", { set: { status: "done" } });
 return plan ? typedmark.apply(plan) : unresolved;`,
     run: (session, { plan }) => session.apply(plan),
@@ -766,7 +795,7 @@ const HINTS: ReadonlyArray<readonly [words: string, hint: string]> = [
   ],
   [
     "body content text append paragraph section write",
-    "No operation writes text into the body of a note. setItem changes the status of a checklist item there. create, edit, rename, retype, and repair change the frontmatter, the path, the type, and the links",
+    "No operation writes text into the body of a note. setItem changes the status of a checklist item there. refresh writes the current text of expansions. create, edit, rename, retype, and repair change the frontmatter, the path, the type, and the links",
   ],
   [
     "overdue date today",

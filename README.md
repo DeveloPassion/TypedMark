@@ -60,6 +60,9 @@ bun run validate set-item <collection-directory> <note-path> --line <line> --dig
 # Plan the move of a row in a writable view: a card, a branch, a day, or a span; add --write to apply
 bun run validate move <collection-directory> <view-id> <note-path> --digest <digest> --column <value> --schemas <specification-schema-directory>
 
+# Show what brings each outdated expansion up to date; add --write to apply
+bun run validate refresh <collection-directory> --schemas <specification-schema-directory>
+
 # Plan another name for the metadata directory, such as a visible one; add --write to apply
 bun run validate rename-metadata <collection-directory> <new-name> --schemas <specification-schema-directory>
 
@@ -337,6 +340,11 @@ place, or that would bring a new error, is in `skipped`, and the other ones are 
 not repaired itself, and can still move with a note that it depends on. A rule in `--rule` that has no fix
 gives an empty repair. `--note`, `--rule`, `--field`, and, for a missing tag, `--tag` choose one finding. See the
 [repairs decision](docs/decisions/084-repairs.md).
+`bun src/cli.ts refresh <collection> --schemas <dir> [--note <note>] [--expansion <id>] [--write]` gives an outdated expansion its current text:
+one, all of a note, or all of the collection. It takes the modes `auto` and `manual`. An expansion with the mode `once` or `once_and_eject` stays. `repair` never does this, because a text that a
+person wrote between the markers is lost. So without `--write` the command prints the `diff` of each file. `notEvaluated` names an expansion that gets no new text, with the
+reason. The refresh changes nothing else in a note, also not `updated_at` (`MN-303`). See the
+[refresh decision](docs/decisions/094-refresh-interruptions-and-links.md#an-outdated-expansion).
 `bun src/cli.ts rename-metadata <collection> <new-name> --schemas <dir> [--write]` gives the metadata directory
 another name: the folder with everything in it, and `metadata_directory` in `typedmark.md`. Obsidian and some sync tools
 leave out a folder whose name starts with a dot, so `typedmark` shows the types there, and `.typedmark` hides them again.
@@ -353,7 +361,7 @@ a path that starts with `--` is written the same way, or goes after a separate `
 `bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`. All options go before that `--`.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`create`, `edit`, `set-item`, `move`, `rename`, `retype`, `repair`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
+`create`, `edit`, `set-item`, `move`, `rename`, `retype`, `repair`, `refresh`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `bun src/cli.ts update <collection> --recover` puts the old files back. It also does so for a write that an app
 in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. When that
@@ -648,7 +656,7 @@ empty validation report.
 
 A program without Node or a folder, such as an editor on a phone, uses `src/engine.ts`. It
 gets the files as bytes and the JSON Schemas as data. It reads, and it plans what `create`,
-`edit`, `set-item`, `move`, `rename`, `repair`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
+`edit`, `set-item`, `move`, `rename`, `repair`, `refresh`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
 `OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `exportEffectiveSchema` and `hintsOf` say what a form has to know of a type, and `resolveNoteLink` which note a link reaches. `changeOf`
 gives the files of a plan with their old and new bytes, `VaultWriter` writes such a change through the files of an app, such as
 Obsidian, and puts the old files back after a stop, and `src/folder-writes.ts` writes a plan to a

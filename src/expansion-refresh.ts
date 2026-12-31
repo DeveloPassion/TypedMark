@@ -30,6 +30,8 @@ interface RefreshInput {
   read(files: ReadonlyMap<string, string>): CollectionModel;
   /** A note that the change creates: each expansion of it gets its text, also a pending one (RHT-151). */
   created?: string;
+  /** An expansion that a person wants to have current, also when it was stale before the change (RHT-156). */
+  asked?(state: ExpansionState): boolean;
 }
 export interface Refresh extends ExpansionReport {
   /** The new text of each note with a refreshed expansion. */
@@ -99,14 +101,15 @@ function reachedNote(note: unknown, path: string, model: CollectionModel): strin
 /**
  * Give each `auto` expansion that a change makes stale its current text (ER-47). One text can
  * change what another expansion shows, so the collection is read again until all are current.
- * An expansion that was stale before the change stays as it is.
+ * An expansion that was stale before the change stays as it is, unless a person asks for it.
  */
 export function refreshExpansions(input: RefreshInput): Refresh {
   const { created, files } = input;
   const key = (path: string, id: string) => JSON.stringify([path, id]);
   const earlier = new Map(input.before.map((state) => [key(state.path, state.expansion), state]));
   const known = (state: ExpansionState) => (state.path === created ? undefined : earlier.get(key(input.origin(state.path), state.expansion)));
-  const follows = (state: ExpansionState) => state.path === created || state.mode === "auto";
+  const asked = (state: ExpansionState) => state.path === created || input.asked?.(state) === true;
+  const follows = (state: ExpansionState) => asked(state) || state.mode === "auto";
   const sources = new Map<string, string>();
   const source = (path: string) => {
     if (!sources.has(path)) sources.set(path, files.get(path) ?? input.text(path));
@@ -150,7 +153,7 @@ export function refreshExpansions(input: RefreshInput): Refresh {
   for (let round = 1; ; round++) {
     after = input.read(new Map([...files, ...result]));
     const stale = (after.expansions ?? []).filter((state) => {
-      return state.stale && follows(state) && known(state)?.stale !== true && !given.has(key(state.path, state.expansion));
+      return state.stale && follows(state) && (asked(state) || known(state)?.stale !== true) && !given.has(key(state.path, state.expansion));
     });
     if (!stale.length) break;
     const count = (state: ExpansionState) => counts.get(key(state.path, state.expansion)) ?? 0;
@@ -209,7 +212,7 @@ export function refreshExpansions(input: RefreshInput): Refresh {
   const unread = (after.expansions ?? []).flatMap((state) => {
     if (!state.failure || !follows(state)) return [];
     // An expansion that breaks a rule has its own finding, and only a new one comes from this change.
-    const matters = state.path === created || (state.failure.unavailable ? reads(state) : known(state)?.expected !== undefined);
+    const matters = asked(state) || (state.failure.unavailable ? reads(state) : known(state)?.expected !== undefined);
     const { path, expansion, pending } = state;
     return matters ? [{ path, expansion, pending, rule: state.failure.rule, message: state.failure.message }] : [];
   });

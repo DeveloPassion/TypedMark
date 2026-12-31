@@ -30,6 +30,7 @@ export { CHANGED_ROW, type Move, type MovePlan, type MoveRequest, planMove } fro
 export { type MetadataPlan, planMetadataDirectory } from "./metadata-directory";
 export { isCollection, type Recased } from "./names";
 export type { Reading } from "./reading";
+export { planRefresh, type RefreshRequest } from "./plan-refresh";
 export { planRepair, type RepairPlan, type RepairScope } from "./repair";
 export { planRetype, type RetypeIssue, type RetypeOptions, type RetypePlan } from "./retype";
 export { SchemaRegistry } from "./schema-registry";

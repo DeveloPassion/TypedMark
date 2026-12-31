@@ -33,6 +33,7 @@ import { planSuggestions, suggestTypes } from "./suggest-types";
 import { exportEffectiveSchema } from "./effective-schema";
 import { planItemStatus } from "./item-status";
 import { type Move, planMove } from "./moves";
+import { planRefresh } from "./plan-refresh";
 import { renderPresentation, viewAnswer } from "./present";
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
@@ -328,6 +329,18 @@ async function main(): Promise<void> {
     if (write) applyEdit(resolve(target), plan);
     const { files, read, state, before, after, undo, ...summary } = plan;
     console.log(json({ ...summary, files: files.map((file) => file.path), diff, ...(findings ? { findings } : {}), written: write }));
+      process.exitCode = plan.unresolved.length ? 1 : 0;
+  } else if (command === "refresh") {
+    // Dry run unless --write. The difference shows the text between the markers that goes away.
+    const reading = readingOf(collectionAt(target), schemas());
+    const plan = planRefresh(reading, { path: option("--note"), expansion: option("--expansion") });
+    const write = has("--write") && !plan.unresolved.length && plan.files.length > 0;
+    // Before the write, because it compares with the files as they are.
+    const diff = plan.unresolved.length ? [] : diffOf(reading, plan, plan.files[0]?.path ?? "");
+    const findings = findingsOfEdit(reading, "", plan);
+    if (write) applyEdit(resolve(target), plan);
+    const { files, read, state, before, after, ...summary } = plan;
+    console.log(json({ ...summary, files: files.map(({ path }) => path), diff, ...(findings ? { findings } : {}), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "rename-metadata") {
     // Dry run unless --write. The folder and the value in typedmark.md change in one write.

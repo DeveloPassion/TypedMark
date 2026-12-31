@@ -84,6 +84,32 @@ test("another name for the metadata directory is a plan like the others", async 
   expect((await execute("return typedmark.describe().types.length")).result).toBe(4);
 });
 
+test("a refresh of expansions is a plan like the others", async () => {
+  const marker = (source: string) =>
+    `<!-- typedmark:expansion {"id":"own","mode":"manual","state":"materialized","source":${source},"render":{"item":"\${value}"}} -->`;
+  const body = (shown: string) => `${marker('{"kind":"file","value":"stem"}')}\n${shown}\n<!-- /typedmark:expansion -->\n`;
+  const root = collection({
+    "typedmark.md": {
+      specification_version: "0.4.0",
+      name: "serving",
+      description: "Serving.",
+      extensions: Object.fromEntries(["expansion", "expressions", "queries", "views"].map((name) => [`typedmark:${name}`, "0.1.0"])),
+    },
+    "Tasks/List.md": `---\nnote_type: task\ntitle: List\n---\n${body("Mine")}`,
+  });
+  const configuration = text(root, "typedmark.md");
+  const { execute } = served(root, { writes: true });
+  const { result } = await execute('return typedmark.refresh({ note: "List", expansion: "own" })');
+  expect(result).toMatchObject({ refreshed: [{ path: "Tasks/List.md", expansions: ["own"] }], notEvaluated: [], unresolved: [], findings: [], written: false });
+  expect(result.diff).toEqual([{ path: "Tasks/List.md", parts: [{ line: 6, old: ["Mine"], new: ["List"] }] }]);
+  expect((await execute(`return typedmark.apply("${result.plan}")`)).result).toMatchObject({ written: true, operation: "refresh", path: "Tasks/List.md" });
+  expect(text(root, "Tasks/List.md")).toEndWith(body("List"));
+  expect(text(root, "typedmark.md")).toBe(configuration);
+  const { result: nothing } = await execute("return typedmark.refresh()");
+  expect(nothing).toMatchObject({ refreshed: [], notEvaluated: [], unresolved: [], written: false });
+  expect(Object.keys(nothing)).not.toContain("plan");
+});
+
 test("items of a list and a repair are plans like the others", async () => {
   const root = collection({ "Inbox/Late.md": "---\nnote_type: task\ntitle: Late\n---\n" });
   const { execute } = served(root, { writes: true });

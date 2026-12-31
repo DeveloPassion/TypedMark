@@ -50,6 +50,7 @@ const FORMS: ReadonlyArray<readonly [command: string, syntax: string]> = [
     "move",
     "<collection> <view-id> <note-path> --digest <digest> [--column <value>] [--lane <value>] [--before <note>] [--after <note>] [--first] [--last] [--under <note>] [--from <note>] [--root] [--dimension <column>] [--day <day>] [--backlog] [--shift <days>] [--start <day>] [--end <day>] --schemas <directory> [--write]",
   ],
+  ["refresh", "<collection> --schemas <directory> [--note <note>] [--expansion <id>] [--write]"],
   ["rename-metadata", "<collection> <new-name> --schemas <directory> [--write]"],
   [
     "repair",
