@@ -388,8 +388,11 @@ function moveOf(): Move {
       return { to: "day", dimension: dimension ?? fail("--day needs --dimension, the date column of the calendar"), day: option("--day")! };
     case "--backlog":
       return dimension === undefined ? { to: "backlog" } : { to: "day", dimension, day: null };
-    case "--shift":
-      return { to: "span", days: Number(option("--shift")) };
+    case "--shift": {
+      const days = option("--shift")!;
+      if (!/^[+-]?\d+$/u.test(days) || !Number.isSafeInteger(Number(days))) return fail("--shift needs a whole number of days, such as 7 or -7");
+      return { to: "span", days: Number(days) };
+    }
     default:
       return { to: place === "--start" ? "start" : "end", day: option(place)! };
   }

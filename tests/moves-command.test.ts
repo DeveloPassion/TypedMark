@@ -116,6 +116,8 @@ test("the command takes one move, with the options of that move", async () => {
     [["--column", "done", "--root"], /^Say where the row goes with one of/u],
     [["--column", "done", "--from", A], /^--from does not go with --column$/u],
     [["--day", "2027-01-31"], /^--day needs --dimension/u],
+    [["--shift", "abc"], /^--shift needs a whole number of days/u],
+    [["--shift", "1.5"], /^--shift needs a whole number of days/u],
     [["--column", "done", "--first", "--after", A], /^Give --first or --after, and not both$/u],
     [["--column", "done", "--last", "--before", A], /^Give --last or --before, and not both$/u],
   ];
