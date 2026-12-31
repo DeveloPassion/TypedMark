@@ -329,7 +329,7 @@ async function main(): Promise<void> {
     if (write) applyEdit(resolve(target), plan);
     const { files, read, state, before, after, undo, ...summary } = plan;
     console.log(json({ ...summary, files: files.map((file) => file.path), diff, ...(findings ? { findings } : {}), written: write }));
-      process.exitCode = plan.unresolved.length ? 1 : 0;
+    process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "refresh") {
     // Dry run unless --write. The difference shows the text between the markers that goes away.
     const reading = readingOf(collectionAt(target), schemas());
