@@ -370,7 +370,7 @@ test("an expansion in a loop stays as it was, and one that only shows the loop g
   expect(results(root)).toEqual([]);
   const planned = edit(root, { path: "C.md", set: { summary: null } });
   expect(planned.notEvaluated).toEqual([
-    { path: "A.md", expansion: "own", reason: "its text changes what its own source reads, and comes back to an earlier text" },
+    { path: "A.md", expansion: "own", reason: "its source reads a loop of expansions, and the texts come back to earlier ones" },
   ]);
   expect(planned.refreshed.map(({ path }) => path)).toEqual(["C.md"]);
   expect(results(root)).toEqual(["expansion_drift:A.md"]);

@@ -137,7 +137,7 @@ export function refreshExpansions(input: RefreshInput): Refresh {
     texts.get(path)?.delete(expansion);
     seen.clear();
   };
-  const loop = "its text changes what its own source reads, and comes back to an earlier text";
+  const loop = "its source reads a loop of expansions, and the texts come back to earlier ones";
   // A chain that is outdated from its start changes its last one as often as a loop does, so nothing here can tell which one it is.
   const limit = "It can read its own text, or be at the end of a long chain of expansions. In a chain, the next refresh goes on";
   /** The text of a note whose markers the new texts break. They go in one by one, to find the one that does. */

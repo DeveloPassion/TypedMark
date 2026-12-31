@@ -88,6 +88,8 @@ test("a refresh of expansions is a plan like the others", async () => {
   const marker = (source: string) =>
     `<!-- typedmark:expansion {"id":"own","mode":"manual","state":"materialized","source":${source},"render":{"item":"\${value}"}} -->`;
   const body = (shown: string) => `${marker('{"kind":"file","value":"stem"}')}\n${shown}\n<!-- /typedmark:expansion -->\n`;
+  // A second outdated one in the same note, which the option leaves alone.
+  const second = body("Mine as well").replace('"id":"own"', '"id":"second"');
   const root = collection({
     "typedmark.md": {
       specification_version: "0.4.0",
@@ -95,7 +97,7 @@ test("a refresh of expansions is a plan like the others", async () => {
       description: "Serving.",
       extensions: Object.fromEntries(["expansion", "expressions", "queries", "views"].map((name) => [`typedmark:${name}`, "0.1.0"])),
     },
-    "Tasks/List.md": `---\nnote_type: task\ntitle: List\n---\n${body("Mine")}`,
+    "Tasks/List.md": `---\nnote_type: task\ntitle: List\n---\n${body("Mine")}${second}`,
     // The options say which note the plan is about, so this one stays.
     "Tasks/Other.md": `---\nnote_type: task\ntitle: Other\n---\n${body("Mine too")}`,
   });
@@ -105,10 +107,10 @@ test("a refresh of expansions is a plan like the others", async () => {
   expect(result).toMatchObject({ refreshed: [{ path: "Tasks/List.md", expansions: ["own"] }], notEvaluated: [], unresolved: [], findings: [], written: false });
   expect(result.diff).toEqual([{ path: "Tasks/List.md", parts: [{ line: 6, old: ["Mine"], new: ["List"] }] }]);
   expect((await execute(`return typedmark.apply("${result.plan}")`)).result).toMatchObject({ written: true, operation: "refresh", path: "Tasks/List.md" });
-  expect(text(root, "Tasks/List.md")).toEndWith(body("List"));
+  expect(text(root, "Tasks/List.md")).toEndWith(body("List") + second);
   expect(text(root, "typedmark.md")).toBe(configuration);
   expect(text(root, "Tasks/Other.md")).toEndWith(body("Mine too"));
-  const { result: nothing } = await execute('return typedmark.refresh({ note: "List" })');
+  const { result: nothing } = await execute('return typedmark.refresh({ note: "List", expansion: "own" })');
   expect(nothing).toMatchObject({ refreshed: [], notEvaluated: [], unresolved: [], written: false });
   expect(Object.keys(nothing)).not.toContain("plan");
 });
