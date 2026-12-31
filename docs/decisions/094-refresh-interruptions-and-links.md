@@ -50,6 +50,7 @@ and which links reach another file after an update.
 
 ## Limits
 
+- After a recovery that stopped too, with lost marks and a new file of a person at the old place, `now` can be the last place of a file instead of the place in between. Then `taken` is set, so nothing goes back yet, and the next look has the right place.
 - `links` has the links of the notes and the default values that their types give them, and not those of templates, canvases, and bases, as in an upgrade.
 
 ## Verification
