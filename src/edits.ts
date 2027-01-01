@@ -1979,7 +1979,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       // ER-47 does not name ER-45 for an expansion that is out of date.
       const counts = strict ? path === request.path : (judged || path !== request.path) && code !== "expansion_drift";
       // No refresh can reach a text that is not in the note yet.
-      const said = strict && code === "expansion_drift" ? "the text between its markers is not the current one. Add it with the current text" : text;
+      const isNew = strict && code === "expansion_drift" && !model.expansions?.some((known) => known.path === path && known.expansion === expansion);
+      const said = isNew ? "the text between its markers is not the current one. Add it with the current text" : text;
       if (counts && severity === "error" && !(restored && code === "inverse_mismatch"))
         unresolved(rule_id, `${path}: ${expansion === undefined ? "" : `expansion ${expansion}: `}${said}${deletes ? ". Correct this first" : ""}`, {
           path,

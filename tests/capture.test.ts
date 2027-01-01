@@ -204,6 +204,7 @@ test("a footnote of one word can be added, and changes nothing else (ER-45)", ()
   // A footnote that is there keeps its text, whichever of two a program shows.
   for (const text of ["[^1]: B.md", "[^1]: Two words", "- a\n\n  [^1]: x"]) expect([text, after(body, text)]).toEqual([text, ["ER-45"]]);
   expect(why(body, "[^1]: x")).toBe("Tasks/A.md: the body has the footnote [^1] already, and a second one can take its place");
+  expect(after("See[^a].\n\n[^a]: One\n\n## Log\n", "[^A]: x")).toEqual(["ER-45"]);
   for (const code of ["```\n[^1]: a\n```\n", "    [^1]: a\n"])
     expect([code, after(`${code}\n## Log\n`, "[^1]: x")]).toEqual([code, `${code}\n## Log\n\n[^1]: x\n`]);
   // Another definition stays one, also beside a footnote.
@@ -236,6 +237,8 @@ test("no text goes into a block that a change of type left (ER-46)", () => {
     expect([text, after(`## Log\n\n## Notes\n\n${block}`, text)]).toEqual([text, `## Log\n\n${text}\n\n## Notes\n\n${block}`]);
   }
   expect(after(`## Log\n\n## Notes\n\n${block}`, block)).toEqual(["ER-46"]);
+  expect(after("## Log\n", block)).toBe(`## Log\n\n${block}`);
+  expect(after("## Log\n", `${block}\n${block}`)).toEqual(["ER-46"]);
   expect(after(`## Log\n\n${block}`, "    indented code")).toBe(`## Log\n\n${block}\n    indented code\n`);
 });
 
@@ -286,6 +289,11 @@ test("a marker in the text is one that the note can have, or the text is refused
   expect(why("## Log\n", expansion("Old", "auto"))).toBe(
     "Tasks/A.md: expansion own: the text between its markers is not the current one. Add it with the current text",
   );
+  // One that the note had gets another reason.
+  const dated = expansion("2026-01-01T00:00:00+00:00", "manual").replace('"field":"title"', '"field":"updated_at"');
+  expect(dated).toContain("updated_at");
+  expect(why(`${dated}\n## Log\n`, "x")).toStartWith("Tasks/A.md: expansion own: ");
+  expect(why(`${dated}\n## Log\n`, "x")).not.toContain("Add it with the current text");
 });
 
 test("a delimiter in the text is no frontmatter", () => {

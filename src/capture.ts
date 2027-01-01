@@ -235,7 +235,8 @@ function refuseContained(own: BodyOutline["headings"][number], { headings, block
 /** A change of type looks for its block as the last fenced code block of the body, and a note has one (RT-13). */
 function refuseBehindPreserved(last: number, text: readonly string[], { blocks, fences }: BodyOutline): void {
   const added = outlineOf(text.join("\n")).fences;
-  if (added.includes(BLOCK_INFO) && fences.includes(BLOCK_INFO))
+  const kept = added.filter((info) => info === BLOCK_INFO).length;
+  if (kept && kept + fences.filter((info) => info === BLOCK_INFO).length > 1)
     refuse("ER-46", "the text has a block that keeps what a change of type left over, and the note can have only one");
   if (added.length && blocks.some(({ info, startLine }) => info === BLOCK_INFO && startLine - 1 <= last))
     refuse("ER-46", "the text has a code block and would stand behind the block that keeps what a change of type left over, which must be the last code block");
