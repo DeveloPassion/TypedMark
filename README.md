@@ -2,75 +2,110 @@
 
 TypedMark tooling for the open [TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification).
 
-The current package provides a read-only semantic validation adapter for the
-`0.1.x` to `0.5.x` compatibility lines. JSON Schema checks are loaded from a local
-TypedMarkSpecification checkout so the prose and schema repository remains the
-source of truth.
+The command `typedmark` reads, checks, and changes collections of the `0.1.x` to `0.5.x` lines. The JSON Schemas come
+with it. `schemas/` is an exact copy of the ones in the specification, which stays the source of truth.
+
+## Install
+
+You need [Node](https://nodejs.org) 22 or newer for the command, and [Bun](https://bun.sh) to build it. The command is not on
+npm yet, so build it from a clone:
+
+```sh
+git clone https://github.com/DeveloPassion/TypedMark.git
+cd TypedMark
+bun install --frozen-lockfile
+npm install -g "$(bun run --silent package)"
+```
+
+`bun run package` makes `dist/typedmark-<version>.tgz` and prints its path. The last line takes that path in PowerShell too. The command then works in each
+folder, without the clone and without Bun, and `npm uninstall -g typedmark` removes it:
+
+```sh
+typedmark validate my-notes
+typedmark --help
+typedmark validate --help
+```
+
+Without an installation, `bun src/cli.ts` in the folder of the clone takes the same arguments as `typedmark`.
 
 ## Commands
 
-```powershell
-bun install
-bun run test
-bun run typecheck
-bun run engine
-
+```sh
 # Advertise implemented contracts
-bun run validate capabilities
+typedmark capabilities
 
 # Validate one collection
-bun run validate validate <collection-directory> --schemas <specification-schema-directory>
+typedmark validate <collection-directory>
 
 # Say what a collection holds: its types, views, and findings in numbers
-bun run validate describe <collection-directory> --schemas <specification-schema-directory>
+typedmark describe <collection-directory>
 
 # Read one note with its values, links in both directions, and findings
-bun run validate read <collection-directory> <note> --schemas <specification-schema-directory>
+typedmark read <collection-directory> <note>
 
 # Serve one collection to an AI assistant over MCP; add --write to allow writes
-bun run validate mcp <collection-directory> --schemas <specification-schema-directory>
+typedmark mcp <collection-directory>
 
 # Execute a standalone portable query without altering collection declarations
-bun run validate query <collection-directory> --query <descriptor.json> --query-version 0.1.0 --schemas <specification-schema-directory>
+typedmark query <collection-directory> --query <descriptor.json> --query-version 0.1.0
 
 # Compare one checked-in conformance vector with its expected report
-bun run validate run-vector <vector-directory> --schemas <specification-schema-directory>
+typedmark run-vector <vector-directory>
 
 # Instantiate a system as a self-contained working collection
-bun run validate instantiate <system-directory> <target-directory> --name <collection-name> --schemas <specification-schema-directory>
+typedmark instantiate <system-directory> <target-directory> --name <collection-name>
 
 # Plan making a folder of notes a collection, without a change of any note; add --write to apply
-bun run validate adopt <folder> --system <system-directory> --name <collection-name> --description <text> --schemas <specification-schema-directory>
+typedmark adopt <folder> --system <system-directory> --name <collection-name> --description <text>
 
 # Combine several systems into one new collection; a later source wins
-bun run validate compose <target-directory> --name <collection-name> --description <text> --source <system-directory> --source <system-directory> --schemas <specification-schema-directory>
+typedmark compose <target-directory> --name <collection-name> --description <text> --source <system-directory> --source <system-directory>
 
 # Plan moving a collection to a newer release of its system; add --write to apply
-bun run validate update <collection-directory> --from <old-system-directory> --to <new-system-directory> --schemas <specification-schema-directory>
+typedmark update <collection-directory> --from <old-system-directory> --to <new-system-directory>
 
 # Plan adding a system to a collection that exists; add --write to apply
-bun run validate add <collection-directory> --system <system-directory> --schemas <specification-schema-directory>
+typedmark add <collection-directory> --system <system-directory>
 
 # Plan raising a collection or a system from an earlier line of the specification to 0.5; add --write to apply
-bun run validate upgrade <collection-or-system> --schemas <specification-schema-directory>
+typedmark upgrade <collection-or-system>
 
 # Plan another status for a checklist item of a note; add --write to apply
-bun run validate set-item <collection-directory> <note-path> --line <line> --digest <digest> --checked true --schemas <specification-schema-directory>
+typedmark set-item <collection-directory> <note-path> --line <line> --digest <digest> --checked true
 
 # Plan the move of a row in a writable view: a card, a branch, a day, or a span; add --write to apply
-bun run validate move <collection-directory> <view-id> <note-path> --digest <digest> --column <value> --schemas <specification-schema-directory>
+typedmark move <collection-directory> <view-id> <note-path> --digest <digest> --column <value>
 
 # Show what brings each outdated expansion up to date; add --write to apply
-bun run validate refresh <collection-directory> --schemas <specification-schema-directory>
+typedmark refresh <collection-directory>
 
 # Plan another name for the metadata directory, such as a visible one; add --write to apply
-bun run validate rename-metadata <collection-directory> <new-name> --schemas <specification-schema-directory>
+typedmark rename-metadata <collection-directory> <new-name>
 
 # List what a translation file of a language still needs
-bun run validate translations <collection> --language <tag> --schemas <specification-schema-directory>
+typedmark translations <collection> --language <tag>
 
 # Refuse an automatic update when source history cannot classify it
-bun run validate migration-readiness <system-directory> --from <installed-version> --schemas <specification-schema-directory>
+typedmark migration-readiness <system-directory> --from <installed-version>
+```
+
+Each command uses the JSON Schemas that come with it. `--schemas <directory>` takes the ones of another folder, such as
+`schema/json-schema` in a checkout of the specification. See the [decision about the installed command](docs/decisions/095-installed-command.md).
+
+To work on the tool itself, keep a checkout of the specification, the example, and the marketplace beside this repository:
+
+```sh
+bun run test
+bun run typecheck
+
+# Run the golden vectors through the engine for a browser
+bun run engine
+
+# Install the package in an empty folder, and compare it with the source files
+bun run package:check
+
+# Copy the JSON Schemas again after a change of the specification; a test compares them
+bun run schemas
 ```
 
 Validation emits one portable report to standard output. A collection with an
@@ -217,7 +252,7 @@ decisions [029](docs/decisions/029-board-swimlanes.md),
 [032](docs/decisions/032-context-note-queries.md).
 Date-part fields (`from_date`) derive a periodic note's year, quarter, month or
 week from its date; boards may be `writable` with a numeric `rank`; and
-`effective-schema <collection> <note-type> --schemas <dir>` exports one type's
+`effective-schema <collection> <note-type>` exports one type's
 resolved contract with field origins. See decisions
 [033](docs/decisions/033-date-part-fields.md),
 [034](docs/decisions/034-writable-boards.md) and
@@ -272,7 +307,7 @@ A field declared in an `object.fields` mapping may use lower camel case, such
 as the `startTime` and `endTime` keys of TaskNotes time entries; top-level
 names stay snake case. See the
 [object-child-names decision](docs/decisions/054-object-child-names.md).
-`bun src/cli.ts view <collection> <view-id> --schemas <dir> [--format text|json]`
+`typedmark view <collection> <view-id> [--format text|json]`
 prints a saved view read-only: tables, lists, cards, boards with lanes and rank,
 trees with context rows and rollups, calendars, timelines and item rows. See the
 [view-command decision](docs/decisions/044-view-command.md).
@@ -299,13 +334,13 @@ marker that is none because it is in a list item, a quote, or a table. See the
 `edit`, `rename`, and `retype` also refresh each `auto` expansion that the change makes stale. The
 plan names it in `refreshed`, and in `notEvaluated` when it has no new text. The link of a `note_field` expansion follows its note like each other
 link. See the [refresh decision](docs/decisions/076-create-and-refresh.md).
-`bun src/cli.ts set-item <collection> <note-path> --line <line> --digest <digest> [--status <character>] [--checked true|false]
---schemas <dir> [--write]` changes the character between the brackets of one checklist item. `view --format json` gives the `path`, `line`, and
+`typedmark set-item <collection> <note-path> --line <line> --digest <digest> [--status <character>] [--checked true|false]
+[--write]` changes the character between the brackets of one checklist item. `view --format json` gives the `path`, `line`, and
 `digest` of each row of items, and `writable` says which columns a person may change through the view. A row with `read_only` is a copy in an
 expansion, so its item changes only in its own note. Without `--write`, the command prints the `files` that change and their `diff`. When the note
 has another text by now, nothing is written, and `unresolved` has the rule `ITM-22`: make the view again. See the
 [decision about edition 0.5.0](docs/decisions/092-edition-0.5.0.md).
-`bun src/cli.ts move <collection> <view-id> <note-path> --digest <digest> <place> --schemas <dir> [--write]` moves one row of a view with
+`typedmark move <collection> <view-id> <note-path> --digest <digest> <place> [--write]` moves one row of a view with
 `writable: true`. `view --format json` says in `moves` what the layout is, and gives the `digest` of each row that can move. The place is
 `--column <value>` in a board, where `null` is the column without a value, with `--before <note>`, `--after <note>`, `--first`, or `--last` when
 the board has a rank, and `--lane <value>` to check the lane of the card; `--under <note>` or
@@ -313,8 +348,8 @@ the board has a rank, and `--lane <value>` to check the lane of the card; `--und
 `--dimension <column>` in a calendar; and `--shift <days>`, `--start <day>`, `--end <day>`, or `--backlog` in a timeline. The move is an edit
 of the note, so everything that `edit` does follows. When the row is not where the request says, nothing is written, and `unresolved` has the
 rule `CM-421`: make the view again. See the [decision about moves](docs/decisions/093-moves-in-a-view.md).
-`bun src/cli.ts create <collection> <note-type> [--set field=yaml]... [--name <name>]
---schemas <dir> [--write]` creates one note from its type: its path, values, template, and
+`typedmark create <collection> <note-type> [--set field=yaml]... [--name <name>]
+[--write]` creates one note from its type: its path, values, template, and
 headings, and the other side of its links. Without `--write` it prints the plan. `needs`
 lists the values to give or to correct, with what each one must meet, and `exists` names the note
 that has the path already. See the
@@ -331,7 +366,7 @@ command reads, compares, and writes an integer above 2^53 with all of its digits
 `edit` and `rename` also change one item of a list, and keep the others: `--add tags=urgent`,
 `--remove "attendees=[[Ana]]"`. Each option takes one item, without quotes for a text or a link, and
 can be repeated. `noEffect` in the plan names an item that the list already has, or does not have, or that is given twice.
-`bun src/cli.ts repair <collection> --schemas <dir> [--note <note>] [--type <note-type>]
+`typedmark repair <collection> [--note <note>] [--type <note-type>]
 [--rule <rule-id>]... [--field <field>] [--tag <tag>] [--skip <note-path>]... [--write]` applies the fixes that `validate` shows in
 `fix`, all in one change: mandatory tags, constant and derived values, a null that must go, and notes in a
 wrong place, with the links to them. Without `--write` it prints the plan. `repairs` lists what it does,
@@ -340,12 +375,12 @@ place, or that would bring a new error, is in `skipped`, and the other ones are 
 not repaired itself, and can still move with a note that it depends on. A rule in `--rule` that has no fix
 gives an empty repair. `--note`, `--rule`, `--field`, and, for a missing tag, `--tag` choose one finding. See the
 [repairs decision](docs/decisions/084-repairs.md).
-`bun src/cli.ts refresh <collection> --schemas <dir> [--note <note>] [--expansion <id>] [--write]` gives an outdated expansion its current text:
+`typedmark refresh <collection> [--note <note>] [--expansion <id>] [--write]` gives an outdated expansion its current text:
 one, all of a note, or all of the collection. It takes the modes `auto` and `manual`. An expansion with the mode `once` or `once_and_eject` stays. `repair` never does this, because a text that a
 person wrote between the markers is lost. So without `--write` the command prints the `diff` of each file. `notEvaluated` names an expansion that gets no new text, with the
 reason. The refresh changes nothing else in a note, also not `updated_at` (`MN-303`). See the
 [refresh decision](docs/decisions/094-refresh-interruptions-and-links.md#an-outdated-expansion).
-`bun src/cli.ts rename-metadata <collection> <new-name> --schemas <dir> [--write]` gives the metadata directory
+`typedmark rename-metadata <collection> <new-name> [--write]` gives the metadata directory
 another name: the folder with everything in it, and `metadata_directory` in `typedmark.md`. Obsidian and some sync tools
 leave out a folder whose name starts with a dot, so `typedmark` shows the types there, and `.typedmark` hides them again.
 Without `--write` it prints the plan. No link is rewritten, because the format resolves none into this directory. `notRewritten`
@@ -358,12 +393,13 @@ option with one value that is given twice, and an argument too much. One line sa
 option that is near. The value of an option is the next argument: `--set status=done`, not `--set=status=done`.
 That value cannot start with `--`, so a path is written with `./` there: `--note ./--x.md`. As a note or a target,
 a path that starts with `--` is written the same way, or goes after a separate `--` at the end:
-`bun src/cli.ts rename <collection> --schemas <dir> -- --old.md new.md`. All options go before that `--`.
+`typedmark rename <collection> -- --old.md new.md`. All options go before that `--`.
+PowerShell takes a plain `--` away from an installed command, so write `./` there.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
 `create`, `edit`, `set-item`, `move`, `rename`, `retype`, `repair`, `refresh`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
-`bun src/cli.ts update <collection> --recover` puts the old files back. It also does so for a write that an app
+`typedmark update <collection> --recover` puts the old files back. It also does so for a write that an app
 in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. When that
 write was complete, the new files stay, and the answer has `complete`. While another
 device writes in a synced folder, each writer says so and waits for it. A plan stops when
@@ -405,8 +441,8 @@ artifacts of several lines, and the version of each artifact decides which rules
 it. `upgrade` raises the versions of a collection or a system to `0.5.0`, changes nothing
 else, and stops when the collection would get a new error. `links` in its plan has each link that reaches another file after the upgrade, such as
 `[[Name.md]]` when one note has this alias and another one this file name. `update` and `add` list the links that they turn in the same way, because they can raise
-a type too. So `upgrade` can come before an update or after it. See the [decision about these links](docs/decisions/094-refresh-interruptions-and-links.md#links-that-an-update-turns). Use the JSON Schemas of
-edition `0.5.0` for every line. See the [line 0.2 decision](docs/decisions/071-line-0.2.md)
+a type too. So `upgrade` can come before an update or after it. See the [decision about these links](docs/decisions/094-refresh-interruptions-and-links.md#links-that-an-update-turns). The JSON Schemas of
+edition `0.5.0`, which come with the command, serve every line. See the [line 0.2 decision](docs/decisions/071-line-0.2.md)
 and the [translations decision](docs/decisions/073-translations.md).
 A type of line `0.4` can file its notes under `{title:safe}`, which gives `Dune: Part Two`
 the name `Dune - Part Two.md`. See the [safe-names decision](docs/decisions/075-safe-names.md).
@@ -460,27 +496,26 @@ artifact validation are implemented. Writer and executor capabilities remain sep
 
 ## MCP server
 
-`mcp` serves one collection to an AI assistant over the Model Context Protocol. An MCP client starts
-the server itself. Most clients take a configuration like this one, with absolute paths:
+`typedmark mcp <collection>` serves one collection to an AI assistant over the Model Context Protocol. An MCP client starts
+the server itself. Most clients take a configuration like this one, with the absolute path of the collection:
 
 ```json
 {
   "mcpServers": {
     "typedmark": {
-      "command": "bun",
-      "args": ["--cwd", "/path/to/TypedMark", "src/cli.ts", "mcp", "/path/to/collection", "--schemas", "/path/to/TypedMarkSpecification/schema/json-schema"]
+      "command": "typedmark",
+      "args": ["mcp", "/path/to/collection"]
     }
   }
 }
 ```
 
-Keep `--cwd` in front of the script. Without it, `bun` reads the `bunfig.toml` of the folder where the client
-starts the server, and runs the code that this file names. That folder can be a collection of somebody else.
+The [server documentation](docs/mcp.md#start-the-server) has the form for a client that does not find the command, and the one for a clone.
 
 The server has two tools. `search` finds an operation, and `execute` runs JavaScript that calls the operations
 and returns only what the assistant needs. The server is read-only. Add `"--write"` to `args` to let it write. A
 change is then still a plan first, and a second call writes it.
-The [server documentation](docs/mcp.md) has the operations and the limits. See also the
+The same document has the operations and the limits. See also the
 [server decision](docs/decisions/080-mcp-server.md).
 
 ## Translations
@@ -503,8 +538,8 @@ To make a French translation file:
    have it, `unmatched` has the entries that no longer match a text, and `problems` says
    why a file is not used.
 
-   ```powershell
-   bun run validate translations <collection> --language fr --schemas <schema-directory>
+   ```sh
+   typedmark translations <collection> --language fr
    ```
 
 3. Write `.typedmark/translations/my-fr.md`. The file name equals `translation`, and each
@@ -525,8 +560,8 @@ To make a French translation file:
 
 4. Check the file with `validate`, and look at a view with `--language`:
 
-   ```powershell
-   bun run validate view <collection> <view-id> --language fr-BE --schemas <schema-directory>
+   ```sh
+   typedmark view <collection> <view-id> --language fr-BE
    ```
 
 A request for `fr-BE` uses the `fr-BE` files first, then the `fr` files, then the text of
@@ -708,7 +743,7 @@ are reported on the system definition and refused on import (`SCE-160`). Plain
 root `x_*` metadata is preserved exactly. This supersedes the earlier
 [root-preservation decision](docs/decisions/014-root-yaml-preservation.md); see
 the [plain system YAML decision](docs/decisions/023-plain-system-yaml.md).
-`bun src/cli.ts retype <collection> <note> --to <type> --schemas <dir>
+`typedmark retype <collection> <note> --to <type>
 [--accept <other-note>]... [--write]`
 re-types a note without losing information: incompatible fields and forbidden
 sections go to a `typedmark-preserved` block, and converting back restores
@@ -724,24 +759,24 @@ A note without a type gets its first one with the same command, and a note that 
 gets what it lacks: mandatory tags, required headings, constant and derived values, and its place. Nothing leaves the
 note then. `--map old=new` gives a field the name that the type has, and `--set` a value that is missing.
 See the [decision about notes that exist](docs/decisions/085-notes-that-exist.md).
-`bun src/cli.ts adopt <folder> --system <system>... --name <name> --description <text>
---schemas <dir> [--starters] [--write]` makes a folder with notes a collection. It writes
+`typedmark adopt <folder> --system <system>... --name <name> --description <text>
+[--starters] [--write]` makes a folder with notes a collection. It writes
 `typedmark.md` and the metadata directory, and changes no note. `notes` says how many notes have a type already, and
 `findings` what they do not meet yet. After it, `suggest-types` proposes types, `retype` gives a
 note its type, and `repair` puts the notes with a type in order. See the same
 [decision](docs/decisions/085-notes-that-exist.md).
-`bun src/cli.ts update <collection> --from <old-system> --to <new-system>
-[--source <other-system>]... --schemas <dir> [--write]` moves a collection to a newer
+`typedmark update <collection> --from <old-system> --to <new-system>
+[--source <other-system>]... [--write]` moves a collection to a newer
 release of one source system; `--source` names each other one. It keeps local changes, migrates the notes from `history.md`, and prints
 what needs a decision; nothing is written until every point is settled. See the
 [collection updates decision](docs/decisions/058-collection-updates.md) and the
 [several-sources decision](docs/decisions/061-update-several-sources.md).
-`bun src/cli.ts compose <target> --name <name> --description <text>
---source <system> --source <system>... --schemas <dir>` creates one collection
+`typedmark compose <target> --name <name> --description <text>
+--source <system> --source <system>...` creates one collection
 from several systems and reports every collision. It stops, and writes nothing,
 when the sources need a decision. See the
 [system composition decision](docs/decisions/059-system-composition.md).
-`bun src/cli.ts add <collection> --system <system> --schemas <dir> [--starters]
+`typedmark add <collection> --system <system> [--starters]
 [--write]` adds a system to a collection that has notes. It keeps the files and
 the types of the notes, adds the newly mandatory tags, and stops on every
 difference until you choose. See the
@@ -750,7 +785,7 @@ Storage placeholders `{field:name}` and `{field:folder}` place companion notes
 beside the note a single link field points to, e.g.
 `Projects/Launch/Decisions.md`. See the
 [linked-note storage decision](docs/decisions/025-linked-note-storage.md).
-`bun src/cli.ts suggest-types <collection> --schemas <dir> [--write]` suggests
+`typedmark suggest-types <collection> [--write]` suggests
 types for notes that associate with none, with reasons and a confidence; it
 never affects conformance. `--write` adds `note_type` to the notes with a sure suggestion, when they then have no
 error, and `skipped` names the other ones with the reason. See the

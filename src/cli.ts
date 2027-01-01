@@ -5,7 +5,7 @@ import { exactJson } from "./exact-reading";
 import { withoutCycles } from "./cycles";
 import { resolve } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { parseCall, usage, UsageError, type Call } from "./cli-options";
+import { informationOf, parseCall, UsageError, type Call } from "./cli-options";
 import { getCapabilities, runConformanceVector } from "./adapter";
 import { checkMigrationReadiness, instantiateSystem } from "./system";
 import { composeSystems, CompositionError } from "./compose";
@@ -35,6 +35,7 @@ import { planItemStatus } from "./item-status";
 import { type Move, planMove } from "./moves";
 import { planRefresh } from "./plan-refresh";
 import { renderPresentation, viewAnswer } from "./present";
+import { SCHEMAS } from "./program";
 import { reportTranslations } from "./translation-report";
 import { LANGUAGE_TAG } from "./translations";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "./read";
@@ -44,6 +45,13 @@ import type { FieldDefinition } from "./field-values";
 import type { GivenValues, TypedValues } from "./writer-values";
 import { serveMcp } from "./mcp/server";
 
+const given = process.argv.slice(2);
+const information = informationOf(given);
+if (information !== undefined) {
+  // The end of the process waits for a reader that is slow.
+  await new Promise((resolve) => process.stdout.write(`${information}\n`, resolve));
+  process.exit();
+}
 const call = parsed();
 const { command, has, option, needed, all } = call;
 /** The options that say where a row goes, each with those that can stand beside it. */
@@ -238,7 +246,8 @@ async function main(): Promise<void> {
     // Read-only: evaluates and arranges one saved view, as text or as the JSON presentation.
     const language = languageTag();
     const presentation = viewInFolder(collectionAt(target), schemas(), first, language, (notice) => console.error(`Notice: ${notice}`));
-    process.stdout.write(option("--format") === "json" ? `${json(viewAnswer(presentation))}\n` : renderPresentation(presentation));
+    // Not with `process.stdout`: on Linux, Bun then cuts an answer that a pipe does not take at once.
+    console.log(option("--format") === "json" ? json(viewAnswer(presentation)) : renderPresentation(presentation).replace(/\n$/u, ""));
   } else if (command === "translations") {
     // Read-only: what a translation file of this language needs.
     const language = languageTag()!;
@@ -374,7 +383,7 @@ async function main(): Promise<void> {
 /** The arguments of the call. A wrong one ends the program before anything is read. */
 function parsed(): Call {
   try {
-    return parseCall(Bun.argv.slice(2)) ?? fail(usage());
+    return parseCall(given);
   } catch (error) {
     if (!(error instanceof UsageError)) throw error;
     return fail(error.message);
@@ -436,7 +445,8 @@ function collectionAt(path: string): string {
   throw new InputError(`${folder} is no collection and no system: typedmark.md is missing${hint}`, { rule_id: "CM-1" });
 }
 function schemas(): string {
-  const folder = folderAt(needed("--schemas"));
+  const own = option("--schemas");
+  const folder = own === undefined ? SCHEMAS : folderAt(own);
   if (existsSync(resolve(folder, "typedmark.schema.json"))) return folder;
   throw new InputError(`${folder} does not have the JSON Schemas of TypedMark: typedmark.schema.json is missing`);
 }

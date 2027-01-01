@@ -1,10 +1,55 @@
 # The MCP server
 
-`bun --cwd <TypedMark folder> src/cli.ts mcp <collection> --schemas <directory> [--write]` serves one collection
-over the Model Context Protocol, on standard input and output. The paths are absolute, because `--cwd` changes the
-folder. It must stay in front of the script: without it, `bun` runs what the `bunfig.toml` of the client's folder
-names. The [README](../README.md#mcp-server) says how to add the server to a client, and the
-[server decision](decisions/080-mcp-server.md) gives the reasons.
+`typedmark mcp <collection> [--write]` serves one collection over the Model Context Protocol, on standard input and output.
+The [server decision](decisions/080-mcp-server.md) gives the reasons.
+
+## Start the server
+
+An MCP client starts the server itself. With the [installed command](../README.md#install), most clients take this configuration,
+with the absolute path of the collection:
+
+```json
+{
+  "mcpServers": {
+    "typedmark": {
+      "command": "typedmark",
+      "args": ["mcp", "/path/to/collection"]
+    }
+  }
+}
+```
+
+Add `"--write"` to `args` to allow writes.
+
+On Windows, npm makes `typedmark.cmd`, and a client that starts programs without a shell does not find it. Some apps also have another `PATH` than a
+terminal. Then name Node and the file. `npm root -g` prints the folder that stands for `/path/to/node_modules`:
+
+```json
+{
+  "mcpServers": {
+    "typedmark": {
+      "command": "node",
+      "args": ["/path/to/node_modules/typedmark/lib/cli.js", "mcp", "/path/to/collection"]
+    }
+  }
+}
+```
+
+From a clone, Bun runs the server:
+
+```json
+{
+  "mcpServers": {
+    "typedmark": {
+      "command": "bun",
+      "args": ["--cwd", "/path/to/TypedMark", "src/cli.ts", "mcp", "/path/to/collection"]
+    }
+  }
+}
+```
+
+Keep `--cwd` in front of the script. Without it, `bun` reads the `bunfig.toml` of the folder where the client
+starts the server, and runs the code that this file names. That folder can be a collection of somebody else. Node reads no such file.
 
 ## Tools
 

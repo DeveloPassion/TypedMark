@@ -1,62 +1,80 @@
 import { oneLine } from "./field-values";
+import { PROGRAM, VERSION } from "./program";
 import { editDistance } from "./suggest-types";
 
 /*
- * What each command takes, once: the check of the arguments and the usage text both come from
- * here. `[...]` can be left out, `...` can be given again, and `a|b` without spaces are the only values.
+ * What each command takes and does, once: the check of the arguments and the help both come from here.
+ * `[...]` can be left out, `...` can be given again, and `a|b` without spaces are the only values.
+ * Each command but `capabilities` takes `--schemas` too, so the table does not repeat it.
  */
-const FORMS: ReadonlyArray<readonly [command: string, syntax: string]> = [
-  ["capabilities", ""],
-  ["query", "<collection> --query <descriptor.json> --query-version <exact-version> --schemas <directory>"],
-  ["validate", "<collection> --schemas <directory> [--mode system_definition|instantiated_collection|both] [--scope core|full] [--note <note> | --summary]"],
-  ["describe", "<collection> --schemas <directory> [--language <tag>]"],
-  ["read", "<collection> <note> --schemas <directory>"],
-  ["mcp", "<collection> --schemas <directory> [--write]"],
-  ["run-vector", "<vector> --schemas <directory> [--edition <version>]"],
-  ["instantiate", "<system> <target> --name <collection-name> [--description <text>] --schemas <directory>"],
-  ["compose", "<target> --name <collection-name> --description <text> --source <system> --source <system>... --schemas <directory>"],
-  ["migration-readiness", "<system> --from <version> --schemas <directory>"],
+const FORMS: ReadonlyArray<readonly [command: string, syntax: string, about: string]> = [
+  ["capabilities", "", "Show the versions, extensions, and operations of this tool"],
   [
-    "update",
-    "<collection> --from <old-system> --to <new-system> --schemas <directory> [--source <other-system>]... [--keep <file>]... [--take <file>]... [--replace <file=reviewed-file>]... [--drop <type.field>]... [--value <type.field=yaml>]... [--write]",
+    "validate",
+    "<collection> [--mode system_definition|instantiated_collection|both] [--scope core|full] [--note <note> | --summary]",
+    "Check a collection, and report each finding",
   ],
-  ["adopt", "<folder> --system <system>... --name <collection-name> --description <text> --schemas <directory> [--starters] [--write]"],
-  // It reads no system, so an option of the plan beside it is a mistake. A caller can give the schemas to every command.
-  ["update", "<collection> --recover [--schemas <directory>]"],
-  [
-    "add",
-    "<collection> --system <system> --schemas <directory> [--starters] [--keep <path>]... [--take <path>]... [--replace <file=reviewed-file>]... [--apply-set <property-set>]... [--exclude-set <property-set>]... [--write]",
-  ],
-  ["upgrade", "<collection-or-system> --schemas <directory> [--write]"],
-  ["effective-schema", "<collection> <note-type> --schemas <directory>"],
-  ["suggest-types", "<collection> --schemas <directory> [--write]"],
-  ["view", "<collection> <view-id> --schemas <directory> [--format text|json] [--language <tag>]"],
-  ["translations", "<collection> --language <tag> --schemas <directory>"],
-  [
-    "retype",
-    "<collection> <note-path> --to <note-type> --schemas <directory> [--map <source=target>]... [--set <field=yaml>]... [--accept <other-note>]... [--write]",
-  ],
-  ["create", "<collection> <note-type> [--set <field=yaml>]... [--name <name>] --schemas <directory> [--write]"],
+  ["describe", "<collection> [--language <tag>]", "Say what a collection holds: its types, views, and findings in numbers"],
+  ["read", "<collection> <note>", "Show one note with its values, links, and findings"],
+  ["view", "<collection> <view-id> [--format text|json] [--language <tag>]", "Show a saved view"],
+  ["query", "<collection> --query <descriptor.json> --query-version <exact-version>", "Find notes with a query from a file"],
+  ["effective-schema", "<collection> <note-type>", "Show the complete schema of a note type"],
+  ["translations", "<collection> --language <tag>", "List what a language does not translate yet"],
+  ["mcp", "<collection> [--write]", "Serve a collection to an AI assistant over MCP"],
+  ["create", "<collection> <note-type> [--set <field=yaml>]... [--name <name>] [--write]", "Create a note from its type"],
   [
     "edit",
-    "<collection> <note-path> [--set <field=yaml>]... [--unset <field>]... [--add <field=item>]... [--remove <field=item>]... --schemas <directory> [--only-note] [--write]",
+    "<collection> <note-path> [--set <field=yaml>]... [--unset <field>]... [--add <field=item>]... [--remove <field=item>]... [--only-note] [--write]",
+    "Change values of a note",
   ],
   [
     "rename",
-    "<collection> <note-path> <new-path> [--set <field=yaml>]... [--unset <field>]... [--add <field=item>]... [--remove <field=item>]... --schemas <directory> [--only-note] [--write]",
+    "<collection> <note-path> <new-path> [--set <field=yaml>]... [--unset <field>]... [--add <field=item>]... [--remove <field=item>]... [--only-note] [--write]",
+    "Give a note another path, and rewrite the links to it",
   ],
-  ["set-item", "<collection> <note-path> --line <line> --digest <digest> [--status <character>] [--checked true|false] --schemas <directory> [--write]"],
+  [
+    "retype",
+    "<collection> <note-path> --to <note-type> [--map <source=target>]... [--set <field=yaml>]... [--accept <other-note>]... [--write]",
+    "Give a note another type",
+  ],
+  [
+    "set-item",
+    "<collection> <note-path> --line <line> --digest <digest> [--status <character>] [--checked true|false] [--write]",
+    "Change the status of a checklist item",
+  ],
   [
     "move",
-    "<collection> <view-id> <note-path> --digest <digest> [--column <value>] [--lane <value>] [--before <note>] [--after <note>] [--first] [--last] [--under <note>] [--from <note>] [--root] [--dimension <column>] [--day <day>] [--backlog] [--shift <days>] [--start <day>] [--end <day>] --schemas <directory> [--write]",
+    "<collection> <view-id> <note-path> --digest <digest> [--column <value>] [--lane <value>] [--before <note>] [--after <note>] [--first] [--last] [--under <note>] [--from <note>] [--root] [--dimension <column>] [--day <day>] [--backlog] [--shift <days>] [--start <day>] [--end <day>] [--write]",
+    "Move a row of a view that a person can change",
   ],
-  ["refresh", "<collection> --schemas <directory> [--note <note>] [--expansion <id>] [--write]"],
-  ["rename-metadata", "<collection> <new-name> --schemas <directory> [--write]"],
   [
     "repair",
-    "<collection> --schemas <directory> [--note <note>] [--type <note-type>] [--rule <rule-id>]... [--field <field>] [--tag <tag>] [--skip <note-path>]... [--write]",
+    "<collection> [--note <note>] [--type <note-type>] [--rule <rule-id>]... [--field <field>] [--tag <tag>] [--skip <note-path>]... [--write]",
+    "Apply the fixes that validate shows",
   ],
+  ["refresh", "<collection> [--note <note>] [--expansion <id>] [--write]", "Bring outdated expansions up to date"],
+  ["suggest-types", "<collection> [--write]", "Suggest a type for each note without one"],
+  ["rename-metadata", "<collection> <new-name> [--write]", "Give the metadata directory another name"],
+  ["adopt", "<folder> --system <system>... --name <collection-name> --description <text> [--starters] [--write]", "Make a folder of notes a collection"],
+  ["instantiate", "<system> <target> --name <collection-name> [--description <text>]", "Make a new collection from a system"],
+  ["compose", "<target> --name <collection-name> --description <text> --source <system> --source <system>...", "Make a new collection from several systems"],
+  [
+    "add",
+    "<collection> --system <system> [--starters] [--keep <path>]... [--take <path>]... [--replace <file=reviewed-file>]... [--apply-set <property-set>]... [--exclude-set <property-set>]... [--write]",
+    "Add a system to a collection",
+  ],
+  [
+    "update",
+    "<collection> --from <old-system> --to <new-system> [--source <other-system>]... [--keep <file>]... [--take <file>]... [--replace <file=reviewed-file>]... [--drop <type.field>]... [--value <type.field=yaml>]... [--write]",
+    "Move a collection to a newer release of its system",
+  ],
+  // It reads no system, so an option of the plan beside it is a mistake.
+  ["update", "<collection> --recover", "Put the old files back after a write that stopped"],
+  ["upgrade", "<collection-or-system> [--write]", "Raise a collection or a system to the latest line of the specification"],
+  ["migration-readiness", "<system> --from <version>", "Say whether the history of a system is enough for an automatic update"],
+  ["run-vector", "<vector> [--edition <version>]", "Compare a conformance vector with its expected report"],
 ];
+const syntaxOf = (command: string, syntax: string) => (command === "capabilities" ? syntax : `${syntax} [--schemas <directory>]`);
 
 interface Option {
   /** The value is a path that a caller can write with `./`. */
@@ -106,9 +124,34 @@ function formOf(command: string, syntax: string): Form {
   const places = syntax.replace(pattern, "").match(/<[^>]+>/gu)?.length ?? 0;
   return { name: mark ? `${command} ${mark}` : command, syntax, places, options };
 }
-const formsOf = (command: string) => FORMS.filter(([name]) => name === command).map(([, syntax]) => formOf(command, syntax));
+const formsOf = (command: string) => FORMS.filter(([name]) => name === command).map(([, syntax]) => formOf(command, syntaxOf(command, syntax)));
 
-export const usage = (): string => `Usage: bun src/cli.ts ${FORMS.map(([command, syntax]) => `${command} ${syntax}`.trim()).join(" | ")}`;
+/** What `--help` and `--version` print. Undefined for a call that does something else. */
+export function informationOf([command = "", ...args]: readonly string[]): string | undefined {
+  if (command === "--version") return VERSION;
+  if (command === "--help") return overview();
+  // No value starts with two dashes, so before a separate `--` this can only be the option.
+  const end = args.indexOf("--");
+  const about = FORMS.filter(([name]) => name === command);
+  return about.length && (end < 0 ? args : args.slice(0, end)).includes("--help") ? about.map(helpOf).join("\n\n") : undefined;
+}
+function overview(): string {
+  const names = FORMS.map(([command, syntax]) => formOf(command, syntax).name);
+  const width = Math.max(...names.map(({ length }) => length));
+  return [
+    `Usage: ${PROGRAM} <command> ...`,
+    "",
+    ...FORMS.map(([, , about], index) => `  ${names[index]!.padEnd(width)}  ${about}`),
+    "",
+    `What a command takes: ${PROGRAM} <command> --help. The version: ${PROGRAM} --version.`,
+    "A command that takes --write changes no file without it.",
+  ].join("\n");
+}
+/** One form of a command, with each option on a line of its own. */
+function helpOf([command, syntax, about]: (typeof FORMS)[number]): string {
+  const [places = "", ...options] = syntaxOf(command, syntax).split(/ (?=\[?--)(?<!\| )/u);
+  return [`Usage: ${`${PROGRAM} ${command} ${places}`.trim()}`, ...options.map((option) => `         ${option}`), "", about].join("\n");
+}
 
 /** The option that a caller can have meant: one with a typing mistake, or the start of its name. */
 function near(name: string, known: Iterable<string>): string | undefined {
@@ -125,11 +168,11 @@ function near(name: string, known: Iterable<string>): string | undefined {
 /**
  * Read the arguments of a call. Each one must be known to the command: one that is left out
  * without a word can change what is written. After a separate `--`, each argument is a place, so
- * a path can start with two dashes. Undefined for an unknown command.
+ * a path can start with two dashes.
  */
-export function parseCall([command = "", ...args]: readonly string[]): Call | undefined {
+export function parseCall([command = "", ...args]: readonly string[]): Call {
   const [plain, ...others] = formsOf(command);
-  if (!plain) return undefined;
+  if (!plain) return refuseCommand(command);
   const end = args.indexOf("--");
   const given = end < 0 ? args : args.slice(0, end);
   const form = others.find(({ name }) => given.includes(name.slice(command.length + 1))) ?? plain;
@@ -193,11 +236,18 @@ export function parseCall([command = "", ...args]: readonly string[]): Call | un
     if (option?.valued) return refuse(`${form.name}: ${name} takes its value as the next argument: ${name} ${JSON.stringify(oneLine(value!))}`);
     if (option) return refuse(`${form.name}: ${name} takes no value`);
     const meant = nearby(name);
-    const path = /[./\\]/u.test(name) && form.places ? " A path that starts with -- goes at the end, after a separate --." : "";
+    const path = /[./\\]/u.test(name) && form.places ? ` Write a path that starts with -- as ${oneLine(`./${name}`)}.` : "";
     return refuse(`${form.name} has no option ${oneLine(name)}.${path} ${meant ? `Did you mean ${meant}?` : takes}`);
   }
 }
 
+function refuseCommand(given: string): never {
+  const all = `${PROGRAM} --help shows all commands`;
+  if (!given) return refuse(`This call has no command. ${all}`);
+  const names = FORMS.map(([command]) => command);
+  const meant = near(given, names);
+  return refuse(`There is no command ${JSON.stringify(oneLine(given))}. ${meant ? `Did you mean ${meant}? ` : ""}${all}`);
+}
 function refuse(message: string): never {
   throw new UsageError(message);
 }

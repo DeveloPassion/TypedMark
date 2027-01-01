@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { parseCall, usage, UsageError } from "../src/cli-options";
+import { informationOf, parseCall, UsageError } from "../src/cli-options";
+import { VERSION } from "../src/program";
 
 const cli = resolve(import.meta.dir, "../src/cli.ts");
 const refusal = (...args: string[]) => {
@@ -15,6 +16,8 @@ const refusal = (...args: string[]) => {
   return undefined;
 };
 const S = ["--schemas", "s"];
+/** The commands as `--help` lists them. */
+const commands = [...new Set([...informationOf(["--help"])!.matchAll(/^  ([a-z-]+)/gmu)].map(([, name]) => name!))];
 
 test("an option that the command does not have is refused, with the one that is near", () => {
   expect(refusal("validate", "c", ...S, "--sumary")).toBe("validate has no option --sumary. Did you mean --summary?");
@@ -83,15 +86,50 @@ test("the places can stand anywhere, and after a separate -- each argument is on
   expect(parseCall(["rename", ...S, "c", "a", "--only-note", "b"])!.places).toEqual(["c", "a", "b"]);
   const call = parseCall(["rename", "c", ...S, "--", "--write", "--"])!;
   expect([call.places, call.has("--write")]).toEqual([["c", "--write", "--"], false]);
-  expect(refusal("rename", "c", "--a.md", "--b.md", ...S)).toContain("A path that starts with -- goes at the end, after a separate --.");
+  expect(refusal("rename", "c", "--a.md", "--b.md", ...S)).toContain("Write a path that starts with -- as ./--a.md.");
 });
 
 test("a call without a place or an option that it needs says what the command takes", () => {
-  expect(refusal("read", "c", ...S)).toBe("read requires <collection> <note> --schemas <directory>");
+  expect(refusal("read", "c", ...S)).toBe("read requires <collection> <note> [--schemas <directory>]");
   expect(refusal("read", "c", "", ...S)).toStartWith("read requires ");
   expect(refusal("query", "c", ...S, "--query", "q")).toContain("--query-version <exact-version>");
-  expect(parseCall(["nope"])).toBeUndefined();
-  expect(parseCall([])).toBeUndefined();
+});
+
+test("a call without a command that exists says where all of them are", () => {
+  const all = "bun src/cli.ts --help shows all commands";
+  expect(refusal()).toBe(`This call has no command. ${all}`);
+  expect(refusal("valdate", "c")).toBe(`There is no command "valdate". Did you mean validate? ${all}`);
+  expect(refusal("nope\nx")).toBe(`There is no command "nope\\\\u000ax". ${all}`);
+  expect(refusal("-h")).toEndWith(all);
+});
+
+test("the schemas are optional in each command that reads a collection", () => {
+  expect(parseCall(["validate", "c"])!.option("--schemas")).toBeUndefined();
+  expect(parseCall(["validate", "c", ...S])!.option("--schemas")).toBe("s");
+  expect(parseCall(["update", "c", "--recover"])!.option("--schemas")).toBeUndefined();
+});
+
+test("help and the version are asked for before anything is checked", () => {
+  expect(informationOf(["--version"])).toBe(VERSION);
+  const all = informationOf(["--help"])!;
+  expect(all.split("\n").filter((line) => /^  \S/u.test(line))).toHaveLength(commands.length + 1);
+  expect(informationOf(["validate", "--nope", "--help"])).toBe(
+    [
+      "Usage: bun src/cli.ts validate <collection>",
+      "         [--mode system_definition|instantiated_collection|both]",
+      "         [--scope core|full]",
+      "         [--note <note> | --summary]",
+      "         [--schemas <directory>]",
+      "",
+      "Check a collection, and report each finding",
+    ].join("\n"),
+  );
+  expect(informationOf(["capabilities", "--help"])).toStartWith("Usage: bun src/cli.ts capabilities\n\n");
+  // A command with two forms shows both.
+  expect(informationOf(["update", "c", "--help"])!.match(/^Usage: /gmu)).toHaveLength(2);
+  // After a separate `--`, it is the name of a file.
+  expect(informationOf(["read", "c", "--", "--help"])).toBeUndefined();
+  for (const call of [[], ["nope", "--help"], ["validate", "c"]]) expect(informationOf(call)).toBeUndefined();
 });
 
 test("a command that reads an option which its syntax does not have is a defect", () => {
@@ -100,31 +138,37 @@ test("a command that reads an option which its syntax does not have is a defect"
   expect(() => call.has("--write")).toThrow("The syntax of describe has no --write");
 });
 
-/** The names of the commands and of their options, as the program has them. */
-const source = readFileSync(cli, "utf8");
-test("the usage text has each command and each option that the program reads, and no other", () => {
-  const known = usage()
-    .replace("Usage: bun src/cli.ts ", "")
-    .split(/ \| (?!--)/u)
-    .map((form) => form.split(" ")[0]);
-  const read = [...source.matchAll(/command === "([a-z-]+)"/gu)].map(([, name]) => name);
-  expect([...new Set(known)].sort()).toEqual([...new Set(read)].sort() as string[]);
+test("the help has each command and each option that the program reads, and no other", () => {
+  const source = readFileSync(cli, "utf8");
+  const read = [...source.matchAll(/command === "([a-z-]+)"/gu)].map(([, name]) => name!);
+  expect([...commands].sort()).toEqual([...new Set(read)].sort());
   const options = (text: string) => [...new Set([...text.matchAll(/--[a-z][a-z-]*/gu)].map(([name]) => name))].sort();
   const code = source.replace(/fail\([^\n]*/gu, "").replace(/^\s*(?:\/\/|\/?\*).*$/gmu, "");
-  expect(options(usage())).toEqual(options(code));
+  expect(options(commands.map((command) => informationOf([command, "--help"])).join("\n"))).toEqual(options(code));
 });
 
-test("each command line of the README is a call that the program takes", () => {
-  const readme = readFileSync(resolve(import.meta.dir, "../README.md"), "utf8");
+test.each(["README.md", "docs/package.md"])("each command line of %s is a call that the program takes", (path) => {
+  const text = readFileSync(resolve(import.meta.dir, "..", path), "utf8");
   // In a sentence, a call ends at its backtick and can go on in the next line.
-  const calls = readme.matchAll(/`(?:bun run validate|bun src\/cli\.ts) ([^`]+)`|^(?:bun run validate|bun src\/cli\.ts) (.+)$/gmu);
+  const calls = text.matchAll(/`(?:typedmark|bun src\/cli\.ts) ([^`]+)`|^(?:typedmark|bun src\/cli\.ts) (.+)$/gmu);
   const lines = [...calls].map(([, inText, inBlock]) => (inText ?? inBlock)!.trim()).filter((line) => !/\[|\.\.\./u.test(line));
-  expect(lines.length).toBeGreaterThan(12);
-  for (const line of lines) expect([line, parseCall(line.split(/\s+/u)) === undefined]).toEqual([line, false]);
+  expect(lines.length).toBeGreaterThan(path === "README.md" ? 12 : 0);
+  for (const line of lines) {
+    const given = (line.match(/"[^"]*"|\S+/gu) ?? []).map((part) => part.replaceAll('"', ""));
+    expect([line, informationOf(given) !== undefined || parseCall(given).command === given[0]]).toEqual([line, true]);
+  }
 });
 
 test("the program ends with 2 and one line, and writes nothing", () => {
   const { exitCode, stdout, stderr } = Bun.spawnSync(["bun", cli, "edit", ".", "A.md", ...S, "--onlynote", "--write"]);
   expect([exitCode, stdout.toString(), stderr.toString()]).toEqual([2, "", "edit has no option --onlynote. Did you mean --only-note?\n"]);
-  expect(Bun.spawnSync(["bun", cli]).stderr.toString()).toBe(`${usage()}\n`);
+  const empty = Bun.spawnSync(["bun", cli]);
+  expect([empty.exitCode, empty.stdout.toString(), empty.stderr.toString()]).toEqual([2, "", `${refusal()}\n`]);
+});
+
+test("help and the version go to standard output, and end with 0", () => {
+  for (const args of [["--version"], ["--help"], ["update", "--help"]]) {
+    const { exitCode, stdout, stderr } = Bun.spawnSync(["bun", cli, ...args]);
+    expect([exitCode, stdout.toString(), stderr.toString()]).toEqual([0, `${informationOf(args)}\n`, ""]);
+  }
 });

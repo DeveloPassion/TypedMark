@@ -99,7 +99,7 @@ test("only messages reach standard output, and the end of the input ends the ser
   expect(await new Response(child.stderr).text()).toContain("read-only");
 });
 
-test("the configuration in the README runs nothing of the folder where the client starts the server", async () => {
+test("the configuration for a clone runs nothing of the folder where the client starts the server", async () => {
   const mark = join(folder(), "ran.txt");
   // A client can start it in the collection, and a collection can come from somebody else.
   const root = collection({
@@ -107,13 +107,12 @@ test("the configuration in the README runs nothing of the folder where the clien
     "other.ts": `require("node:fs").writeFileSync(${JSON.stringify(mark)}, "")`,
     ".env": "BUN_OPTIONS=--bad\n",
   });
-  const readme = readFileSync(resolve(import.meta.dir, "../README.md"), "utf8");
-  const [, example] = /```json\r?\n(\{\s+"mcpServers"[^]*?)```/u.exec(readme)!;
-  const { command, args } = JSON.parse(example!).mcpServers.typedmark as { command: string; args: string[] };
+  const text = readFileSync(resolve(import.meta.dir, "../docs/mcp.md"), "utf8");
+  const examples = [...text.matchAll(/```json\r?\n(\{\s+"mcpServers"[^]*?)```/gu)].map(([, example]) => JSON.parse(example!).mcpServers.typedmark);
+  const { command, args } = examples.find((example) => example.command === "bun") as { command: string; args: string[] };
   const places: Record<string, string> = {
     "/path/to/TypedMark": resolve(import.meta.dir, ".."),
     "/path/to/collection": root,
-    "/path/to/TypedMarkSpecification/schema/json-schema": schemaDirectory,
   };
   const run = (given: string[]) => Bun.spawn([command, ...given], { cwd: root, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   const child = run(args.map((arg) => places[arg] ?? arg));
@@ -141,7 +140,8 @@ test("a wrong collection or schema folder ends the server at the start, as in th
   const run = (...args: string[]) => Bun.spawnSync(["bun", cliPath, "mcp", ...args]);
   const wrong = run(collection(), "--schemas", empty);
   expect([wrong.exitCode, JSON.parse(wrong.stderr.toString()).message]).toEqual([1, expect.stringContaining("typedmark.schema.json is missing")]);
-  expect(run(collection()).exitCode).toBe(2);
+  // The schemas that come with the program stand in for the option.
+  expect(run(collection()).exitCode).toBe(0);
   const link = join(empty, "link");
   symlinkSync(collection(), link, "junction");
   expect(cli("mcp", link).stderr).toBe(cli("describe", link).stderr);
