@@ -1,0 +1,1644 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developassion.github.io/TypedMarkSpecification/schema/defs.schema.json",
+  "title": "TypedMark shared definitions",
+  "description": "Reusable definitions for the governed TypedMark artifact schemas. These schemas validate local document shape only; cross-file and filesystem semantics are listed in schema/docs/schema-boundary.md and remain defined by the prose specification, which is authoritative.",
+  "$defs": {
+    "specification_version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?![\\s\\S])"
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "extension_id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:[.-][a-z0-9]+)*:[a-z0-9]+(?:-[a-z0-9]+)*(?![\\s\\S])"
+    },
+    "extension_requirements": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/extension_id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/semver",
+        "not": {
+          "pattern": "\\s"
+        }
+      }
+    },
+    "non_empty_string": {
+      "type": "string",
+      "minLength": 1
+    },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "tag": {
+      "type": "string",
+      "pattern": "^[\\p{L}\\p{N}_][\\p{L}\\p{N}_-]*(?:/[\\p{L}\\p{N}_][\\p{L}\\p{N}_-]*)*$"
+    },
+    "mandatory_tags": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/tag"
+      }
+    },
+    "field_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "nested_field_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9_]*$"
+    },
+    "dotted_field_path": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(?:\\.[a-z][a-zA-Z0-9_]*)*$"
+    },
+    "collection_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 214,
+      "pattern": "^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"
+    },
+    "validation_severity": {
+      "enum": [
+        "error",
+        "warn",
+        "info",
+        "off"
+      ]
+    },
+    "property_type": {
+      "enum": [
+        "text",
+        "integer",
+        "number",
+        "checkbox",
+        "date",
+        "time",
+        "datetime",
+        "link",
+        "list",
+        "tags",
+        "object",
+        "any"
+      ]
+    },
+    "format_value": {
+      "enum": [
+        "slug",
+        "note_link",
+        "uri",
+        "hh:mm",
+        "hh:mm:ss",
+        "hh:mm:ss.sss"
+      ]
+    },
+    "relative_md_path": {
+      "$comment": "Relative path resolved against <metadata_directory>/templates/: no leading slash, no backslashes, no .. segments, ends in .md. Must not restate the metadata directory or the templates/ folder (semantic check).",
+      "type": "string",
+      "minLength": 4,
+      "allOf": [
+        {
+          "pattern": "\\.md$"
+        },
+        {
+          "not": {
+            "pattern": "^/"
+          }
+        },
+        {
+          "not": {
+            "pattern": "\\\\"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          }
+        }
+      ]
+    },
+    "collection_relative_path": {
+      "$comment": "Collection-relative path: forward slashes, no absolute paths, no .. segments.",
+      "type": "string",
+      "minLength": 1,
+      "allOf": [
+        {
+          "not": {
+            "pattern": "^/"
+          }
+        },
+        {
+          "not": {
+            "pattern": "\\\\"
+          }
+        },
+        {
+          "not": {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          }
+        }
+      ]
+    },
+    "allowed_value": {
+      "type": [
+        "string",
+        "number",
+        "boolean",
+        "null"
+      ]
+    },
+    "field_definition": {
+      "$comment": "One frontmatter field definition. Semantic rules not enforced here: default_value/const_value/allowed_values conformance to the declared type, min <= max, regex dialect, and computed-expression validity. unique, relationship_kind, and computed are only valid on top-level frontmatter fields; use nested_field_definition or list_items_field_definition for nested positions.",
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/property_type"
+        },
+        "label": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "description": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "icon": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "format": {
+          "$ref": "#/$defs/format_value"
+        },
+        "validate_exists": {
+          "type": "boolean"
+        },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/slug"
+          }
+        },
+        "generated": {
+          "anyOf": [
+            {
+              "const": false
+            },
+            {
+              "enum": [
+                "now",
+                "now_on_write",
+                "uuid",
+                "ulid"
+              ]
+            },
+            {
+              "type": "object",
+              "required": [
+                "random"
+              ],
+              "properties": {
+                "random": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "required": [
+                "sequence"
+              ],
+              "properties": {
+                "sequence": {
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "integer"
+                    },
+                    "scope": {
+                      "enum": [
+                        "note_type",
+                        "collection"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "computed": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "from_date": {
+          "$comment": "A sibling date part (FDR-293); the source field and part/type pairing are semantic (FDR-294).",
+          "type": "object",
+          "required": [
+            "field",
+            "part"
+          ],
+          "properties": {
+            "field": {
+              "$ref": "#/$defs/field_name"
+            },
+            "part": {
+              "enum": [
+                "YYYY",
+                "MM",
+                "DD",
+                "Q",
+                "WW",
+                "GGGG",
+                "YYYY-MM",
+                "YYYY-MM-DD"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "unique": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "const": "collection"
+            }
+          ]
+        },
+        "deprecated": {
+          "type": "boolean"
+        },
+        "immutable": {
+          "type": "boolean"
+        },
+        "nullable": {
+          "type": "boolean"
+        },
+        "default_value": {},
+        "not_empty": {
+          "type": "boolean"
+        },
+        "not_blank": {
+          "type": "boolean"
+        },
+        "regex": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "min": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "max": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "allowed_values": {
+          "type": "array",
+          "minItems": 1,
+          "$comment": "FDR-197: compare uniqueness only after scalar shape succeeds. Keep uniqueness separate from items to avoid AJV's prototype-sensitive scalar hash optimization.",
+          "items": {
+            "$ref": "#/$defs/allowed_value"
+          },
+          "if": {
+            "items": {
+              "$ref": "#/$defs/allowed_value"
+            }
+          },
+          "then": {
+            "uniqueItems": true
+          }
+        },
+        "allowed_values_from": {
+          "$ref": "#/$defs/slug"
+        },
+        "states": {
+          "$comment": "Keys must be allowed values of the field; a semantic check (FDR-288).",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/state_annotation"
+          }
+        },
+        "const_value": {},
+        "relationship_kind": {
+          "enum": [
+            "belongs_to",
+            "related_to",
+            "contains",
+            "depends_on"
+          ]
+        },
+        "inverse": {
+          "$comment": "Pairing, existence and symmetry of the named field are semantic checks.",
+          "$ref": "#/$defs/field_name"
+        },
+        "items": {
+          "$ref": "#/$defs/list_items_field_definition"
+        },
+        "fields": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/nested_field_name"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/nested_field_definition"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$comment": "states is valid only on text fields with allowed values",
+          "if": {
+            "required": [
+              "states"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "allowed_values"
+                ]
+              },
+              {
+                "required": [
+                  "allowed_values_from"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "$comment": "type: link must declare a link format",
+          "if": {
+            "properties": {
+              "type": {
+                "const": "link"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "format"
+            ],
+            "properties": {
+              "format": {
+                "enum": [
+                  "note_link",
+                  "uri"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "type: time must declare a time format",
+          "if": {
+            "properties": {
+              "type": {
+                "const": "time"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "format"
+            ],
+            "properties": {
+              "format": {
+                "enum": [
+                  "hh:mm",
+                  "hh:mm:ss",
+                  "hh:mm:ss.sss"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "format: slug is the only format valid for type: text",
+          "if": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            },
+            "required": [
+              "type",
+              "format"
+            ]
+          },
+          "then": {
+            "properties": {
+              "format": {
+                "const": "slug"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "format is only valid for text, link, and time fields",
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "integer",
+                  "number",
+                  "checkbox",
+                  "date",
+                  "datetime",
+                  "list",
+                  "tags",
+                  "object",
+                  "any"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "format"
+              ]
+            }
+          }
+        },
+        {
+          "$comment": "type: list requires items; other types must not declare items",
+          "if": {
+            "properties": {
+              "type": {
+                "const": "list"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "items"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "items"
+              ]
+            }
+          }
+        },
+        {
+          "$comment": "type: object requires fields; other types must not declare fields",
+          "if": {
+            "properties": {
+              "type": {
+                "const": "object"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "fields"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "fields"
+              ]
+            }
+          }
+        },
+        {
+          "$comment": "not_empty applies only to object fields; other types use min.",
+          "if": {
+            "required": [
+              "not_empty"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "object"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "not_blank is valid only for text and link",
+          "if": {
+            "required": [
+              "not_blank"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "text",
+                  "link"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "regex is valid only for text and link",
+          "if": {
+            "required": [
+              "regex"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "text",
+                  "link"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "min is not valid for checkbox, object, any",
+          "if": {
+            "required": [
+              "min"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "text",
+                  "link",
+                  "integer",
+                  "number",
+                  "date",
+                  "time",
+                  "datetime",
+                  "list",
+                  "tags"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "max is not valid for checkbox, object, any",
+          "if": {
+            "required": [
+              "max"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "text",
+                  "link",
+                  "integer",
+                  "number",
+                  "date",
+                  "time",
+                  "datetime",
+                  "list",
+                  "tags"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "allowed_values must not be used with tags, object, any",
+          "if": {
+            "required": [
+              "allowed_values"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "text",
+                  "integer",
+                  "number",
+                  "checkbox",
+                  "date",
+                  "time",
+                  "datetime",
+                  "link",
+                  "list"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "unique: true and unique: collection are valid only for scalar field types",
+          "if": {
+            "properties": {
+              "unique": {
+                "enum": [
+                  true,
+                  "collection"
+                ]
+              }
+            },
+            "required": [
+              "unique"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "text",
+                  "integer",
+                  "number",
+                  "checkbox",
+                  "date",
+                  "time",
+                  "datetime",
+                  "link"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "inverse is valid only on relationship-bearing fields",
+          "if": {
+            "required": [
+              "inverse"
+            ]
+          },
+          "then": {
+            "required": [
+              "relationship_kind"
+            ]
+          }
+        },
+        {
+          "$comment": "a field with relationship_kind must be a note_link link or a list of note_link links",
+          "if": {
+            "required": [
+              "relationship_kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "link",
+                  "list"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "validate_exists is valid only for note_link fields",
+          "if": {
+            "required": [
+              "validate_exists"
+            ]
+          },
+          "then": {
+            "required": [
+              "format"
+            ],
+            "properties": {
+              "format": {
+                "const": "note_link"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "targets is valid only for note_link fields; identifier resolution to note types is a semantic check",
+          "if": {
+            "required": [
+              "targets"
+            ]
+          },
+          "then": {
+            "required": [
+              "format"
+            ],
+            "properties": {
+              "format": {
+                "const": "note_link"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "allowed_values and allowed_values_from are mutually exclusive",
+          "not": {
+            "required": [
+              "allowed_values",
+              "allowed_values_from"
+            ]
+          }
+        },
+        {
+          "$comment": "allowed_values_from is valid for the allowed_values types plus tags",
+          "if": {
+            "required": [
+              "allowed_values_from"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "text",
+                  "integer",
+                  "number",
+                  "checkbox",
+                  "date",
+                  "time",
+                  "datetime",
+                  "link",
+                  "list",
+                  "tags"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "now and now_on_write are valid only for temporal fields",
+          "if": {
+            "properties": {
+              "generated": {
+                "enum": [
+                  "now",
+                  "now_on_write"
+                ]
+              }
+            },
+            "required": [
+              "generated"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "date",
+                  "time",
+                  "datetime"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "$comment": "uuid and ulid are valid only for text fields",
+          "if": {
+            "properties": {
+              "generated": {
+                "enum": [
+                  "uuid",
+                  "ulid"
+                ]
+              }
+            },
+            "required": [
+              "generated"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "random is valid only for text fields",
+          "if": {
+            "properties": {
+              "generated": {
+                "type": "object",
+                "required": [
+                  "random"
+                ]
+              }
+            },
+            "required": [
+              "generated"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "sequence is valid only for integer fields",
+          "if": {
+            "properties": {
+              "generated": {
+                "type": "object",
+                "required": [
+                  "sequence"
+                ]
+              }
+            },
+            "required": [
+              "generated"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "integer"
+              }
+            }
+          }
+        },
+        {
+          "$comment": "from_date is valid only for integer and text fields and excludes derivation, generation and defaulting mechanisms",
+          "if": {
+            "required": [
+              "from_date"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "integer",
+                  "text"
+                ]
+              },
+              "immutable": {
+                "const": false
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "computed"
+                  ]
+                },
+                {
+                  "required": [
+                    "generated"
+                  ]
+                },
+                {
+                  "required": [
+                    "default_value"
+                  ]
+                },
+                {
+                  "required": [
+                    "const_value"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "$comment": "computed is valid only for top-level text fields and excludes generation/defaulting mechanisms",
+          "if": {
+            "required": [
+              "computed"
+            ]
+          },
+          "then": {
+            "properties": {
+              "type": {
+                "const": "text"
+              },
+              "immutable": {
+                "const": false
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "generated"
+                  ]
+                },
+                {
+                  "required": [
+                    "default_value"
+                  ]
+                },
+                {
+                  "required": [
+                    "const_value"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "$comment": "a generation strategy excludes default_value, const_value",
+          "if": {
+            "properties": {
+              "generated": {
+                "not": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "required": [
+              "generated"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "default_value"
+                  ]
+                },
+                {
+                  "required": [
+                    "const_value"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "$comment": "now_on_write must not be combined with immutable: true",
+          "if": {
+            "properties": {
+              "generated": {
+                "const": "now_on_write"
+              }
+            },
+            "required": [
+              "generated"
+            ]
+          },
+          "then": {
+            "properties": {
+              "immutable": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "nested_field_definition": {
+      "$comment": "Field definition in a nested position (inside object.fields): unique, relationship_kind, and computed are top-level-only.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/field_definition"
+        }
+      ],
+      "properties": {
+        "unique": false,
+        "relationship_kind": false,
+        "computed": false
+      }
+    },
+    "list_items_field_definition": {
+      "$comment": "Anonymous list items cannot generate, default, or declare nullable/immutable values.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/field_definition"
+        }
+      ],
+      "properties": {
+        "unique": false,
+        "relationship_kind": false,
+        "computed": false,
+        "default_value": false,
+        "nullable": false,
+        "immutable": false,
+        "generated": {
+          "const": false
+        }
+      }
+    },
+    "frontmatter_block": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/field_name"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/field_definition"
+      }
+    },
+    "id_field_contract": {
+      "$comment": "Core id declarations preserve text/slug and non-null values.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/field_definition"
+        }
+      ],
+      "required": [
+        "type",
+        "format"
+      ],
+      "properties": {
+        "type": {
+          "const": "text"
+        },
+        "format": {
+          "const": "slug"
+        },
+        "nullable": {
+          "const": false
+        }
+      }
+    },
+    "state_flag_field_contract": {
+      "$comment": "Core state flags preserve checkbox type and the false absence default.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/field_definition"
+        }
+      ],
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "checkbox"
+        },
+        "default_value": {
+          "const": false
+        },
+        "nullable": {
+          "const": false
+        }
+      }
+    },
+    "relationship_target": {
+      "$comment": "min <= max is a semantic check.",
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "relationship_kind_block": {
+      "type": "object",
+      "required": [
+        "allowed_note_types"
+      ],
+      "properties": {
+        "allowed_note_types": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/slug"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/relationship_target"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "relationships_block": {
+      "$comment": "Target note-type resolution, belongs_to/related_to disjointness and depends_on acyclicity are semantic checks.",
+      "type": "object",
+      "required": [
+        "belongs_to",
+        "related_to"
+      ],
+      "properties": {
+        "belongs_to": {
+          "$ref": "#/$defs/relationship_kind_block"
+        },
+        "related_to": {
+          "$ref": "#/$defs/relationship_kind_block"
+        },
+        "contains": {
+          "$ref": "#/$defs/relationship_kind_block"
+        },
+        "depends_on": {
+          "$ref": "#/$defs/relationship_kind_block"
+        }
+      },
+      "additionalProperties": false
+    },
+    "state_annotation": {
+      "type": "object",
+      "properties": {
+        "done": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "enum": [
+            "success",
+            "failure"
+          ]
+        },
+        "role": {
+          "enum": [
+            "backlog",
+            "scheduled",
+            "active",
+            "waiting"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "$comment": "outcome only for done states (FDR-290)",
+          "if": {
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "required": [
+              "done"
+            ],
+            "properties": {
+              "done": {
+                "const": true
+              }
+            }
+          }
+        },
+        {
+          "$comment": "role only for states that are not done (FDR-290)",
+          "if": {
+            "required": [
+              "done"
+            ],
+            "properties": {
+              "done": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "role"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "heading_entry": {
+      "$comment": "Text uniqueness across string and mapping forms is a semantic check (RHT-285).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "properties": {
+            "text": {
+              "$ref": "#/$defs/non_empty_string"
+            },
+            "description": {
+              "$ref": "#/$defs/non_empty_string"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "headings_block": {
+      "$comment": "All keys are individually optional because partial blocks participate in the merge stack with replace semantics.",
+      "type": "object",
+      "properties": {
+        "required_h2": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/heading_entry"
+          },
+          "uniqueItems": true
+        },
+        "optional_h2": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/heading_entry"
+          },
+          "uniqueItems": true
+        },
+        "capture_h2": {
+          "$comment": "Must equal a declared required or optional entry text; a semantic check.",
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "allow_other_h2": {
+          "type": "boolean"
+        },
+        "require_order": {
+          "type": "boolean"
+        },
+        "require_h1_title": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "storage_name_pattern": {
+      "$comment": "Note-name template string: no slashes or backslashes, no .md extension. Placeholder resolution against effective frontmatter fields is a semantic check.",
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^/\\\\]+$",
+      "not": {
+        "pattern": "\\.md$"
+      }
+    },
+    "storage_folder_pattern": {
+      "$comment": "Folder template string: may be empty (collection root), forward slashes only, no leading or trailing slash, no . or .. path segments.",
+      "type": "string",
+      "pattern": "^$|^[^/\\\\](?:[^\\\\]*[^/\\\\])?$",
+      "not": {
+        "pattern": "(^|/)\\.\\.?(/|$)"
+      }
+    },
+    "note_name_affix": {
+      "type": "object",
+      "required": [
+        "pattern"
+      ],
+      "properties": {
+        "pattern": {
+          "$ref": "#/$defs/storage_name_pattern"
+        },
+        "optional": {
+          "$comment": "A decorative affix a conforming name may omit (NTS-188).",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "note_folder": {
+      "$comment": "The note sits in a folder named after its name part (NTS-198); optional also accepts it directly in the resolved folder (NTS-199).",
+      "enum": [
+        "required",
+        "optional"
+      ]
+    },
+    "archive_block": {
+      "type": "object",
+      "required": [
+        "folder_pattern"
+      ],
+      "not": {
+        "$comment": "A free name (no note_name_pattern) is the only context for note_name_regex.",
+        "required": [
+          "note_name_pattern",
+          "note_name_regex"
+        ]
+      },
+      "properties": {
+        "folder_pattern": {
+          "$ref": "#/$defs/storage_folder_pattern"
+        },
+        "note_name_pattern": {
+          "$ref": "#/$defs/storage_name_pattern"
+        },
+        "note_name_regex": {
+          "$comment": "ECMA-262 pattern fully matched against the free name; regex validity is a semantic check (FND-31).",
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "note_name_prefix": {
+          "$ref": "#/$defs/note_name_affix"
+        },
+        "note_name_suffix": {
+          "$ref": "#/$defs/note_name_affix"
+        },
+        "note_folder": {
+          "$ref": "#/$defs/note_folder"
+        }
+      },
+      "additionalProperties": false
+    },
+    "storage_block": {
+      "type": "object",
+      "required": [
+        "folder_pattern"
+      ],
+      "not": {
+        "$comment": "A free name (no note_name_pattern) is the only context for note_name_regex.",
+        "required": [
+          "note_name_pattern",
+          "note_name_regex"
+        ]
+      },
+      "properties": {
+        "folder_pattern": {
+          "$ref": "#/$defs/storage_folder_pattern"
+        },
+        "note_name_pattern": {
+          "$ref": "#/$defs/storage_name_pattern"
+        },
+        "note_name_regex": {
+          "$comment": "ECMA-262 pattern fully matched against the free name; regex validity is a semantic check (FND-31).",
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "note_name_prefix": {
+          "$ref": "#/$defs/note_name_affix"
+        },
+        "note_name_suffix": {
+          "$ref": "#/$defs/note_name_affix"
+        },
+        "note_folder": {
+          "$ref": "#/$defs/note_folder"
+        },
+        "archive": {
+          "$ref": "#/$defs/archive_block"
+        }
+      },
+      "additionalProperties": false
+    },
+    "template_block": {
+      "type": "object",
+      "required": [
+        "file"
+      ],
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/relative_md_path"
+        }
+      },
+      "additionalProperties": false
+    },
+    "guidance_block": {
+      "$comment": "Closed shape; undeclared keys are evaluated under unknown_field.",
+      "type": "object",
+      "properties": {
+        "when_to_use": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "when_not_to_use": {
+          "$ref": "#/$defs/non_empty_string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "aliases_field_contract": {
+      "$comment": "Core-defined aliases field: a list of text items. Alias string constraints (forbidden wikilink metacharacters) are value semantics on managed notes.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/field_definition"
+        }
+      ],
+      "required": [
+        "type",
+        "items"
+      ],
+      "properties": {
+        "type": {
+          "const": "list"
+        },
+        "items": {
+          "properties": {
+            "type": {
+              "const": "text"
+            }
+          }
+        },
+        "nullable": {
+          "const": false
+        }
+      }
+    },
+    "frontmatter_predicate": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "equals": {},
+        "regex": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "contains_any": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/non_empty_string"
+          }
+        },
+        "contains_all": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/non_empty_string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "frontmatter_predicate_block": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/frontmatter_predicate"
+      }
+    },
+    "when_block": {
+      "$comment": "The when block of a kind: fixed note-type mapping (CM-94 to CM-113), reused by archive_markers (ARC-2).",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "path": {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "equals": {
+              "$ref": "#/$defs/non_empty_string"
+            },
+            "under": {
+              "type": "string",
+              "minLength": 2,
+              "pattern": "/$"
+            },
+            "regex": {
+              "$ref": "#/$defs/non_empty_string"
+            }
+          },
+          "additionalProperties": false
+        },
+        "frontmatter": {
+          "$ref": "#/$defs/frontmatter_predicate_block"
+        }
+      },
+      "additionalProperties": false
+    },
+    "condition_rule": {
+      "$comment": "Field-name resolution against the effective frontmatter is a semantic check.",
+      "type": "object",
+      "required": [
+        "when",
+        "then"
+      ],
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/non_empty_string"
+        },
+        "when": {
+          "$ref": "#/$defs/frontmatter_predicate_block"
+        },
+        "then": {
+          "type": "object",
+          "minProperties": 1,
+          "properties": {
+            "require": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/field_name"
+              }
+            },
+            "require_null": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "$ref": "#/$defs/field_name"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "core_frontmatter_contract": {
+      "type": "object",
+      "properties": {
+        "note_type": false,
+        "template_regions": false,
+        "id": {
+          "$ref": "#/$defs/id_field_contract"
+        },
+        "deleted": {
+          "$ref": "#/$defs/state_flag_field_contract"
+        },
+        "archived": {
+          "$ref": "#/$defs/state_flag_field_contract"
+        },
+        "aliases": {
+          "$ref": "#/$defs/aliases_field_contract"
+        },
+        "tags": {
+          "properties": {
+            "type": {
+              "const": "tags"
+            },
+            "nullable": {
+              "const": false
+            }
+          }
+        },
+        "title": {
+          "properties": {
+            "type": {
+              "const": "text"
+            }
+          }
+        },
+        "description": {
+          "properties": {
+            "type": {
+              "const": "text"
+            }
+          }
+        },
+        "created_at": {
+          "properties": {
+            "type": {
+              "const": "datetime"
+            },
+            "generated": {
+              "const": "now"
+            },
+            "default_value": false,
+            "const_value": false,
+            "computed": false
+          }
+        },
+        "updated_at": {
+          "properties": {
+            "type": {
+              "const": "datetime"
+            },
+            "generated": {
+              "const": "now_on_write"
+            },
+            "default_value": false,
+            "const_value": false,
+            "computed": false,
+            "immutable": {
+              "const": false
+            }
+          }
+        }
+      }
+    }
+  }
+}

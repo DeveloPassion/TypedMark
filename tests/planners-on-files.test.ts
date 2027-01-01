@@ -278,7 +278,7 @@ test("no planner starts beside another write", () => {
 
 test("a retype writes nothing, and makes no copy", () => {
   const root = collection();
-  const spies = (["mkdtempSync", "mkdirSync", "cpSync", "copyFileSync", "writeFileSync", "renameSync", "rmSync"] as const).map((name) => spyOn(fs, name));
+  const spies = (["mkdtempSync", "mkdirSync", "cpSync", "copyFileSync", "writeFileSync", "renameSync", "unlinkSync"] as const).map((name) => spyOn(fs, name));
   try {
     const plan = onDisk.planRetype(readingOf(root, schemaDirectory, { registry }), "Projects/P/P.md", "task", {
       runtime,

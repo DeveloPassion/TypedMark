@@ -1,4 +1,4 @@
-import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { sameBytes } from "./bytes";
 import { diskFiles } from "./disk-files";
@@ -92,7 +92,7 @@ export function vaultOnDisk(root: string): VaultFiles {
         renameSync(at(from), at(to));
         return true;
       }),
-    remove: async (path) => retry(() => rmSync(at(path))),
+    remove: async (path) => retry(() => unlinkSync(at(path))),
     removeFolder: async (path) => rmdirSync(at(path)),
     makeFolder: async (path) => void mkdirSync(at(path), { recursive: true }),
   };

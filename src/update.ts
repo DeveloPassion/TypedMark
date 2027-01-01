@@ -4,7 +4,7 @@ import { diskFiles } from "./disk-files";
 import { readCollectionModel, readingOf } from "./folder";
 import { applyEdit } from "./folder-writes";
 import { exactData } from "./exact-reading";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { InputError, messageOf } from "./errors";
@@ -38,6 +38,7 @@ import { digest, interruption, writeFiles } from "./journal";
 import { filedInMetadata, typesFiledIn } from "./metadata-directory";
 import { linkedNotePath, redirectedLinks } from "./note-links";
 import { adviceFor, type RedirectedLink, redirected } from "./redirected-links";
+import { removeFile } from "./removal";
 import { formatPaths, namesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
 import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, without, type State, type StateFile } from "./recompose";
@@ -955,7 +956,7 @@ function installArtifacts(
     writeFileSync(join(stage, path), content);
   };
   // Removals come first: a name that only changes case is one file on Windows.
-  for (const path of removals) rmSync(join(stage, path), { force: true });
+  for (const path of removals) removeFile(join(stage, path));
   for (const [path, content] of writes) write(path, content);
 
   changes.composition = {

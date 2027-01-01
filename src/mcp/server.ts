@@ -18,7 +18,7 @@ export interface Streams {
   log: (text: string) => void;
 }
 const standard = (): Streams => ({
-  input: Bun.stdin.stream(),
+  input: process.stdin,
   // A client that is gone reads nothing any more. Its end of standard input ends the server.
   write: (text) => new Promise((resolve) => process.stdout.write(text, () => resolve())),
   log: (text) => console.error(text),

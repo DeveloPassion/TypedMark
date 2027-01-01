@@ -13,6 +13,9 @@ import type { CodeError, Limits } from "./sandbox";
 /** Nothing but messages may reach standard output. */
 console.log = console.error;
 
+/** `sandbox.ts` starts this process with `--expose-gc`, which Node and Bun both have. */
+const { gc: collectGarbage } = globalThis as { gc?: () => void };
+
 const splitter = new LineSplitter(Number.POSITIVE_INFINITY);
 const lines: string[] = [];
 const chunk = Buffer.alloc(65_536);
@@ -286,5 +289,5 @@ for (let line = nextLine(); line !== undefined; line = nextLine()) {
     send("fail", JSON.stringify({ message: stack ? "The code needs more stack than the sandbox has" : `The sandbox failed: ${error}`, name: "SandboxError" }));
   }
   // The server has its answer already. The memory of a WebAssembly module goes away only with it.
-  Bun.gc(true);
+  collectGarbage?.();
 }

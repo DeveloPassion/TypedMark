@@ -298,7 +298,7 @@ describe("the writer of a folder", () => {
   /** Run while the calls that change the disk fail from call `at` on, as when the process stops, or only that call. */
   function failing(at: number, how: "once" | "stop", action: () => void): { calls: number; failed: boolean } {
     let calls = 0;
-    const spies = (["writeFileSync", "renameSync", "mkdirSync", "rmSync", "rmdirSync", "chmodSync"] as const).map((name) => {
+    const spies = (["writeFileSync", "renameSync", "mkdirSync", "unlinkSync", "rmdirSync", "chmodSync"] as const).map((name) => {
       const real = fs[name] as (...args: unknown[]) => unknown;
       return spyOn(fs, name).mockImplementation(((...args: unknown[]) => {
         const call = calls++;

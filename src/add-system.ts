@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { type NamesOnDisk, obstacles, sharedPaths } from "./names";
 import { diskFiles } from "./disk-files";
@@ -33,6 +33,7 @@ import { admittedBy, extractBodyLinks, resolveNoteLink, type FieldLink, storedLi
 import { formatPaths, namesOnDisk, occupied } from "./names-on-disk";
 import { collectionState } from "./collection-state";
 import { adviceFor, redirected } from "./redirected-links";
+import { removeFile } from "./removal";
 import { readStableCollection } from "./snapshot";
 import { serializeMarkdown } from "./frontmatter";
 import { filedInMetadata, typesFiledIn } from "./metadata-directory";
@@ -210,7 +211,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
         mkdirSync(dirname(target), { recursive: true });
         writeFileSync(target, content);
       };
-      for (const path of removed) rmSync(join(stage, names.disk(path)), { force: true });
+      for (const path of removed) removeFile(join(stage, names.disk(path)));
       for (const { path, content } of entries.values()) if (!original.get(path)?.equals(content)) write(path, content);
       editing(CONFIG, unresolved, () =>
         write(CONFIG, editFrontmatter(original.get(CONFIG)!.toString("utf8"), changes, [...Object.keys(system.config), "composition"])),

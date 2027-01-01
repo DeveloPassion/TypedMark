@@ -1,4 +1,4 @@
-import type { ErrorObject } from "ajv/dist/2020";
+import type { ErrorObject } from "ajv/dist/2020.js";
 import { isMapping, oneLine } from "./field-values";
 
 const NOTE_PATH = "must be the path of a note from the root of the collection, such as Projects/Launch.md";

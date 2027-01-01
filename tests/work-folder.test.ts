@@ -54,7 +54,7 @@ test("a folder that another program holds does not look like a running write", (
     spyOn(fs, "renameSync").mockImplementation(() => {
       throw held();
     }),
-    spyOn(fs, "rmSync").mockImplementation(() => {
+    spyOn(fs, "unlinkSync").mockImplementation(() => {
       throw held();
     }),
   ];

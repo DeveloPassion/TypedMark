@@ -65,7 +65,7 @@ const CLEAN = { kept: [], missing: [], lost: [] };
 /** Run `action` while the calls that change the disk fail: only call `at`, or each call from there, as when the process stops. */
 function failing(at: number, how: "once" | "stop", action: () => void): { calls: number; failed: boolean } {
   let calls = 0;
-  const names = ["writeFileSync", "renameSync", "mkdirSync", "rmSync", "rmdirSync", "chmodSync"] as const;
+  const names = ["writeFileSync", "renameSync", "mkdirSync", "unlinkSync", "rmdirSync", "chmodSync"] as const;
   const spies = names.map((name) => {
     const real = fs[name] as (...args: unknown[]) => unknown;
     return spyOn(fs, name).mockImplementation(((...args: unknown[]) => {

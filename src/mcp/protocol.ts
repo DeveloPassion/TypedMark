@@ -1,5 +1,5 @@
-import packageJson from "../../package.json";
 import { isMapping } from "../field-values";
+import { VERSION } from "../program";
 
 /*
  * The Model Context Protocol over JSON-RPC 2.0, for a server that has only tools. A message goes in,
@@ -20,7 +20,7 @@ const STATELESS = ["2026-07-28"];
 const WITH_SESSION = ["2025-11-25", "2025-06-18", "2024-11-05"];
 export const PROTOCOL_VERSIONS = [...STATELESS, ...WITH_SESSION];
 const META = "io.modelcontextprotocol";
-const SERVER = { name: "typedmark", title: "TypedMark", version: packageJson.version };
+const SERVER = { name: "typedmark", title: "TypedMark", version: VERSION };
 
 const PARSE_ERROR = -32700;
 const INVALID_REQUEST = -32600;

@@ -9,7 +9,6 @@ import {
   readFileSync,
   renameSync,
   rmdirSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -20,6 +19,7 @@ import { InputError, reasonOf } from "./errors";
 import { diskFiles } from "./disk-files";
 import { beforeRecasing, folderObstacle, isSameName, listedName, obstacles, type Recased } from "./names";
 import { occupied } from "./names-on-disk";
+import { removeFile } from "./removal";
 import { interruption, lock, release, retry, takeOver } from "./work-folder";
 
 export { interruption, WORK };
@@ -257,7 +257,7 @@ function restore(collectionRoot: string, foreign = false): Recovery {
     const moved = (journal.moved ?? []).map((move, index) => ({ ...move, waiting: join(work, `${index}.moved`) }));
     if (existsSync(join(work, PLACING))) {
       for (const { to, waiting } of moved) if (!occupied(waiting) && occupied(at(to))) attempt(to, () => renameSync(at(to), waiting));
-      if (!problems.length) attempt(WORK, () => rmSync(join(work, PLACING)));
+      if (!problems.length) attempt(WORK, () => removeFile(join(work, PLACING)));
     }
     // A new file goes first: when only its case differs from an old name, the old name is free then.
     for (const { path, after, kind, placed, waiting } of entries)
@@ -360,7 +360,7 @@ function flush(path: string): void {
 }
 
 /** Without its journal the work folder restores nothing, so removing the journal commits the result. */
-const commit = (work: string) => retry(() => rmSync(join(work, "journal.json"), { force: true }));
+const commit = (work: string) => retry(() => removeFile(join(work, "journal.json")));
 
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 

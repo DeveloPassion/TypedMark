@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developassion.github.io/TypedMarkSpecification/schema/template-region.schema.json",
+  "title": "TypedMark template-region marker descriptor",
+  "description": "Portable JSON descriptor carried by a typedmark:template-region start marker. Authoritative semantics: template-tracking.md (Template Drift Tracking).",
+  "type": "object",
+  "required": [
+    "id"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "defs.schema.json#/$defs/slug"
+    }
+  },
+  "additionalProperties": false
+}

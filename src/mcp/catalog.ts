@@ -1,7 +1,6 @@
 import { viewInFolder } from "../folder-view";
 import { withColumnsAsText } from "../exact-integers";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { getCapabilities } from "../adapter";
 import { findingsOfEdit } from "../added-findings";
 import type { PlannedWrite } from "../change";
@@ -21,6 +20,7 @@ import { planItemStatus } from "../item-status";
 import { type Move, planMove } from "../moves";
 import { planRefresh } from "../plan-refresh";
 import { viewAnswer } from "../present";
+import { recoveryCommand } from "../program";
 import { QueryError, readQuery } from "../query";
 import { evaluateQuery } from "../query-engine";
 import { checkedCollection, describeCollection, noteFindings, readNote, summarizeFindings } from "../read";
@@ -140,10 +140,8 @@ export class Session {
     const { collectionRoot } = this.collection;
     const reason = interruption(collectionRoot);
     if (!reason) return;
-    // Bun reads settings from the folder where it starts, and that one can be the collection.
-    const command = `bun --cwd ${JSON.stringify(slash(join(import.meta.dir, "../..")))} src/cli.ts update ${JSON.stringify(slash(collectionRoot))} --recover`;
     const cure = reason.includes("--recover") ? "Ask the person who runs this server to do that" : "Read again later";
-    this.notice = `The collection can be a mix of old and new files, so do not trust this answer. ${reason.replace("update <collection> --recover", () => command)}. ${cure}`;
+    this.notice = `The collection can be a mix of old and new files, so do not trust this answer. ${reason.replace("update <collection> --recover", () => recoveryCommand(collectionRoot))}. ${cure}`;
   }
 
   /** The answer of a planner, with an id for `apply` when the plan can be written. */

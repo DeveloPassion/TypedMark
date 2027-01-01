@@ -1,5 +1,5 @@
 import { digitsOfInteger } from "./exact-reading";
-import Ajv2020, { type ErrorObject, type SchemaObject, type ValidateFunction } from "ajv/dist/2020";
+import Ajv2020, { type ErrorObject, type SchemaObject, type ValidateFunction } from "ajv/dist/2020.js";
 import { InputError } from "./errors";
 import { isMapping } from "./field-values";
 import { withChoices } from "./schema-choices";

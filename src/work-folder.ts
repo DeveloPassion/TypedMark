@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { DONE, elsewhere, INTERRUPTED, isWork, MOVED_ON, STEP_FILE, WORK, WRITER } from "./paths";
 import { InputError, messageOf } from "./errors";
+import { removeAll, removeFile } from "./removal";
 
 /** Longer than any process needs to write its name. */
 const OLD = 10 * 60_000;
@@ -149,12 +150,12 @@ export function takeOver(collectionRoot: string): void {
   }
   try {
     // It was about the owner before, and with it another recovery could start beside this one.
-    rmSync(join(work, DONE), { force: true });
+    removeFile(join(work, DONE));
     writeFileSync(writer, identity(), { flag: "wx" });
   } catch (error) {
     throw late(error);
   }
-  rmSync(taken, { force: true });
+  removeFile(taken);
 }
 
 /** Give the lock back, in one step too. The result is complete here, so nothing that fails is a failure of the write. */
@@ -201,9 +202,9 @@ function remove(folder: string): void {
     const names = readdirSync(folder).sort((left, right) => Number(left === WRITER) - Number(right === WRITER));
     for (const name of names) {
       chmodSync(join(folder, name), 0o600);
-      retry(() => rmSync(join(folder, name), { recursive: true, force: true }));
+      retry(() => removeAll(join(folder, name)));
     }
-    retry(() => rmSync(folder, { recursive: true, force: true }));
+    retry(() => removeAll(folder));
   } catch {
     // Another program holds a file in it.
   }

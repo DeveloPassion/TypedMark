@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { byName, type FolderState, MemoryFiles } from "./collection-files";
@@ -7,6 +7,7 @@ import { InputError } from "./errors";
 import { diskFiles } from "./disk-files";
 import { CONFIGURATION, ignoresCase, isCollection } from "./names";
 import { isWork } from "./paths";
+import { removeAll } from "./removal";
 import { scopeOf } from "./scope";
 
 export class SnapshotChangedError extends InputError {}
@@ -65,7 +66,7 @@ export function readStableCollection<T>(root: string, read: (snapshotRoot: strin
     if (fingerprint(capture(root, options)) !== before) throw new SnapshotChangedError("The collection changed while its snapshot was being read");
     return result;
   } finally {
-    rmSync(snapshotRoot, { recursive: true, force: true });
+    removeAll(snapshotRoot);
   }
 }
 

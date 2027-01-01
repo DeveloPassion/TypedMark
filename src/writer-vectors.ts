@@ -1,5 +1,6 @@
 import { isUtf8 } from "node:buffer";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { cp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { planAddition } from "./add-system";
@@ -14,6 +15,7 @@ import { applyCreate, applyEdit } from "./folder-writes";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
 import { planItemStatus } from "./item-status";
 import { NoteCache } from "./note-cache";
+import { removeAll } from "./removal";
 import type { SchemaRegistry } from "./schema-registry";
 import { applyUpdate, planUpdate } from "./update";
 import { readJson } from "./utf8";
@@ -57,19 +59,19 @@ export async function runWriteCases(vectorDirectory: string, schemaDirectory: st
     try {
       results.push(await runCase(entry, vectorDirectory, join(temporary, "collection"), schemaDirectory, registry));
     } finally {
-      rmSync(temporary, { recursive: true, force: true });
+      removeAll(temporary);
     }
   }
   return results;
 }
 
 async function runCase(entry: WriteCase, vectorDirectory: string, root: string, schemaDirectory: string, registry: SchemaRegistry): Promise<WriteCaseResult> {
-  cpSync(join(vectorDirectory, "collection"), root, { recursive: true });
+  await cp(join(vectorDirectory, "collection"), root, { recursive: true });
   const { operation } = entry;
   // What a view or a person had before the other change.
   const read = operation.kind === "set_item" ? digest(readFileSync(join(root, operation.path))) : "";
   for (const [path, text] of Object.entries(entry.changed_after_read ?? {})) {
-    if (text === null) rmSync(join(root, path));
+    if (text === null) unlinkSync(join(root, path));
     else put(root, path, text);
   }
   const before = tree(root);

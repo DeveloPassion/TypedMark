@@ -125,7 +125,7 @@ test("a defect during a recovery lets the rest of it run, and stays a defect", (
   // The write stops at its last step, and then the first file that goes back fails too.
   let back = false;
   const spies = [
-    spyOn(fs, "rmSync").mockImplementationOnce(() => {
+    spyOn(fs, "unlinkSync").mockImplementationOnce(() => {
       throw Object.assign(new Error("EIO: i/o error"), { code: "EIO", syscall: "rm" });
     }),
     spyOn(fs, "renameSync").mockImplementation((from, to) => {

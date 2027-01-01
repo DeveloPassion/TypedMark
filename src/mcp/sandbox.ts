@@ -1,4 +1,6 @@
-import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { dirname } from "node:path";
+import { SANDBOX } from "../program";
 import { LineSplitter, TOO_LONG } from "./lines";
 
 /*
@@ -79,16 +81,21 @@ class SandboxProcess {
   readonly #lines: string[] = [];
   #ended = false;
   #wake = () => {};
-  readonly #child = Bun.spawn([process.execPath, join(import.meta.dir, "sandbox-process.ts")], {
+  readonly #child = spawn(process.execPath, ["--expose-gc", SANDBOX], {
     // Bun reads settings from the folder where it starts, and that one can belong to anybody.
-    cwd: import.meta.dir,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "inherit",
+    cwd: dirname(SANDBOX),
+    stdio: ["pipe", "pipe", "inherit"],
     windowsHide: true,
+  });
+  readonly #exited = new Promise<void>((resolve) => {
+    this.#child.once("exit", () => resolve());
+    // It did not start. Then there is no exit.
+    this.#child.once("error", () => resolve());
   });
 
   constructor() {
+    // A process that ended takes nothing any more. `next` says so, and nothing else has to.
+    this.#child.stdin.on("error", () => {});
     void this.#read();
   }
   async #read(): Promise<void> {
@@ -99,21 +106,16 @@ class SandboxProcess {
           if (line !== TOO_LONG) this.#lines.push(Buffer.from(line).toString("utf8"));
           this.#wake();
         }
+    } catch {
+      // A pipe that breaks is the end of the process too.
     } finally {
       this.#ended = true;
       this.#wake();
     }
   }
 
-  /** A process that ended takes nothing any more. `next` says so, and nothing else has to. */
   send(line: string): void {
-    const ignore = () => {};
-    try {
-      Promise.resolve(this.#child.stdin.write(`${line}\n`)).catch(ignore);
-      Promise.resolve(this.#child.stdin.flush()).catch(ignore);
-    } catch {
-      // The same, for a pipe that is closed already.
-    }
+    this.#child.stdin.write(`${line}\n`);
   }
 
   /** The next message, or why there is none. */
@@ -144,13 +146,13 @@ class SandboxProcess {
   }
 
   get alive(): boolean {
-    return !this.#ended && this.#child.exitCode === null;
+    return !this.#ended && this.#child.exitCode === null && this.#child.signalCode === null;
   }
 
   /** Kills the process, and says how it ended. */
   async end(): Promise<string> {
     this.#child.kill("SIGKILL");
-    await this.#child.exited;
+    await this.#exited;
     return `exit code ${this.#child.exitCode}, signal ${this.#child.signalCode}`;
   }
 }

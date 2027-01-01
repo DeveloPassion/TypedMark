@@ -1,4 +1,4 @@
-import type { SchemaObject } from "ajv/dist/2020";
+import type { SchemaObject } from "ajv/dist/2020.js";
 import { isMapping } from "./field-values";
 
 type Schema = Record<string, unknown>;
