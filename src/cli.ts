@@ -13,10 +13,12 @@ import { diskFiles } from "./disk-files";
 import { isCollection, sharedNotes } from "./names";
 import { followsLine02, isImplementedVersion } from "./specification-lines";
 import { queryCollection } from "./query";
-import { readJson } from "./utf8";
+import { decodeUtf8, readJson } from "./utf8";
 import { InputError, messageOf, reasonOf } from "./errors";
 import { planRetype } from "./retype";
+import { planCapture } from "./capture";
 import { planCreate } from "./create";
+import { planDeletion } from "./deletion";
 import { diffOf } from "./diff";
 import { planEdit } from "./edits";
 import { itemDefinition, type GivenItems } from "./list-items";
@@ -326,6 +328,41 @@ async function main(): Promise<void> {
     if (write) applyEdit(resolve(target), plan);
     const { files, read, state, before, after, ...summary } = plan;
     console.log(json({ ...summary, files: plan.unresolved.length ? [] : files.map(({ path }) => path), diff, written: write }));
+    process.exitCode = plan.unresolved.length ? 1 : 0;
+  } else if (command === "capture") {
+    // Dry run unless --write. Without --heading, the type of the note names the place (RHT-303).
+    const [text, file] = [option("--text"), option("--file")];
+    if (text === undefined && file === undefined) fail("Give --text with the text, or --file with a file that has it");
+    if (text !== undefined && file !== undefined) fail("Give --text or --file, and not both");
+    if (has("--add-heading") && option("--heading") === undefined) fail("--add-heading needs --heading with the text of the new heading");
+    const reading = readingOf(collectionAt(target), schemas());
+    const plan = planCapture(reading, {
+      path: first,
+      // Some editors put a byte-order mark in front of a text, and it is no part of it.
+      text: text ?? decodeUtf8(readFileSync(resolve(file!)), file!).replace(/^\uFEFF/u, ""),
+      heading: option("--heading"),
+      addHeading: has("--add-heading"),
+      digest: option("--digest"),
+    });
+    const write = has("--write") && !plan.unresolved.length;
+    // Both before the write, because they compare with the files as they are.
+    const diff = plan.unresolved.length ? [] : diffOf(reading, plan, first);
+    const findings = findingsOfEdit(reading, first, plan);
+    if (write) applyEdit(resolve(target), plan);
+    const { files, read, state, before, after, ...summary } = plan;
+    console.log(json({ ...summary, files: files.map(({ path }) => path), diff, ...(findings ? { findings } : {}), written: write }));
+    process.exitCode = plan.unresolved.length ? 1 : 0;
+  } else if (command === "delete") {
+    // Dry run unless --write. `left.accept` names the list of links and files that stay, and the next call gives it back (ER-38).
+    const reading = readingOf(collectionAt(target), schemas());
+    const plan = planDeletion(reading, { path: first, digest: option("--digest"), accept: option("--accept") });
+    const write = has("--write") && !plan.unresolved.length;
+    // Both before the write, because they compare with the files as they are.
+    const diff = plan.unresolved.length ? [] : diffOf(reading, plan, first);
+    const findings = findingsOfEdit(reading, first, plan);
+    if (write) applyEdit(resolve(target), plan);
+    const { files, read, state, before, after, ...summary } = plan;
+    console.log(json({ ...summary, files: files.map(({ path }) => path), diff, ...(findings ? { findings } : {}), written: write }));
     process.exitCode = plan.unresolved.length ? 1 : 0;
   } else if (command === "move") {
     // Dry run unless --write. The digest comes from `view --format json`, and says that the row is the one that the caller saw.

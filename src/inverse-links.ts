@@ -1,7 +1,7 @@
 import { basename } from "./posix-path";
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { boundRule, validateFieldValue, type FieldDefinition } from "./field-values";
-import { admittedBy, parseNoteLink, resolveNoteLink } from "./note-links";
+import { admittedBy, NoteLinkError, parseNoteLink, resolveNoteLink } from "./note-links";
 import { validateRelationships, type RelationshipFinding } from "./relationships";
 import { matchesNoteType } from "./reuse";
 
@@ -219,5 +219,38 @@ export function planInverse(model: CollectionModel, note: ManagedNote, set: Data
   const found = failures(changed);
   const known = new Map((found.length ? failures(model) : []).map((result) => [key(result), result.bound?.excess ?? 0]));
   for (const result of found) if ((result.bound?.excess ?? 0) > (known.get(key(result)) ?? -1)) refuse(result.rule_id, `${result.path}: ${result.message}`);
+  return plan;
+}
+
+/**
+ * The changes when a note goes away: each link to it leaves the fields with `inverse` of all other notes, also of a logically
+ * deleted one, and also where the other side was missing (ER-35). Whether these notes still conform is for the whole validation to say.
+ */
+export function planRemoval(model: CollectionModel, path: string): InversePlan {
+  const plan: InversePlan = { changes: new Map(), issues: [] };
+  for (const owner of model.notes) {
+    if (owner.path === path || model.schemaIssues?.has(owner.noteType)) continue;
+    for (const [field, definition] of Object.entries(owner.fields)) {
+      if (definition.inverse === undefined || Object.hasOwn(definition, "computed")) continue;
+      const admitted = admittedBy(model, (definition.type === "list" ? definition.items : definition)?.targets);
+      const leaves = (item: unknown): item is string => {
+        const link = typeof item === "string" ? parseNoteLink(item) : undefined;
+        try {
+          const found = link && resolveNoteLink(link, owner.path, model, admitted);
+          return found !== undefined && found.kind !== "unresolved" && found.path === path;
+        } catch (error) {
+          if (!(error instanceof NoteLinkError)) throw error;
+          return false;
+        }
+      };
+      const items = listed(owner.values[field]);
+      const removed = items.filter(leaves);
+      if (!removed.length) continue;
+      const left = items.filter((item) => !leaves(item));
+      const fields = plan.changes.get(owner.path) ?? new Map<string, InverseChange>();
+      // An emptied field keeps its key, with the empty value of its type (ER-25).
+      plan.changes.set(owner.path, fields.set(field, { field, value: definition.type === "list" ? left : null, added: new Map(), removed }));
+    }
+  }
   return plan;
 }

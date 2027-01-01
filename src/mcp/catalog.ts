@@ -5,7 +5,9 @@ import { getCapabilities } from "../adapter";
 import { findingsOfEdit } from "../added-findings";
 import type { PlannedWrite } from "../change";
 import type { CollectionModel } from "../collection-model";
+import { planCapture } from "../capture";
 import { planCreate } from "../create";
+import { planDeletion } from "../deletion";
 import { diffOf } from "../diff";
 import { diskFiles } from "../disk-files";
 import { planEdit, type EditPlan, type EditRequest } from "../edits";
@@ -236,7 +238,7 @@ const CHANGES = `interface Changes {
 ${PLAN}`;
 const EDITED = `${CHANGES}
 interface EditPlan extends Changes, Plan {
-  removed: string[];                                  // paths that get empty by a move
+  removed: string[];                                  // paths that get empty by a move or a deletion
   recased?: Array<{ from: string; to: string }>;
   noEffect?: Array<{ field: string; item: unknown; action: "add" | "remove" }>; // items that the list has, or has not, already, or that are given twice
   findings?: AddedFinding[];                          // what the change makes worse; it does not stop the write
@@ -608,6 +610,73 @@ return { unresolved, plan };`,
     },
   },
   {
+    name: "capture",
+    description:
+      "Plans new text in the body of one note, at the end of what stands directly under a heading. Without heading, it goes under the one that the type of the note names with capture_h2. A heading that the type declares is added at its place when the note has none. Every other line of the body stays, and a text that would change how one is read is refused. It writes nothing before apply(plan).",
+    words: "append insert log journal quick note thought paragraph section heading body text content line task under",
+    writes: true,
+    parameters: [
+      { name: "path", type: "text", about: "the path of the note from the root of the collection, with .md" },
+      { name: "text", type: "text", about: "the Markdown to add, such as a paragraph, or an item of the list that ends there" },
+    ],
+    options: [
+      { name: "heading", type: "text", about: "the heading that the text goes under: Log for an H2, or ### Log for another level" },
+      { name: "addHeading", type: "flag", about: "add that heading at the end of the body when the note has none and its type does not declare it" },
+      { name: "digest", type: "text", about: "the digest of the note as it was read; another text is refused" },
+    ],
+    returns: "EditPlan",
+    types: EDITED,
+    example: `${SAMPLE}const { unresolved, diff, plan } = typedmark.capture("Tasks/Call Ana.md", "- Ana called back", { heading: "Log" });
+return { unresolved, diff, plan };`,
+    run: (session, { path, text, heading, addHeading, digest }) => {
+      const { collectionRoot } = session.collection;
+      const reading = session.reading();
+      const plan = planCapture(reading, { path, text, heading, addHeading, digest });
+      const findings = findingsOfEdit(reading, path, plan);
+      const { files, read, state, before, after, ...summary } = plan;
+      const answer = { ...summary, ...(findings ? { findings } : {}) };
+      return session.planned("capture", answer, { path: plan.moves[0]?.to ?? path, edit: plan, write: () => applyEdit(collectionRoot, plan) });
+    },
+  },
+  {
+    name: "delete",
+    description:
+      "Plans to remove the file of one note for good. Its links leave the fields with an inverse in other notes. Each other link to it stays as it is, and so does each other file in its own folder: left.links and leftBehind name them, and notRewritten names each canvas, base, template, and view with the note. unresolved has the rule ER-38 until accept gives back left.accept. Show this list to the person first. A list that changed since then is refused. It writes nothing before apply(plan). To only mark a note as deleted, use edit with deleted: true.",
+    words: "remove erase trash destroy file note hard permanently",
+    writes: true,
+    parameters: [{ name: "path", type: "text", about: "the path of the note from the root of the collection, with .md" }],
+    options: [
+      { name: "digest", type: "text", about: "the digest of the note as it was read; another text is refused" },
+      { name: "accept", type: "text", about: "left.accept of the plan whose links and files may stay" },
+    ],
+    returns: "DeletionPlan",
+    types: `${EDITED}
+interface DeletionPlan extends EditPlan {
+  left?: {
+    links: LeftLink[];    // links to the note that stay
+    nowReach: LeftLink[]; // links that stood for several files, and that reach one without the note
+    accept?: string;      // the name of this list, for the option accept; absent when nothing stays
+  };
+}
+interface LeftLink {
+  path: string; link: string;            // the note with the link, and the link
+  field?: string; type?: string;         // the field; with type, it is the default value of that type
+  line?: number; expansion?: string;     // the line in the file; with expansion, the link is in its start marker
+  after: string | null; problem?: string; // the file that it reaches then
+}`,
+    example: `${SAMPLE}const { left, leftBehind, unresolved, plan } = typedmark.delete("Tasks/Call Ana.md");
+return { left, leftBehind, unresolved, plan }; // then typedmark.delete(path, { accept: left.accept })`,
+    run: (session, { path, digest, accept }) => {
+      const { collectionRoot } = session.collection;
+      const reading = session.reading();
+      const plan = planDeletion(reading, { path, digest, accept });
+      const findings = findingsOfEdit(reading, path, plan);
+      const { files, read, state, before, after, ...summary } = plan;
+      const answer = { ...summary, ...(findings ? { findings } : {}) };
+      return session.planned("delete", answer, { path, edit: plan, write: () => applyEdit(collectionRoot, plan) });
+    },
+  },
+  {
     name: "rename",
     description: "Plans a new path for one note, and rewrites the links of the other notes to it. It writes nothing before apply(plan).",
     words: "move file folder path name relocate links",
@@ -754,7 +823,7 @@ return { from, notRewritten, unresolved, plan };`,
   {
     name: "apply",
     description:
-      "Writes a plan of create, edit, setItem, move, rename, retype, repair, refresh, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
+      "Writes a plan of create, edit, setItem, capture, move, rename, delete, retype, repair, refresh, or renameMetadata, completely or not at all. It refuses when anything in the collection changed since the plan, and your own apply is such a change too: it makes each other plan useless. So for several changes, plan and apply one, and then plan and apply the next one. Look at the diff of a plan before you apply it.",
     words: "write save commit execute confirm plan perform several many",
     writes: true,
     parameters: [{ name: "plan", type: "text", about: "the id in the field plan of a plan. It works once" }],
@@ -785,7 +854,7 @@ const EMPTY = new Set(
 const HINTS: ReadonlyArray<readonly [words: string, hint: string]> = [
   [
     "delete deleted remove erase trash destroy",
-    'No operation deletes a file. edit(path, { set: { deleted: true } }) marks a note as deleted, and queries leave it out then. edit(path, { unset: ["field"] }) removes a field, and edit(path, { remove: { tags: ["old"] } }) an item of a list',
+    'delete(path) removes the file of a note, and no other file. edit(path, { set: { deleted: true } }) only marks a note as deleted, and queries leave it out then. edit(path, { unset: ["field"] }) removes a field, and edit(path, { remove: { tags: ["old"] } }) an item of a list',
   ],
   [
     "undo revert rollback back restore undelete recover",
@@ -793,7 +862,7 @@ const HINTS: ReadonlyArray<readonly [words: string, hint: string]> = [
   ],
   [
     "body content text append paragraph section write",
-    "No operation writes text into the body of a note. setItem changes the status of a checklist item there. refresh writes the current text of expansions. create, edit, rename, retype, and repair change the frontmatter, the path, the type, and the links",
+    "capture adds text to the body of a note, at the end of a section. No operation changes or removes text there. setItem changes the status of a checklist item. refresh writes the current text of expansions. create, edit, rename, retype, and repair change the frontmatter, the path, the type, and the links",
   ],
   [
     "overdue date today",

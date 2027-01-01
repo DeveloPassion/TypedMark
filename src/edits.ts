@@ -10,13 +10,14 @@ import { sameData } from "./canonical";
 import { noteFieldDefinitions, type CollectionModel, type ExpansionFill, type ExpansionState, type ManagedNote, configurationIssues } from "./collection-model";
 import { markerArchived } from "./archive-markers";
 import { equalValues, holdsItself } from "./cycles";
-import { linkTo, lowered, planInverse, type InversePlan } from "./inverse-links";
+import { linkTo, lowered, planInverse, planRemoval, type InversePlan } from "./inverse-links";
 import { changedLists, type GivenItems, type UnchangedItem } from "./list-items";
 import { expansionLinksOf, keptExpansionLinksOf, type ExpansionLink, withExpansionLink } from "./expansion-links";
 import { refreshExpansions, type ExpansionReport } from "./expansion-refresh";
 import { compareFieldValues, type FieldDefinition } from "./field-values";
 import { collectionState, refuse, withNotesOf, type CollectionState } from "./collection-state";
 import { digest } from "./digest";
+import { artifactsNaming, isAbout, type LeftLinks, leftLinks, type LinkInRegion, listOf } from "./left-links";
 import { partsOf } from "./diff";
 import {
   admittedBy,
@@ -519,6 +520,8 @@ export interface EditPlan extends ExpansionReport {
   recased?: Recased[];
   /** Items that the edit would add but the list has, or would remove but the list has not. Absent when there is none. */
   noEffect?: UnchangedItem[];
+  /** What a deletion leaves in the other notes. Only such a plan has it. */
+  left?: LeftLinks;
   /** The findings of the collection before the change. */
   before?: ValidationResult[];
   /** The findings after the change, when the plan had to know them. */
@@ -542,8 +545,10 @@ export interface EditRequest {
   before?: CollectionModel;
   created?: CreatedNote;
   typed?: TypedNote;
-  /** One place in the body that gets another text, in units of the text of the body. */
-  inBody?: { start: number; end: number; text: string };
+  /** One place in the body that gets another text, in units of the text of the body. With `strict`, the note may get no new error by it (ER-45). */
+  inBody?: { start: number; end: number; text: string; strict?: true };
+  /** The note goes away (ER-35 to ER-39). `accept` names the list of what stays behind that the caller saw. */
+  deletes?: { accept?: string };
   /** The clock of the write. */
   runtime?: MaterializationRuntime;
 }
@@ -1030,6 +1035,9 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   // The model has normalized paths, and a caller can take a name from the disk.
   const path = logicalPath(asked.path, reading);
   const note = model.notes.find((candidate) => candidate.path === path);
+  const { deletes } = asked;
+  /** Whether this is the note that goes away. */
+  const leaves = (other: string | undefined) => deletes !== undefined && other === path;
   const given = typedValues(model, note, asked);
   const request = {
     ...asked,
@@ -1216,7 +1224,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   const changesNote = Object.keys(set).length > 0 || request.inBody !== undefined;
   // An assignment that changes nothing can still repair the other side (ER-20).
   const without = typed?.first ? withoutNote(typed.before, path) : created?.before;
-  if (note) inverse = planInverse(model, note, request.set, valuesOf(note), without);
+  if (deletes) inverse = planRemoval(model, path);
+  else if (note) inverse = planInverse(model, note, request.set, valuesOf(note), without);
   for (const issue of inverse?.issues ?? []) unresolved(issue.rule, issue.message);
   // A re-typing completes its note itself, and moves for a new release change no value.
   const completes = !asked.before && !request.alsoRename;
@@ -1327,6 +1336,11 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const folder = storage!.note_folder === "required" ? dirname(dirname(place)) : dirname(place);
     return dirname(dirname(managed.path)) === folder;
   };
+  // The other files of the folder stay, and the caller has to know them (ER-37).
+  if (deletes && note && dirname(path) !== "." && (ownFolder(note, note.values, path) || inFolderOfItsOwn(note))) {
+    leftFolders.add(dirname(path));
+    for (const other of everyFile) if (other !== path && other.startsWith(`${dirname(path)}/`)) leftBehind.add(other);
+  }
   const sameName = (one: string, other: string) => one.normalize("NFC").toLowerCase() === other.normalize("NFC").toLowerCase();
   // A note moving between folders of its own carries the rest of its folder (ER-16); otherwise the rest stays (ER-18).
   const carry = (): boolean => {
@@ -1518,9 +1532,9 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
 
   const after: CollectionModel = {
     ...model,
-    documents: model.documents.map((candidate) => ({ ...candidate, path: mapped(candidate.path) })),
+    documents: model.documents.flatMap((candidate) => (leaves(candidate.path) ? [] : [{ ...candidate, path: mapped(candidate.path) }])),
     // Links resolve by the id and the aliases that the edit assigns.
-    notes: model.notes.map((managed) => ({
+    notes: (deletes ? model.notes.filter((managed) => !leaves(managed.path)) : model.notes).map((managed) => ({
       ...managed,
       path: mapped(managed.path),
       ...(assigned.has(managed.path) ? { stored: { ...managed.stored, ...assigned.get(managed.path) } } : {}),
@@ -1547,6 +1561,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   };
   /** Why the links in a field of a note change, for each such field. */
   const relinkCauses = new Map<string, () => Cause[]>();
+  const left: LinkInRegion[] = [];
   for (const candidate of model.documents) {
     const isNew = created !== undefined && candidate.path === request.path;
     let file = collection.texts.get(candidate.path);
@@ -1558,6 +1573,11 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     if (!file.same) {
       unresolved("ER-14", `${candidate.path} changed while the plan was made; make the plan again`);
       issues.at(-1)!.final = true;
+    }
+    if (leaves(candidate.path)) {
+      plan.removed.push(candidate.path);
+      plan.read.set(candidate.path, digest(bytes));
+      continue;
     }
     let rewrites = 0;
     /** Whether it has a link that this change makes open another file. */
@@ -1586,7 +1606,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
         misled ||= opensAnother(link, origin);
         return raw;
       }
-      if (loses(link, before, targets)) return raw;
+      // A link to the note that goes away is text of its author, and stays (ER-36).
+      if (leaves(before) || loses(link, before, targets)) return raw;
       const kept = keep(link, raw, candidate.path, mapped(before), found?.byFileName === true, admitted);
       if (kept === raw) return raw;
       // The note that it reaches moves, or this one does. Otherwise another note takes its name.
@@ -1746,7 +1767,33 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       const link = parseNoteLink(raw);
       if (link) misled ||= opensAnother(link, request.before ?? earlier);
     }
-    if (request.inBody && candidate.path === request.path) parts.push(request.inBody);
+    if (request.inBody && candidate.path === request.path) {
+      // The note can move in this write, and then the links in the new text go along too.
+      const { start, end, text: added } = request.inBody;
+      const links = moves.size ? inspectBodyLinks(added).links : [];
+      const own = links.reduceRight(
+        (all, { source }) => all.slice(0, source.start) + relink(source.raw, undefined, request.before ?? earlier) + all.slice(source.end),
+        added,
+      );
+      parts.push({ start, end, text: own });
+    }
+    if (deletes)
+      left.push(
+        ...leftLinks({
+          model,
+          after,
+          gone: path,
+          note: candidate,
+          place: mapped(candidate.path),
+          managed: managedNote,
+          changes,
+          front: candidate.frontmatterValid === false ? (locate(text)?.lines ?? []).map((line) => line.text) : [],
+          body,
+          above: text.slice(0, text.length - body.length),
+          links: file.links,
+          markers: file.expansions,
+        }),
+      );
     const rewrittenBody = parts
       .sort((one, other) => other.start - one.start)
       .reduce((all, { start, end, text: next }) => all.slice(0, start) + next + all.slice(end), body);
@@ -1790,7 +1837,8 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     if (rewrites) plan.rewrites.push({ path: target, links: rewrites });
     if (misled) plan.notRewritten.push(target);
   }
-  const moved = new Map([...moves, ...assetMoves]);
+  // A deleted note has no new place, so each name of it is an old one.
+  const moved = new Map([...moves, ...assetMoves, ...(deletes ? [[path, ""] as const] : [])]);
   if (moved.size)
     for (const path of model.assets) {
       if (!/\.(?:canvas|base)$/iu.test(path)) continue;
@@ -1805,15 +1853,20 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (namesOldPlace(path, text, reading.folder, moved, (link, later) => opened(link, later ? mapped(path) : path, later ? after : model)))
         plan.notRewritten.push(mapped(path));
     }
+  if (deletes) plan.notRewritten.push(...artifactsNaming(reading.files, model, after, path));
   plan.notRewritten.sort();
   if (!issues.length) {
     refresh(plan, model, request, reading);
     for (const { rule, message } of plan.unresolved) issues.push({ rule, message, key: rule, causes: none, near: none });
   }
+  // After the refresh, because a link in a text that is made again is gone.
+  if (deletes) plan.left = listOf(path, left, plan);
   // The change of the other side can also break a rule that only a whole validation knows, such as a condition (ER-26).
   // A creation is judged on each new error, wherever it is (ER-34).
   // So is a repair, because nobody looks at each of its notes.
-  const judged = created !== undefined || request.repairs !== undefined;
+  // So is a deletion, apart from what its caller accepts (ER-39), and a text in the body on its own note (ER-45).
+  const judged = created !== undefined || request.repairs !== undefined || deletes !== undefined;
+  const strict = request.inBody?.strict === true;
   if (request.repairs && !issues.length) {
     const bare = new Set(model.documents.flatMap(({ path, hasFrontmatter }) => (hasFrontmatter ? [] : [path])));
     for (const managed of model.notes) {
@@ -1906,23 +1959,33 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
     const alike = field === undefined ? [] : changedIn(field).map(({ managed }) => managed.path);
     return [path, ...[path, ...reached, ...alike].flatMap((other) => movers(other)).map((cause) => cause.path), ...reached, ...alike];
   };
-  if ((judged || (inverse?.changes.size && !typed)) && !plan.unresolved.length) {
-    const restored = !judged && note!.values.deleted === true;
-    if (!plan.files.length) plan.after ??= model.report.results;
+  if ((judged || strict || (inverse?.changes.size && !typed)) && !plan.unresolved.length) {
+    const restored = !judged && !strict && note!.values.deleted === true;
+    if (!plan.files.length && !deletes) plan.after ??= model.report.results;
     if (created && plan.files.length === 1 && plan.files[0]!.content === created.content) plan.after ??= model.report.results;
     plan.after ??= modelOf(reading, { planned: plannedFiles(plan) }).report.results;
     const findingsOf = request.repairs ? findingsAddedByRepair : addedFindings;
     // An expansion that is still out of date never stops a write (ER-47).
     for (const finding of findingsOf(plan.before, plan.after, plan.moves)) {
       const { path, rule_id, code, field, severity, expansion, message: text } = finding;
-      if ((judged || path !== request.path) && severity === "error" && code !== "expansion_drift" && !(restored && code === "inverse_mismatch"))
-        unresolved(rule_id, `${path}: ${expansion === undefined ? "" : `expansion ${expansion}: `}${text}`, {
+      if (plan.left?.links.some((link) => isAbout(finding, link))) continue;
+      // ER-47 does not name ER-45 for an expansion that is out of date.
+      const counts = strict ? path === request.path : (judged || path !== request.path) && code !== "expansion_drift";
+      if (counts && severity === "error" && !(restored && code === "inverse_mismatch"))
+        unresolved(rule_id, `${path}: ${expansion === undefined ? "" : `expansion ${expansion}: `}${text}${deletes ? ". Correct this first" : ""}`, {
           path,
           part: field,
           causes: () => findingCauses(finding),
           near: () => relatedTo(path, field),
         });
     }
+  }
+  if (plan.left?.accept !== undefined && plan.left.accept !== deletes?.accept) {
+    const what = `links to ${path}: ${plan.left.links.length}, other files of its folder: ${plan.leftBehind.length}, files that name it: ${plan.notRewritten.length}`;
+    unresolved(
+      "ER-38",
+      `These stay behind, as links, leftBehind, and notRewritten say: ${what}. ${deletes?.accept === undefined ? "Accept this list" : "The accepted list is another one. Look at this one, and accept it"} with ${plan.left.accept}`,
+    );
   }
   if (plan.unresolved.length) {
     plan.files = [];
@@ -1939,7 +2002,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
  */
 function refresh(plan: EditPlan, model: CollectionModel, request: EditRequest, reading: Reading, asked?: (state: ExpansionState) => boolean): void {
   // A re-typed note is in the model already, so its change is no file of the plan.
-  const changed = request.before && !request.typed ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
+  const changed = (request.before && !request.typed) || request.deletes ? [plan.moves.find(({ from }) => from === request.path)?.to ?? request.path] : [];
   const { created } = request;
   const follows = model.expansions?.some(({ mode, path }) => mode === "auto" || (created && path === request.path));
   if (!asked && (!(plan.files.length || plan.carried.length || changed.length) || !follows)) return;

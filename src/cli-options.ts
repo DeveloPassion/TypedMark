@@ -48,6 +48,16 @@ const FORMS: ReadonlyArray<readonly [command: string, syntax: string, about: str
     "Move a row of a view that a person can change",
   ],
   [
+    "capture",
+    "<collection> <note-path> [--text <text> | --file <markdown-file>] [--heading <heading>] [--add-heading] [--digest <digest>] [--write]",
+    "Add text to a note, at the end of a section",
+  ],
+  [
+    "delete",
+    "<collection> <note-path> [--digest <digest>] [--accept <list>] [--write]",
+    "Remove the file of a note for good; `edit --set deleted=true` only marks it",
+  ],
+  [
     "repair",
     "<collection> [--note <note>] [--type <note-type>] [--rule <rule-id>]... [--field <field>] [--tag <tag>] [--skip <note-path>]... [--write]",
     "Apply the fixes that validate shows",

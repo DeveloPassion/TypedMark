@@ -5,17 +5,20 @@
  */
 
 export { type AddedFinding, findingsOfEdit } from "./added-findings";
+export { type CaptureRequest, planCapture } from "./capture";
 export { type Change, changeOf, type PlannedWrite } from "./change";
 export { type CollectionFiles, type Entry, type EntryKind, type FolderState, MemoryFiles } from "./collection-files";
 export type { CollectionModel, CollectionNote, ManagedNote, PlannedFiles } from "./collection-model";
 export { type CollectionState, collectionState, refuseChanged } from "./collection-state";
 export { type CreatePlan, type CreateRequest, planCreate } from "./create";
 export { holdsItself } from "./cycles";
+export { type DeletionPlan, type DeletionRequest, planDeletion } from "./deletion";
 export { diffOf, type FileDiff, type Part } from "./diff";
 export { EffectiveSchemaError, exportEffectiveSchema } from "./effective-schema";
 export { EditError, type EditPlan, type EditRequest, planEdit } from "./edits";
 export { InputError, reasonOf } from "./errors";
 export { CHANGED_ITEM, type ItemStatusRequest, planItemStatus } from "./item-status";
+export type { LeftLink, LeftLinks } from "./left-links";
 export { type FieldHints, hintsOf } from "./field-needs";
 export type { FieldDefinition, Vocabularies } from "./field-values";
 export { NoteCache } from "./note-cache";

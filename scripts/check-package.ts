@@ -212,9 +212,13 @@ try {
       await succeeds("edit", "@notes", TASK, "--set", "status=doing", "--set", "due=2027-01-31", ...write);
       await both("edit", "@notes", TASK, "--set", "status=nothing", ...write);
       await both("edit", "@notes", TASK, "--set", "status=[", ...write);
+      await succeeds("capture", "@notes", TASK, "--heading", "Journal", "--add-heading", "--text", "- Été", ...write);
+      await both("capture", "@notes", TASK, "--text", "- Été", ...write);
       await succeeds("rename", "@notes", TASK, "Tasks/Été.md", ...write);
     }
     await both("validate", "@notes", "--note", "Été");
+    for (const write of [[], ["--write"]]) await succeeds("delete", "@notes", "Tasks/Été.md", ...write);
+    await both("delete", "@notes", "Tasks/Été.md");
   }
 
   async function severalNotes(): Promise<void> {

@@ -210,6 +210,8 @@ test("each example runs, and its types name each key of its answer", async () =>
     edit: 'edit("Tasks/Call Ana.md", { set: { status: "new" } })',
     setItem: 'setItem("Tasks/Call Ana.md", "", 9, { checked: true })',
     move: 'move("board", "Tasks/Call Ana.md", "", { to: "column", value: "done" })',
+    capture: 'capture("Tasks/Call Ana.md", "text", { heading: "Log", addHeading: true })',
+    delete: 'delete("Tasks/Call Ana.md")',
     rename: 'rename("Tasks/Call Ana.md", "Tasks/B.md")',
     retype: 'retype("Tasks/Call Ana.md", "project", { map: { note: "description" } })',
     repair: "repair()",
@@ -233,12 +235,12 @@ test("each example runs, and its types name each key of its answer", async () =>
 test("search says what no operation does, and that a name in an example is a sample", async () => {
   const { search } = served(collection(), { writes: true });
   const hints: Record<string, [operation: string | undefined, hint: string]> = {
-    "delete a note": ["edit", "deleted: true"],
-    "remove a note": ["edit", "deleted: true"],
-    "erase a file": ["edit", "deleted: true"],
+    "delete a note": ["delete", "deleted: true"],
+    "remove a note": ["delete", "deleted: true"],
+    "erase a file": ["delete", "deleted: true"],
     undo: [undefined, "No operation undoes a write"],
     "revert the last change": ["edit", "Plan the opposite change"],
-    "append to the body": ["read", "No operation writes text into the body"],
+    "append to the body": ["capture", "No operation changes or removes text there"],
     zzz: [undefined, "No operation matches this need"],
   };
   for (const [need, [name, hint]] of Object.entries(hints)) {
@@ -271,6 +273,9 @@ test("search finds the operation for a need", async () => {
     "rename a file": "rename",
     "drag a card to another column": "move",
     "reschedule a task to another day": "move",
+    "delete a note": "delete",
+    "add a paragraph under a heading": "capture",
+    "append a line to my log": "capture",
     "add a tag to a note": "edit",
     "remove an item from a list": "edit",
     "fix errors": "repair",
