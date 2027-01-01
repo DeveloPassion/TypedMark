@@ -113,6 +113,7 @@ export function exactJson(value: unknown, indent?: number): string {
   const plain = write("");
   if (!large) return plain;
   // A mark that no text of the value has.
-  const mark = "#".repeat(1 + (plain.match(/#+/gu) ?? []).reduce((most, run) => Math.max(most, run.length), 0));
-  return write(mark).replace(new RegExp(`"${mark}(-?[0-9]+)"`, "gu"), "$1");
+  const length = 1 + (plain.match(/#+/gu) ?? []).reduce((most, run) => Math.max(most, run.length), 0);
+  // The mark is not in the pattern, because Node refuses a pattern with some hundred thousand characters.
+  return write("#".repeat(length)).replace(/"(#+)(-?[0-9]+)"/gu, (text, mark: string, digits: string) => (mark.length === length ? digits : text));
 }
