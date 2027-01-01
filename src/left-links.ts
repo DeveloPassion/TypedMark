@@ -105,17 +105,6 @@ interface Source {
 }
 const linesIn = (text: string): number => text.match(/\r\n|\r|\n/gu)?.length ?? 0;
 
-/**
- * The links behind the colon of a definition such as `[^1]: [[Note]]`. CommonMark keeps no text of it, so no reader of links sees it,
- * but it is text of the body outside code (NL-34), and Obsidian opens it.
- */
-const inDefinitions = (body: string, known: BodyLinkInspection["links"]): BodyLinkInspection["links"] => {
-  const plain = body.replace(/^((?:[ \t>*+-]|\d{1,9}[.)])*\[(?:\\.|[^\]\\\r\n])+\]):/gmu, "$1 ");
-  if (plain === body) return [];
-  const starts = new Set(known.map(({ source }) => source.start));
-  return inspectBodyLinks(plain).links.filter(({ source }) => !starts.has(source.start));
-};
-
 /** The links of one note that reach the note which goes away, and those that reach a file only without it. `byName` is set when it has a link that only another program opens. */
 export function leftLinks(source: Source): { links: LinkInRegion[]; byName: boolean } {
   const { model, after, gone, note, place, managed, changes, front, body, above, links, markers, opens } = source;
@@ -144,7 +133,7 @@ export function leftLinks(source: Source): { links: LinkInRegion[]; byName: bool
     const link = parseNoteLink(raw);
     return link ? look(link, { line: lineOf(start), expansion: String((descriptor as { id?: unknown }).id) }) : [];
   });
-  const found = [...links, ...inDefinitions(body, links)].flatMap(({ source, ...link }) => look(link, { line: source.start }));
+  const found = links.flatMap(({ source, ...link }) => look(link, { line: source.start }));
   const regions = found.length
     ? parseBodyRegions(body, "expansion").regions.map((region) => ({ ...region, id: (region.descriptor as { id?: unknown } | null)?.id }))
     : [];

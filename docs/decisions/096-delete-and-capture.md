@@ -19,7 +19,7 @@ The specification says since edition 0.4 how a tool deletes a note (`ER-35` to `
   A plain yes would also accept a link that somebody wrote a moment ago, and nobody can undo a deletion. A list of paths, as `retype --accept` takes it, does not say which links of a note are meant, and is long when many notes name this one.
 - **The list says where each link is and what it reaches then.** A link has its note, its field or its line in the file, and `after`: the note that it opens without the deleted one, or null. The links are those of the frontmatter, of the body, of the start marker of a `note_field` expansion (`ER-49`), of frontmatter that cannot be read, and the default value of
   a type, which has the type too.
-- **The text of a definition is a place for links** (`NL-34`). `[^1]: [[Note]]` is the definition of a link for CommonMark, which keeps no text of it, and a footnote with a link for Obsidian. Such a link is on the list. The links in code are not.
+- **The text of a definition is a place for links** (`NL-34`). `[^1]: [[Note]]` is the definition of a link for CommonMark, which keeps no text of it, and a footnote with a link for Obsidian. Such a link is on the list. The links in code are not. Since the [decision about footnotes](098-footnote-links.md), each operation reads these links.
 - **A link that only another program opens is named, and is on no list.** Obsidian ignores the case of letters, opens `[a](Note.md)` from another folder, and finds `[[Name.md]]`. The format resolves none of them (`NL-18`), so `ER-37` does not ask for them, and nobody would learn that they stop. `notRewritten` has the note, without the line. So it is for an alias of a note without a type.
 - **A view that asks for the path is named.** A file of the metadata directory is in `notRewritten` for a link to the note and for its path as a value, such as `value: Tasks/A.md`. A relative link of a template counts as one from the folder of its notes.
 - **A link that stood for several files is no link to the deleted note** (`NL-19`). It can open the other file after the deletion. `left.nowReach` names it, and nobody has to accept it.
@@ -52,13 +52,14 @@ The careful reading is built, and each one is easy to change.
 5. `ER-42` speaks of the type of the note. A type with errors permits no other heading, because nobody knows its headings. A note without a type has no type that forbids one.
 6. A note whose type has errors keeps its back-link: its fields are unknown. The link is on the list.
 7. `ER-45` does not say whether a text of the old body may become a link. It may not. A footnote is no link.
-8. `NL-34` and `FND-94` do not say whether the text of a link definition is a place for links. For a deletion it is.
+8. `NL-34` and `FND-94` do not say whether the text of a link definition is a place for links. It is one, for each operation ([098](098-footnote-links.md)).
 
 ## Limits
 
 - One deletion takes one note. Two notes that need each other, each with a field that must have a link, cannot go one after the other. `ER-48` would allow both in one operation.
 - The list does not see a link in HTML, a definition with a path such as `[r]: ../Tasks/A.md`, a path in the code of a plugin, a query in a marker of a note that asks for the path, an address to the published page, the text of `typedmark.md`, and a file that the collection excludes. A canvas, a base, a file of the metadata directory, a note with the link in `render.item` of an expansion, and a note whose link only another program opens are named without the line.
-- `rename` and the other operations do not read the text of a definition, and do not name a link that only the case of letters keeps from its note. This is as in version 0.25.0.
+- `rename` and the other operations do not name a link that only the case of letters keeps from its note. This is as in version 0.25.0.
+- A second paragraph of a footnote with four spaces is code for CommonMark, and a text for Obsidian. Its links are on no list (`NL-35`).
 - `#^block` and a heading behind a link are not checked, as in the rest of the tool.
 - `capture` knows Markdown and the markers of the format. It does not know a comment of Obsidian between `%%` nor a formula between `$$`, so a text can go into one that has no end.
 - When another program holds the deleted file and lets others delete it, as a sync program does, the deletion is written and the work folder stays. The next write then asks for `update --recover`, which only cleans up. `rename` does the same since before.

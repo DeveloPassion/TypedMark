@@ -205,6 +205,8 @@ components and wikilink spelling remain unchanged; see the
 [destination-decoding decision](docs/decisions/005-markdown-destination-decoding.md).
 In a wikilink, `\|` separates the display text as `|` does, because `|` ends a cell of a table. A rename keeps
 the separator that the link has; see the [decision about links in tables](docs/decisions/091-links-in-tables.md).
+A link that is all of a footnote, as in `[^1]: [[Note]]`, is a link of the body like each other one. A definition with a path, as in
+`[r]: ../Note.md`, is none; see the [decision about footnotes](docs/decisions/098-footnote-links.md).
 `inspectBodyLinks` additionally retains located failures for malformed percent
 triplets in targets/fragments. Invalid links cannot create graph edges or unlock
 dependent queries through diagnostic suppression. Managed-field syntax findings

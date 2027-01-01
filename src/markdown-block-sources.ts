@@ -11,6 +11,7 @@ type SourceNode = Node & { _string_content?: string | null };
 type SourceParser = Parser & {
   addLine(): void;
   processInlines(block: Node): void;
+  inlineParser: { parseReference(content: string, references: object): number };
   tip: SourceNode;
   currentLine: string;
   lineNumber: number;
@@ -19,10 +20,13 @@ type SourceParser = Parser & {
   partiallyConsumedTab: boolean;
 };
 interface CapturedSource {
+  node: SourceNode;
   chunks: string[];
   length: number;
   offsets: number[];
 }
+/** The label of a link definition with its colon. */
+const LABEL = /^\[(?:[^\\[\]]|\\.)*\]:/su;
 
 /** Capture source positions while CommonMark removes block-container prefixes. */
 export function markdownBlockSources(body: string): MarkdownBlockSource[] {
@@ -35,13 +39,15 @@ export function markdownBlockSources(body: string): MarkdownBlockSource[] {
   lines.push({ start, text: body.slice(start) });
 
   const parser = new Parser() as SourceParser;
-  if (typeof parser.addLine !== "function" || typeof parser.processInlines !== "function") {
+  if (typeof parser.addLine !== "function" || typeof parser.processInlines !== "function" || typeof parser.inlineParser?.parseReference !== "function") {
     throw new Error("CommonMark block-source capture is unavailable");
   }
   // Setext replacement retains the same sourcepos array. Keying by that object
   // also survives the parser's later removal of reference-definition prefixes.
   // https://github.com/commonmark/commonmark.js/blob/0.31.2/lib/blocks.js
-  const captured = new WeakMap<object, CapturedSource>();
+  const captured = new Map<object, CapturedSource>();
+  /** The link definitions that the parser took away from the start of a paragraph. */
+  const definitions: Array<Pick<MarkdownBlockSource, "text" | "offsets">> = [];
   const addLine = parser.addLine;
   parser.addLine = () => {
     const node = parser.tip;
@@ -56,7 +62,7 @@ export function markdownBlockSources(body: string): MarkdownBlockSource[] {
     if (!line || before === undefined || line.text.length !== parser.currentLine.length) {
       throw new Error("CommonMark line-source capture changed");
     }
-    const record = captured.get(node.sourcepos) ?? { chunks: [], length: 0, offsets: [] };
+    const record = captured.get(node.sourcepos) ?? { node, chunks: [], length: 0, offsets: [] };
     // A setext candidate may remove leading reference definitions and then
     // continue this same paragraph when no heading content remains.
     if (record.length !== before) {
@@ -65,6 +71,7 @@ export function markdownBlockSources(body: string): MarkdownBlockSource[] {
       if (shift < 0 || previous.slice(shift) !== node._string_content) {
         throw new Error("CommonMark block-source prefix removal changed");
       }
+      definitions.push({ text: previous.slice(0, shift), offsets: record.offsets.slice(0, shift) });
       record.chunks = before ? [previous.slice(shift)] : [];
       record.offsets = record.offsets.slice(shift);
       record.length = before;
@@ -89,6 +96,10 @@ export function markdownBlockSources(body: string): MarkdownBlockSource[] {
   // Link extraction consumes the retained block source independently.
   parser.processInlines = () => {};
   const walker = parser.parse(body).walker();
+  for (const { node, chunks, length, offsets } of captured.values()) {
+    const removed = node.type === "paragraph" ? length - (node._string_content?.length ?? length) : 0;
+    if (removed > 0) definitions.push({ text: chunks.join("").slice(0, removed), offsets: offsets.slice(0, removed) });
+  }
   const blocks: MarkdownBlockSource[] = [];
   for (let event = walker.next(); event; event = walker.next()) {
     if (!event.entering || !["paragraph", "heading", "html_block"].includes(event.node.type)) continue;
@@ -120,13 +131,41 @@ export function markdownBlockSources(body: string): MarkdownBlockSource[] {
       }
       offsets = Array.from({ length: content.length }, (_, index) => line.start + begin + index);
     }
-    const leading = html ? 0 : content.length - content.trimStart().length;
-    let text = html ? content : content.trim();
-    offsets = offsets.slice(leading, leading + text.length);
-    // FND-94 selects block structure. Keep original link characters for NL-8's
-    // shared direct/body parser instead of coercing an authored NUL to U+FFFD.
-    text = text.replace(/\uFFFD/gu, (character, index: number) => (body[offsets[index]!] === "\0" ? "\0" : character));
-    blocks.push({ kind: html ? "html" : "inline", text, offsets });
+    blocks.push(html ? { kind: "html", text: restored(content, offsets, body), offsets } : trimmed(content, offsets, body));
   }
-  return blocks;
+  const texts = definitions.flatMap(({ text, offsets }) => definitionTexts(parser, text, offsets, body));
+  if (!texts.length) return blocks;
+  return [...blocks, ...texts].filter(({ text }) => text).sort((one, other) => one.offsets[0]! - other.offsets[0]!);
 }
+
+/**
+ * What follows the colon of each link definition. CommonMark keeps no text of a definition, and a footnote such as
+ * `[^1]: [[Note]]` is one. That text is in the body and outside code, so its links count (NL-34).
+ */
+function definitionTexts(parser: SourceParser, text: string, offsets: number[], body: string): MarkdownBlockSource[] {
+  const found: MarkdownBlockSource[] = [];
+  // A definition with a path or an address has no link in one of the forms of NL-1.
+  if (!/\[\[|\]\(/u.test(text)) return found;
+  for (let start = 0; start < text.length; ) {
+    const rest = text.slice(start);
+    const length = parser.inlineParser.parseReference(rest, {});
+    const label = LABEL.exec(rest.slice(0, length))?.[0].length;
+    if (label === undefined) throw new Error("CommonMark link-definition capture changed");
+    found.push(trimmed(rest.slice(label, length), offsets.slice(start + label, start + length), body));
+    start += length;
+  }
+  return found;
+}
+
+/** The text of an inline block without the white space around it. */
+function trimmed(content: string, offsets: number[], body: string): MarkdownBlockSource {
+  const leading = content.length - content.trimStart().length;
+  const text = content.trim();
+  const own = offsets.slice(leading, leading + text.length);
+  return { kind: "inline", text: restored(text, own, body), offsets: own };
+}
+
+// FND-94 selects block structure. Keep original link characters for NL-8's
+// shared direct/body parser instead of coercing an authored NUL to U+FFFD.
+const restored = (text: string, offsets: readonly number[], body: string): string =>
+  text.replace(/\uFFFD/gu, (character, index: number) => (body[offsets[index]!] === "\0" ? "\0" : character));
