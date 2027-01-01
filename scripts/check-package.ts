@@ -1,0 +1,306 @@
+import { spawn } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, hostname, tmpdir } from "node:os";
+import { delimiter, join, relative, resolve } from "node:path";
+import { stringify } from "yaml";
+import { makePackage, npm } from "./package";
+
+/*
+ * Installs the package with npm in an empty folder, as a person does, and compares the command on Node
+ * with the source files on Bun: each golden vector, and a walk through the commands on two copies of the
+ * same collections. Both must give the same bytes, the same exit codes, and the same files.
+ */
+
+const [repository, started] = [resolve(import.meta.dirname, ".."), Date.now()];
+const specification = resolve(repository, "../TypedMarkSpecification");
+const example = resolve(repository, "../TypedMarkExample");
+const systems = resolve(repository, "../TypedMarkSystemsMarketplace/systems");
+/** Jobs at once. Most of them run two programs. */
+const LANES = Math.min(5, Math.max(2, Math.floor(availableParallelism() / 2)));
+const windows = process.platform === "win32";
+
+interface Answer {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+}
+interface Running {
+  input?: string;
+  /** The answers to wait for before the input ends. */
+  lines?: number;
+  shell?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+/** Run a program to its end, in a folder that is none of its own. */
+function run(file: string, args: string[], { input, lines = 0, shell = false, env = process.env }: Running = {}): Promise<Answer> {
+  return new Promise((done, failed) => {
+    const child = spawn(file, args, { cwd: elsewhere, shell, env, windowsHide: true });
+    const [stdout, stderr]: [Buffer[], Buffer[]] = [[], []];
+    let seen = 0;
+    const end = () => void (seen >= lines && child.stdin.end());
+    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdout.push(chunk);
+      for (const byte of chunk) if (byte === 10) seen++;
+      end();
+    });
+    child.once("error", failed);
+    child.once("close", (code) => done({ code, stdout: Buffer.concat(stdout).toString("latin1"), stderr: Buffer.concat(stderr).toString("latin1") }));
+    child.stdin.on("error", () => {});
+    if (input) child.stdin.write(input);
+    end();
+  });
+}
+
+const failures: string[] = [];
+let compared = 0;
+function expectSame(what: string, actual: unknown, expected: unknown): void {
+  compared++;
+  const [left, right] = [JSON.stringify(actual), JSON.stringify(expected)];
+  if (left === right) return;
+  let at = 0;
+  while (left[at] === right[at]) at++;
+  const part = (text: string) => text.slice(Math.max(0, at - 200), at + 300);
+  failures.push(`${what}\n  installed: ${part(left)}\n  source:    ${part(right)}`);
+}
+
+// A name with a space and an accent, as the folder of a person can have.
+const work = mkdtempSync(join(tmpdir(), "typedmark package é "));
+const [prefix, elsewhere] = [join(work, "installed"), join(work, "elsewhere")];
+for (const folder of [prefix, elsewhere]) mkdirSync(folder);
+try {
+  const archive = await makePackage();
+  npm("install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", archive);
+  const bin = windows ? prefix : join(prefix, "bin");
+  const home = join(prefix, windows ? "node_modules" : "lib/node_modules", "typedmark");
+  const PATH = `${bin}${delimiter}${process.env.PATH}`;
+  const env = { ...process.env, PATH };
+  if (windows) for (const name of Object.keys(env)) if (name !== "PATH" && name.toUpperCase() === "PATH") delete env[name as keyof typeof env];
+  const [program, source] = [join(home, "lib/cli.js"), join(repository, "src/cli.ts")];
+  const installed = (args: string[], options?: Running) => run("node", [program, ...args], options);
+  const fromSource = (args: string[], options?: Running) => run(process.execPath, [source, ...args], options);
+  const node = (await run("node", ["--version"])).stdout.trim();
+  console.log(`Installed ${archive} with npm for Node ${node} (${seconds()})`);
+
+  const files = readdirSync(home, { recursive: true, encoding: "utf8" }).map((path) => path.replaceAll("\\", "/"));
+  const schemas = readdirSync(join(repository, "schemas")).map((name) => `schemas/${name}`);
+  expectSame(
+    "the files of the package",
+    files.filter((path) => !path.startsWith("node_modules")).sort(),
+    ["README.md", "lib", "lib/cli.js", "lib/sandbox-process.js", "package.json", "schemas", ...schemas].sort(),
+  );
+
+  const jobs: Array<() => Promise<void>> = [asPerson, server, largeOutput, withoutCollection, changes];
+  const golden = join(specification, "schema/fixtures/golden");
+  const vectors = readdirSync(golden, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  for (const { name } of vectors)
+    jobs.push(async () => {
+      const args = ["run-vector", join(golden, name)];
+      const [actual, expected] = await Promise.all([installed(args), fromSource(args)]);
+      expectSame(`vector ${name}`, actual, expected);
+    });
+  await Promise.all(
+    Array.from({ length: LANES }, async () => {
+      for (let job = jobs.shift(); job; job = jobs.shift()) await job().catch((error: Error) => failures.push(`${error.stack}`));
+    }),
+  );
+  for (const failure of failures) console.error(`\n${failure}`);
+  console.log(`${vectors.length} golden vectors. ${compared} comparisons, ${failures.length} differences, on Node ${node} (${seconds()})`);
+  if (failures.length || vectors.length < 100) process.exitCode = 1;
+
+  /** The command as a shell finds it, through the file that npm made for it. */
+  async function asPerson(): Promise<void> {
+    const call = (line: string) => run(line, [], { shell: true, env });
+    const { version } = JSON.parse(readFileSync(join(repository, "package.json"), "utf8")) as { version: string };
+    expectSame("--version", await call("typedmark --version"), { code: 0, stdout: `${version}\n`, stderr: "" });
+    const help = await call("typedmark --help");
+    expectSame("--help names the command", [help.code, help.stdout.startsWith("Usage: typedmark <command>"), help.stdout.includes("bun")], [0, true, false]);
+    expectSame("a wrong argument", await call("typedmark validate"), {
+      code: 2,
+      stdout: "",
+      stderr:
+        "validate requires <collection> [--mode system_definition|instantiated_collection|both] [--scope core|full] [--note <note> | --summary] [--schemas <directory>]\n",
+    });
+    const root = join(work, "a person's notes");
+    copy(example, root);
+    const created = await call(`typedmark create "${root}" note --set "title=Une idée à deux" --write`);
+    expectSame("create through the shell", [created.code, created.stderr, existsSync(join(root, "Notes/Une idée à deux.md"))], [0, "", true]);
+    // The server names the command that puts the old files back, and that text is a command of the shell.
+    mkdirSync(join(root, ".typedmark-update"));
+    const gone = Number((await run("node", ["-p", "process.pid"])).stdout);
+    writeFileSync(join(root, ".typedmark-update/writer"), JSON.stringify({ pid: gone, host: hostname() }));
+    const { stdout } = await installed(["mcp", root], conversation(["return typedmark.describe().notes"]));
+    const command = /typedmark update .*? --recover/u.exec(resultsOf(utf8(stdout))[0].notice)?.[0];
+    expectSame("the command of the notice", command, `typedmark update "${root.replaceAll("\\", "/")}" --recover`);
+    const recovered = await call(command!);
+    expectSame("the recovery", [recovered.code, recovered.stderr, existsSync(join(root, ".typedmark-update"))], [0, "", false]);
+  }
+
+  async function server(): Promise<void> {
+    const both = async (what: string, options: string[], codes: string[]) => {
+      const answers = await Promise.all(
+        [installed, fromSource].map(async (start, index) => {
+          const root = join(work, `served ${index}`);
+          copy(join(systems, "action-management"), root);
+          const answer = await start(["mcp", root, ...options], conversation(codes));
+          return { ...withoutPlace(answer, root), files: tree(root) };
+        }),
+      );
+      expectSame(what, answers[0], answers[1]);
+      return resultsOf(answers[0]!.stdout);
+    };
+    const create = 'const { plan } = typedmark.create("task", { values: { title: "Été" } });';
+    const readings = [
+      "return typedmark.describe()",
+      "return typedmark.validate({ summary: true })",
+      `${create} return plan ?? "no plan"`,
+      "for (;;);",
+      "return 1",
+    ];
+    const answers = await both("mcp", [], readings);
+    expectSame("the time limit of the code", [answers.length, answers[3].error.name, answers[4].result], [5, "TimeLimit", 1]);
+    const [written] = await both("mcp --write", ["--write"], [`${create} return typedmark.apply(plan).files`]);
+    expectSame("apply", written.result, ["Tasks/Été.md"]);
+  }
+
+  /** An output that is longer than what a pipe holds, for a program that reads it late. */
+  async function largeOutput(): Promise<void> {
+    const root = join(work, "large");
+    copy(example, root);
+    mkdirSync(join(root, "Notes"), { recursive: true });
+    for (let index = 0; index < 1_500; index++) {
+      const title = `Note ${index} ${"long ".repeat(20).trim()}`;
+      writeFileSync(join(root, `Notes/${title}.md`), `---\n${stringify({ note_type: "note", title, tags: ["typedmark/example"], unknown: 1 })}---\nText.\n`);
+    }
+    const reader = join(work, "late reader.mjs");
+    writeFileSync(reader, "setTimeout(() => process.stdin.pipe(process.stdout), 2_000);\n");
+    for (const args of [["capabilities"], ["validate", root], ["view", root, "notes"], ["view", root, "notes", "--format", "json"]]) {
+      const line = `${["typedmark", ...args].map((arg) => `"${arg}"`).join(" ")} | node "${reader}"`;
+      const [actual, expected] = await Promise.all([run(line, [], { shell: true, env }), fromSource(args)]);
+      expectSame(`${args[0]} for a late reader`, actual.stdout, expected.stdout);
+      if (args.length > 1 && actual.stdout.length < 200_000) failures.push(`${args.join(" ")} gives only ${actual.stdout.length} bytes`);
+    }
+  }
+
+  async function withoutCollection(): Promise<void> {
+    const none = join(work, "none");
+    for (const args of [
+      ["capabilities"],
+      ["validate", none],
+      ["describe", elsewhere],
+      ["edit", none, "a", "--sett", "a=b"],
+      ["validate", example, "--schemas", none],
+    ])
+      expectSame(args.join(" "), await installed(args), await fromSource(args));
+  }
+
+  /** The same commands, one after the other, each program on its own copies. */
+  async function changes(): Promise<void> {
+    const places = ["one", "two"].map((name) => join(work, name));
+    for (const place of places) {
+      mkdirSync(place);
+      copy(example, join(place, "example"));
+      for (const name of ["action-management", "meeting-management"]) copy(join(systems, name), join(place, name));
+      mkdirSync(join(place, "loose"));
+      writeFileSync(join(place, "loose/Une idée.md"), "# Une idée\n\nText with a [[Link]].\n");
+      const query = { specification_version: "0.5.0", note_types: ["task"], select: [{ kind: "field", field: "title", as: "title" }] };
+      writeFileSync(join(place, "query.json"), JSON.stringify(query));
+    }
+    const both = async (...args: string[]) => {
+      // `@` stands for the folder of this program.
+      const at = (place: string) => args.map((arg) => arg.replace(/^@/u, `${place}/`));
+      const [actual, expected] = await Promise.all([installed(at(places[0]!)), fromSource(at(places[1]!))]);
+      expectSame(
+        args.join(" "),
+        { ...withoutPlace(actual, places[0]!), files: tree(places[0]!) },
+        { ...withoutPlace(expected, places[1]!), files: tree(places[1]!) },
+      );
+      return actual;
+    };
+    const succeeds = async (...args: string[]) => {
+      const { code, stderr } = await both(...args);
+      if (code !== 0) failures.push(`${args.join(" ")} ended with ${code}: ${stderr}`);
+    };
+    const [notes, task] = ["@my notes", "Tasks/Acheter du bois.md"];
+    await succeeds("instantiate", "@action-management", notes, "--name", "mine", "--description", "Été");
+    await succeeds("validate", notes);
+    await succeeds("validate", notes, "--summary", "--schemas", join(specification, "schema/json-schema"));
+    await succeeds("describe", notes, "--language", "fr");
+    await succeeds("create", notes, "task", "--set", "title=Acheter du bois");
+    await succeeds("create", notes, "task", "--set", "title=Acheter du bois", "--write");
+    await succeeds("read", notes, "Acheter du bois");
+    await both("read", notes, "Nothing");
+    for (const write of [[], ["--write"]]) {
+      await succeeds("edit", notes, task, "--set", "status=doing", "--set", "due=2027-01-31", ...write);
+      await succeeds("rename", notes, task, "Tasks/Été.md", ...write);
+      if (write.length) await succeeds("rename", notes, "Tasks/Été.md", task, ...write);
+      await both("edit", notes, task, "--set", "status=nothing", ...write);
+      await both("edit", notes, task, "--set", "status=[", ...write);
+    }
+    for (const view of ["tasks-by-status", "work-breakdown"]) for (const format of ["text", "json"]) await succeeds("view", notes, view, "--format", format);
+    await succeeds("query", notes, "--query", "@query.json", "--query-version", "0.1.0");
+    await succeeds("effective-schema", notes, "task");
+    await succeeds("translations", notes, "--language", "fr");
+    await both("migration-readiness", "@action-management", "--from", "0.4.0");
+    for (const write of [[], ["--write"]]) {
+      await both("move", notes, "tasks-by-status", task, "--digest", "0".repeat(64), "--column", "done", ...write);
+      await both("set-item", notes, task, "--digest", "0".repeat(64), "--line", "1", "--checked", "true", ...write);
+      await both("retype", notes, task, "--to", "idea", ...write);
+      await succeeds("repair", notes, ...write);
+      await succeeds("refresh", notes, ...write);
+      await succeeds("suggest-types", notes, ...write);
+      await succeeds("upgrade", notes, ...write);
+      await both("add", notes, "--system", "@meeting-management", ...write);
+      await both("update", notes, "--from", "@action-management", "--to", "@action-management", ...write);
+      await both("adopt", "@loose", "--system", "@example", "--name", "loose", "--description", "Loose.", ...write);
+      await succeeds("rename-metadata", notes, "types", ...write);
+    }
+    await both("update", notes, "--recover");
+    await both("compose", "@both", "--name", "both", "--description", "Both.", "--source", "@action-management", "--source", "@meeting-management");
+    await succeeds("validate", notes, "--summary");
+  }
+} finally {
+  // Windows holds the folder of a process for a moment after its end.
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+
+/** A conversation with the server: its start, the list of its tools, and one `execute` for each code. */
+function conversation(codes: string[]): Running {
+  const clientInfo = { name: "check", version: "1" };
+  const messages = [
+    { id: "start", method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo } },
+    { method: "notifications/initialized" },
+    { id: "tools", method: "tools/list" },
+    ...codes.map((code, id) => ({ id, method: "tools/call", params: { name: "execute", arguments: { code } } })),
+  ];
+  return { input: messages.map((message) => `${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`).join(""), lines: codes.length + 2 };
+}
+/** What each `execute` of a conversation gave. */
+function resultsOf(stdout: string) {
+  const lines = stdout.trimEnd().split("\n").slice(2);
+  return lines.map((line) => JSON.parse(line).result.structuredContent);
+}
+function copy(from: string, to: string): void {
+  cpSync(from, to, { recursive: true, dereference: true, filter: (path) => !/^(?:\.git|\.github|\.claude|evidence)$/u.test(relative(from, path)) });
+}
+/** Every file with its content, and every folder. */
+function tree(root: string): string[][] {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .map((entry) => {
+      const path = join(entry.parentPath, entry.name);
+      return [relative(root, path), entry.isFile() ? readFileSync(path, "latin1") : ""];
+    })
+    .sort(([left], [right]) => (left! < right! ? -1 : 1));
+}
+function utf8(text: string): string {
+  return Buffer.from(text, "latin1").toString("utf8");
+}
+/** An answer without the name of its own folder. */
+function withoutPlace({ code, stdout, stderr }: Answer, root: string): Answer {
+  const names = [root, root.replaceAll("\\", "/"), JSON.stringify(root).slice(1, -1)];
+  const clean = (text: string) => names.reduce((rest, name) => rest.replaceAll(name, "@"), utf8(text));
+  return { code, stdout: clean(stdout), stderr: clean(stderr) };
+}
+function seconds(): string {
+  return `${Math.round((Date.now() - started) / 1000)} s`;
+}

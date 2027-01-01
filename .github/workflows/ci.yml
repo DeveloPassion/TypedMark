@@ -89,6 +89,61 @@ jobs:
         working-directory: TypedMark
         run: bun run engine
 
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # The first version that the package allows, and the newest line with long-term support.
+        node: ["22.0.0", "26"]
+    name: package (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Keep the line ends of the files on Windows
+        run: git config --global core.autocrlf false
+
+      - name: Check out tooling
+        uses: actions/checkout@v4
+        with:
+          path: TypedMark
+
+      - name: Check out specification evidence baseline
+        uses: actions/checkout@v4
+        with:
+          repository: DeveloPassion/TypedMarkSpecification
+          ref: f7870524cdb97a8036775035d8b9046337d37c7c
+          path: TypedMarkSpecification
+
+      - name: Check out the example system
+        uses: actions/checkout@v4
+        with:
+          repository: DeveloPassion/TypedMarkExample
+          ref: 9d698d1b716453ae641542a6e6563169d507e6f1
+          path: TypedMarkExample
+
+      - name: Check out the systems marketplace
+        uses: actions/checkout@v4
+        with:
+          repository: DeveloPassion/TypedMarkSystemsMarketplace
+          ref: 7559a12e8646349a4ecff82d29730cd8669609d5
+          path: TypedMarkSystemsMarketplace
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+
+      - name: Install locked dependencies
+        working-directory: TypedMark
+        run: bun install --frozen-lockfile
+
+      - name: Install the package and compare it with the source files
+        working-directory: TypedMark
+        run: bun run package:check
+
   conformance:
     runs-on: ubuntu-latest
     strategy:
