@@ -84,7 +84,8 @@ The median of 7 plans in milliseconds, in memory, with 2,000 notes of about 1.5 
 - `tests/delete-and-capture.test.ts`: both write into a folder and into a vault that stop at each step, and the commands.
 - On copies of 2,000 real notes, in eight groups of 250 that link to each other, with two types and made-up relationships: 480 deletions with 2,007 links on their lists and 298 back-links, and 1,440 added texts, of which 4 were refused because they would split a list. Every list was the difference between what each link reached before and after, no other note changed a byte, and no other error came.
   96 more changes were written to a disk.
-- The planners of `edit`, `rename`, `retype`, `repair`, `create`, `refresh`, and `set-item` give the same plans, bytes, and diffs as version 0.25.0: 1,320 requests, of which 821 write, on six of these groups and on random collections.
+- On other copies, in ten groups of 250 to 300 notes, a reader of links that shares no code with the tool looked for each link to the deleted note, also in other letters and by an alias: 400 deletions with 5,156 links on their lists. Each link that it found is on the list, goes as a back-link, or is in a note that `notRewritten` names.
+- The planners of `edit`, `rename`, `retype`, `repair`, `create`, `refresh`, and `set-item` give the same plans, bytes, and diffs as version 0.25.0: 1,890 requests, of which 1,161 write, on groups of real notes and on random collections.
 - No golden vector of a writer has a deletion or an added text, so these rules have no shared examples yet.
 
 Sources: [Deleting a Note](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/edits-and-renames.md#deleting-a-note), [Adding Text under a Heading](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/edits-and-renames.md#adding-text-under-a-heading).
