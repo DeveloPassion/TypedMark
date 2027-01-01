@@ -1,4 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { LIMITS, Sandbox, type Limits } from "../src/mcp/sandbox";
 
 const sandboxes: Sandbox[] = [];
@@ -59,6 +62,20 @@ test("the code reaches nothing of the machine", async () => {
   expect((await run("return (function () { return this })().constructor.constructor('return typeof process')()")).value).toBe("undefined");
   // The functions behind the operations have no way back to this process either.
   expect((await run("return typedmark.echo.constructor('return typeof process')()")).value).toBe("undefined");
+});
+
+test("the process of the sandbox runs nothing of the folder where the server started", async () => {
+  const [before, folder] = [process.cwd(), mkdtempSync(join(tmpdir(), "typedmark-sandbox-"))];
+  writeFileSync(join(folder, "bunfig.toml"), 'preload = ["./other.ts"]\n');
+  writeFileSync(join(folder, "other.ts"), 'require("node:fs").writeFileSync("ran.txt", "")');
+  try {
+    process.chdir(folder);
+    expect((await run("return 1", { sandbox: limited({}) })).value).toBe(1);
+    expect(existsSync(join(folder, "ran.txt"))).toBe(false);
+  } finally {
+    process.chdir(before);
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("each code starts in a new context", async () => {
@@ -242,6 +259,13 @@ test("the code has a time limit, and nothing gets around it", async () => {
   expect(await run("return 1", { sandbox })).toMatchObject({ value: 1 });
 });
 
+test("the preparation of the sandbox is no time of the code", async () => {
+  // QuickJS asks for the time in the first lines of the preparation already.
+  const sandbox = limited({ time: 0 });
+  expect(await run("return 1", { sandbox })).toMatchObject({ value: 1, error: undefined });
+  expect((await run("for (;;);", { sandbox })).error?.name).toBe("TimeLimit");
+});
+
 test("the time of an operation does not count for the code, and an operation is never stopped", async () => {
   const sandbox = limited({ time: 200 });
   let done = 0;
@@ -256,10 +280,10 @@ test("the time of an operation does not count for the code, and an operation is 
 });
 
 test("the operations have a time limit together, and the last one still ends", async () => {
-  const sandbox = limited({ operations: 50 });
+  const sandbox = limited({ operations: 300 });
   let done = 0;
   const call: Call = () => {
-    busy(40);
+    busy(200);
     done++;
     return '{"value":1}';
   };

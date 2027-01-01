@@ -212,11 +212,6 @@ async function run({ code, operations, limits }: Job): Promise<void> {
   runtime.setMemoryLimit(limits.memory);
   runtime.setMaxStackSize(limits.stack);
   const context = runtime.newContext();
-  send("start");
-  const from = performance.now();
-  let [waited, late] = [0, false];
-  runtime.setInterruptHandler(() => (late ||= performance.now() - from - waited > limits.time));
-
   const call = context.newFunction("call", (operation, given) => {
     const begin = performance.now();
     send("call", JSON.stringify({ operation: context.getString(operation), given: context.getString(given) }));
@@ -240,6 +235,11 @@ async function run({ code, operations, limits }: Job): Promise<void> {
   const [given, most] = [context.newNumber(limits.given), context.newNumber(limits.result)];
   const tools = context.unwrapResult(context.callFunction(prelude, context.undefined, names, given, most, call, log));
   const [result, explain, lost, dropped] = ["result", "explain", "lost", "dropped"].map((name) => context.getProp(tools, name)) as Tools;
+  // The time of the code starts here. On a busy machine, the preparation alone can take longer than a short limit.
+  send("start");
+  const from = performance.now();
+  let [waited, late] = [0, false];
+  runtime.setInterruptHandler(() => (late ||= performance.now() - from - waited > limits.time));
   const explained = (error: QuickJSHandle) => {
     if (late) return send("late");
     const about = context.callFunction(explain, context.undefined, error);
