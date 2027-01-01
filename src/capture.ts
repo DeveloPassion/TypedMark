@@ -140,6 +140,9 @@ function addition(whole: string, given: string, target: Target, asked: Asked): A
   while (last > first && isBlank(lines[last])) last--;
   refuseInside(last, lines, outline, ranges, inFile(0));
   refuseBehindPreserved(last, text, outline);
+  const footnotes = footnotesIn(body);
+  for (const [name, label] of footnotesIn(text.join("\n")))
+    if (footnotes.has(name)) refuse("ER-45", `the body has the footnote ${label} already, and a second one can take its place`);
 
   // Text and headings go in with the line ending of the note. A last line without one gets it, and the added text has none then.
   const isOpen = last === lines.length - 1;
@@ -179,6 +182,17 @@ function contentOf(given: string, target: Target): string[] {
     if (parseBodyRegions(lines.join("\n"), kind).failures.some(({ rule }) => UNMATCHED.has(rule)))
       refuse("ER-45", `the text has a marker of ${kind === "expansion" ? "an expansion" : "a template region"} without its other one`);
   return lines;
+}
+/** The footnotes that a body defines outside of its code blocks, each by its name in lower case. */
+function footnotesIn(body: string): Map<string, string> {
+  const code = outlineOf(body).blocks.filter(({ type }) => type === "code_block");
+  return new Map(
+    linesOf(body).flatMap((line, index) => {
+      const label = /^(?:[ \t>*+-]|\d{1,9}[.)])*(\[\^[^\]]+\]):/u.exec(line)?.[1];
+      const isCode = code.some(({ startLine, endLine }) => startLine <= index + 1 && index + 1 <= endLine);
+      return label === undefined || isCode ? [] : [[label.normalize("NFC").toLowerCase(), label] as const];
+    }),
+  );
 }
 /** A start marker without an end, and an end marker without a start. */
 const UNMATCHED = new Set(["RHT-101", "RHT-102", "RHT-187", "RHT-188"]);

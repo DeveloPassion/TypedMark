@@ -201,6 +201,11 @@ test("a definition in the text changes no link of the body, and a link can come 
 test("a footnote of one word can be added, and changes nothing else (ER-45)", () => {
   const body = "See[^1] and[^2].\n\n[^1]: One\n\n## Log\n";
   for (const text of ["[^2]: https://example.com", "[^2]: B.md", "[^2]: Two words"]) expect([text, after(body, text)]).toEqual([text, `${body}\n${text}\n`]);
+  // A footnote that is there keeps its text, whichever of two a program shows.
+  for (const text of ["[^1]: B.md", "[^1]: Two words", "- a\n\n  [^1]: x"]) expect([text, after(body, text)]).toEqual([text, ["ER-45"]]);
+  expect(why(body, "[^1]: x")).toBe("Tasks/A.md: the body has the footnote [^1] already, and a second one can take its place");
+  for (const code of ["```\n[^1]: a\n```\n", "    [^1]: a\n"])
+    expect([code, after(`${code}\n## Log\n`, "[^1]: x")]).toEqual([code, `${code}\n## Log\n\n[^1]: x\n`]);
   // Another definition stays one, also beside a footnote.
   expect(after("See [a] and[^2].\n\n## Log\n", "[^2]: B.md\n[a]: B.md")).toEqual(["ER-45"]);
 });
