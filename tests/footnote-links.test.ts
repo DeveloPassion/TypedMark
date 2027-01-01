@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { planCapture } from "../src/capture";
 import { inspectBodyLinks } from "../src/note-links";
+import { planRefresh } from "../src/plan-refresh";
 import { type Descriptor, evaluateQueryWithColumns } from "../src/query-engine";
 import { readNote } from "../src/read";
 import { modelOf } from "../src/reading";
@@ -35,6 +36,7 @@ test.each([
   ["text below it", "[^1]: [[A]]\n    [[B]]\n\n[[C]]\n", ["[[A]]", "[[B]]", "[[C]]"]],
   ["a line that could make it a heading", "[^1]: [[A]]\n===\n[[B]]\n---\n\n[^2]: [[C]]\n---\n", ["[[A]]", "[[B]]", "[[C]]"]],
   ["a second paragraph", "[^1]: [[A]]\n\n  [[B]]\n\n- [^2]: x\n\n    [[C]]\n", ["[[A]]", "[[B]]", "[[C]]"]],
+  ["a code span that would end in the next definition", "[^1]: `[[A]]\n[^2]: [[B]]`\n", ["[[A]]", "[[B]]"]],
   ["a definition with another label", "[r]: [[A]]\n", ["[[A]]"]],
   ["a paragraph with a space that Markdown keeps", "[^1]: [[A]]\n\n[[B]]\n\n\u00a0\n\n[^2]: [[C]]\n\n[[D]]\n", ["[[A]]", "[[B]]", "[[C]]", "[[D]]"]],
   ["characters that a parser replaces", "[^1]: \u00a0\n[^é]: [[🧭\0]]\n\n\u00a0\n", ["[[🧭\0]]"]],
@@ -166,6 +168,21 @@ test("the rules for links in a body hold in a footnote, and a link that reaches 
     // A footnote counts for the notes that a type relates to (RHT-7, NL-39).
     expect(findings(`${at}[[A]]\n\n${at}[[C]]\n`, related({ max: 1 }))).toEqual(["Tasks/B.md invalid_relationship_instance RHT-31"]);
   }
+});
+
+test("an expansion over a relationship counts a footnote, and a refresh writes it (RHT-164)", () => {
+  const query = {
+    specification_version: LINE,
+    note_types: ["task"],
+    select: [{ kind: "field", field: "title", as: "title" }],
+    where: { kind: "relationship", relationship: "related_to", count: { min: 1 } },
+  };
+  const marker = { id: "own", mode: "auto", state: "materialized", source: { kind: "query", column: "title", query }, render: { item: "- ${value}" } };
+  const shown = (text: string) => `<!-- typedmark:expansion ${JSON.stringify(marker)} -->\n${text}<!-- /typedmark:expansion -->\n`;
+  const moving = new Moving({ ...base(related({})), "Tasks/A.md": note("A"), "Tasks/B.md": text("B", "[^1]: [[A]]\n"), "Show.md": shown("") });
+  expect(moving.findings()).toEqual(["expansion_drift Show.md"]);
+  moving.apply(planRefresh(moving.reading(), {}));
+  expect([moving.read("Show.md"), moving.findings()]).toEqual([shown("- B\n"), []]);
 });
 
 test("a reading of a note and a row of a task item have the links of a footnote (ITM-19)", () => {
