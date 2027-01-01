@@ -1,8 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { removeAll, removeFile } from "../src/removal";
+import { removeAll, removeFile, removeTemporary } from "../src/removal";
+import { readStableCollection } from "../src/snapshot";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -30,6 +32,32 @@ test("a folder goes away with everything in it, and nothing behind a link does",
   for (let round = 0; round < 2; round++) removeAll(join(root, "à"));
   expect(readdirSync(root)).toEqual([]);
   expect(existsSync(join(other, "à/b/c.md"))).toBe(true);
+});
+
+test("a slash after a link does not lead behind it", () => {
+  const [root, other] = [folder(), folder()];
+  symlinkSync(other, join(root, "link"), "junction");
+  // Linux refuses it, and Windows removes the link.
+  try {
+    removeAll(`${join(root, "link")}/`);
+  } catch {}
+  expect(existsSync(join(other, "à/b/c.md"))).toBe(true);
+});
+
+test("a temporary folder that a scanner holds is tried again, and never costs the answer", () => {
+  const root = folder();
+  const held = () => {
+    throw Object.assign(new Error("ENOTEMPTY: directory not empty, rmdir"), { code: "ENOTEMPTY" });
+  };
+  const spy = spyOn(fs, "rmdirSync").mockImplementationOnce(held).mockImplementationOnce(held);
+  try {
+    removeTemporary(join(root, "à"));
+    expect(existsSync(join(root, "à"))).toBe(false);
+    spy.mockImplementation(held);
+    expect(readStableCollection(root, () => "answer")).toBe("answer");
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 test("no source file uses the functions of Node that fail without a word on Windows", () => {

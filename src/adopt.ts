@@ -15,7 +15,7 @@ import { namesOnDisk, occupied } from "./names-on-disk";
 import { compareUnicodeCodePoints } from "./order";
 import { exclusionPatterns, isSubtreeExcluded } from "./paths";
 import { summarizeFindings, type FindingCounts, type FindingGroup } from "./read";
-import { removeAll } from "./removal";
+import { removeTemporary } from "./removal";
 import { applyUpdate, checkPlaces, CONFIG, frontmatter, type UpdatePlan, tree } from "./update";
 
 export interface AdoptInput {
@@ -124,7 +124,7 @@ export async function planAdoption(input: AdoptInput): Promise<AdoptPlan> {
     return plan;
   } finally {
     // Only the temporary folder that this call made.
-    removeAll(work);
+    removeTemporary(work);
   }
 }
 

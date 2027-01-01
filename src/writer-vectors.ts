@@ -15,7 +15,7 @@ import { applyCreate, applyEdit } from "./folder-writes";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
 import { planItemStatus } from "./item-status";
 import { NoteCache } from "./note-cache";
-import { removeAll } from "./removal";
+import { removeTemporary } from "./removal";
 import type { SchemaRegistry } from "./schema-registry";
 import { applyUpdate, planUpdate } from "./update";
 import { readJson } from "./utf8";
@@ -59,7 +59,7 @@ export async function runWriteCases(vectorDirectory: string, schemaDirectory: st
     try {
       results.push(await runCase(entry, vectorDirectory, join(temporary, "collection"), schemaDirectory, registry));
     } finally {
-      removeAll(temporary);
+      removeTemporary(temporary);
     }
   }
   return results;

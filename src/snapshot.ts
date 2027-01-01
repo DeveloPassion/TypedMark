@@ -7,7 +7,7 @@ import { InputError } from "./errors";
 import { diskFiles } from "./disk-files";
 import { CONFIGURATION, ignoresCase, isCollection } from "./names";
 import { isWork } from "./paths";
-import { removeAll } from "./removal";
+import { removeTemporary } from "./removal";
 import { scopeOf } from "./scope";
 
 export class SnapshotChangedError extends InputError {}
@@ -66,7 +66,7 @@ export function readStableCollection<T>(root: string, read: (snapshotRoot: strin
     if (fingerprint(capture(root, options)) !== before) throw new SnapshotChangedError("The collection changed while its snapshot was being read");
     return result;
   } finally {
-    removeAll(snapshotRoot);
+    removeTemporary(snapshotRoot);
   }
 }
 
