@@ -17,8 +17,8 @@ bun install --frozen-lockfile
 npm install -g "$(bun run --silent package)"
 ```
 
-`bun run package` makes `dist/typedmark-<version>.tgz` and prints its path. The last line takes that path in PowerShell too. The command then works in each
-folder, without the clone and without Bun, and `npm uninstall -g typedmark` removes it:
+`bun run package` makes `dist/typedmark-<version>.tgz` and prints its path. The last line also works in PowerShell. The command
+then works in each folder, without the clone and without Bun, and `npm uninstall -g typedmark` removes it:
 
 ```sh
 typedmark validate my-notes
