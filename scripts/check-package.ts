@@ -90,8 +90,10 @@ try {
   expectSame(
     "the files of the package",
     files.filter((path) => !path.startsWith("node_modules")).sort(),
-    ["README.md", "lib", "lib/cli.js", "lib/sandbox-process.js", "package.json", "schemas", ...schemas].sort(),
+    ["README.md", "lib", "lib/cli.js", "lib/program.js", "lib/sandbox-process.js", "package.json", "schemas", ...schemas].sort(),
   );
+  const { private: unpublished, engines } = JSON.parse(readFileSync(join(home, "package.json"), "utf8"));
+  expectSame("npm cannot publish the package, and names the Node that it needs", [unpublished, engines], [true, { node: ">=22" }]);
 
   const jobs: Array<() => Promise<void>> = [server, oneNote, severalNotes, systemsOfOne, newCollections, largeOutput, asPerson, withoutCollection];
   const golden = join(specification, "schema/fixtures/golden");

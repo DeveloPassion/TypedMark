@@ -32,6 +32,14 @@ export function npm(...args: string[]): string {
   return stdout;
 }
 
+/** The command. It looks at the version first, because an older Node stops at an import, with an error that does not name the reason. */
+const COMMAND = `#!/usr/bin/env node
+if (Number(process.versions.node.split(".")[0]) < ${NODE}) {
+  console.error("typedmark needs Node ${NODE} or newer, and this is Node " + process.versions.node);
+  process.exitCode = 1;
+} else await import("./program.js");
+`;
+
 /** Build the package, and give the path of its archive. */
 export async function makePackage(): Promise<string> {
   const target = join(dist, "package");
@@ -39,7 +47,7 @@ export async function makePackage(): Promise<string> {
   mkdirSync(target, { recursive: true });
   const { metafile } = await build({
     absWorkingDir: repository,
-    entryPoints: { cli: "src/cli.ts", "sandbox-process": "src/mcp/sandbox-process.ts" },
+    entryPoints: { program: "src/cli.ts", "sandbox-process": "src/mcp/sandbox-process.ts" },
     outdir: join(target, "lib"),
     bundle: true,
     format: "esm",
@@ -49,7 +57,6 @@ export async function makePackage(): Promise<string> {
     // The dependencies come from npm, each with its license.
     packages: "external",
     define: { TYPEDMARK_PACKAGE: "true" },
-    banner: { js: "#!/usr/bin/env node" },
     metafile: true,
     logLevel: "warning",
   });
@@ -63,6 +70,7 @@ export async function makePackage(): Promise<string> {
       return [name, version];
     }),
   );
+  writeFileSync(join(target, "lib/cli.js"), COMMAND);
   const manifest = {
     name: "typedmark",
     version: root.version,

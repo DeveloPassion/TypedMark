@@ -16,10 +16,12 @@ the complete call.
   imports is in it with the exact version. The dependencies stay outside of the bundles, so each comes from npm with its license. `private` is set, so npm refuses to publish it.
 - **The repository keeps its own name, `@typedmark/validator`.** A plugin imports its engine from there.
 - **Node 22 is the oldest line.** On this day it is the oldest one that gets corrections, until 2027-04-30. CI installs the package with its first version and with Node 26, the newest line with long-term support, on Linux and on Windows.
+- **An older Node gets one sentence.** The command looks at the version before it loads the program, and says which one it needs, with exit code 1. Without this, such a Node stops at an import, with an error that does not name the reason.
 - **One module knows how the program is called.** `src/program.ts` has the name for the help and the errors, the command that puts old files back in an answer of the server, and the places of the schemas and of the sandbox. The bundle sets one constant there. Installed it says `typedmark`, and in a clone `bun src/cli.ts`.
 - **`--help` has each command on a line, and `<command> --help` its options.** Both come from the table that checks the arguments. `--version` prints the version alone. The long line with every command is gone: a call without a command, or with one that does not exist, gets one short sentence, and exit code 2 as before.
 - **No file is removed with `rmSync`.** On Windows, this function of Node 24.7 does nothing for a path with a letter such as é, and throws nothing. The journal of a complete write stayed there, and a recovery could have taken the write back. `cpSync` of such a folder ends the process without a message in 22.24 and 24.7.
   `src/removal.ts` uses `unlinkSync` and `rmdirSync`, and a test keeps the two functions out of `src`.
+  A temporary folder that another program holds is tried again for about a second, and then stays: it never stands in for the answer.
 - **An answer leaves with `console.log`, and not with `process.stdout`.** On Linux, Bun cuts a long answer at 65,536 bytes when a program has used `process.stdout` and the reader of the pipe is slow.
 
 ## Limits
@@ -27,6 +29,7 @@ the complete call.
 - The package is not on npm. A person builds it from a clone, with Bun.
 - The dependencies of the dependencies have ranges, as in each package of npm. Two installations on two days can differ there.
 - A message that Node or Bun makes itself can differ between the two, such as the reason why a JSON file cannot be read.
+- On Node, code of a caller that calls itself without an end stops with a `SandboxError` that it cannot catch. On Bun it is an error that it can catch.
 - On Windows, a program that starts others without a shell does not find `typedmark.cmd`. The [server documentation](../mcp.md#start-the-server) has the form for an MCP client that does this.
 - PowerShell takes a plain `--` away from a command that npm installed. A path that starts with `--` works as `./--x.md`, and the error for such a path names this form now.
 
