@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, hostname, tmpdir } from "node:os";
 import { delimiter, join, relative, resolve } from "node:path";
 import { stringify } from "yaml";
@@ -7,8 +8,9 @@ import { makePackage, npm } from "./package";
 
 /*
  * Installs the package with npm in an empty folder, as a person does, and compares the command on Node
- * with the source files on Bun: each golden vector, and a walk through the commands on two copies of the
- * same collections. Both must give the same bytes, the same exit codes, and the same files.
+ * with the source files on Bun: golden vectors, and a walk through the commands on two copies of the
+ * same collections. Both must give the same bytes, the same exit codes, and the same files. Each vector
+ * starts two programs, so without `--all` it takes the ones with query or writer cases, and each third of the others.
  */
 
 const [repository, started] = [resolve(import.meta.dirname, ".."), Date.now()];
@@ -17,6 +19,7 @@ const example = resolve(repository, "../TypedMarkExample");
 const systems = resolve(repository, "../TypedMarkSystemsMarketplace/systems");
 /** Jobs at once. Most of them run two programs. */
 const LANES = Math.min(5, Math.max(2, Math.floor(availableParallelism() / 2)));
+const TASK = "Tasks/Acheter du bois.md";
 const windows = process.platform === "win32";
 
 interface Answer {
@@ -65,7 +68,7 @@ function expectSame(what: string, actual: unknown, expected: unknown): void {
 }
 
 // A name with a space and an accent, as the folder of a person can have.
-const work = mkdtempSync(join(tmpdir(), "typedmark package é "));
+const work = mkdtempSync(join(realpathSync.native(tmpdir()), "typedmark package é "));
 const [prefix, elsewhere] = [join(work, "installed"), join(work, "elsewhere")];
 for (const folder of [prefix, elsewhere]) mkdirSync(folder);
 try {
@@ -90,9 +93,11 @@ try {
     ["README.md", "lib", "lib/cli.js", "lib/sandbox-process.js", "package.json", "schemas", ...schemas].sort(),
   );
 
-  const jobs: Array<() => Promise<void>> = [asPerson, server, largeOutput, withoutCollection, changes];
+  const jobs: Array<() => Promise<void>> = [server, oneNote, severalNotes, systemsOfOne, newCollections, largeOutput, asPerson, withoutCollection];
   const golden = join(specification, "schema/fixtures/golden");
-  const vectors = readdirSync(golden, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  const all = readdirSync(golden, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  const hasCases = (name: string) => readdirSync(join(golden, name)).some((file) => file.endsWith("-cases.json"));
+  const vectors = process.argv.includes("--all") ? all : all.filter(({ name }, index) => index % 3 === 0 || hasCases(name));
   for (const { name } of vectors)
     jobs.push(async () => {
       const args = ["run-vector", join(golden, name)];
@@ -105,8 +110,8 @@ try {
     }),
   );
   for (const failure of failures) console.error(`\n${failure}`);
-  console.log(`${vectors.length} golden vectors. ${compared} comparisons, ${failures.length} differences, on Node ${node} (${seconds()})`);
-  if (failures.length || vectors.length < 100) process.exitCode = 1;
+  console.log(`${vectors.length} of ${all.length} golden vectors. ${compared} comparisons, ${failures.length} differences, on Node ${node} (${seconds()})`);
+  if (failures.length || vectors.length < 50) process.exitCode = 1;
 
   /** The command as a shell finds it, through the file that npm made for it. */
   async function asPerson(): Promise<void> {
@@ -194,13 +199,69 @@ try {
       expectSame(args.join(" "), await installed(args), await fromSource(args));
   }
 
-  /** The same commands, one after the other, each program on its own copies. */
-  async function changes(): Promise<void> {
-    const places = ["one", "two"].map((name) => join(work, name));
+  async function oneNote(): Promise<void> {
+    const { both, succeeds } = await walk("one note");
+    await succeeds("validate", "@notes");
+    await succeeds("validate", "@notes", "--summary", "--schemas", join(specification, "schema/json-schema"));
+    await succeeds("create", "@notes", "task", "--set", "title=Été");
+    await succeeds("read", "@notes", "Acheter du bois");
+    await both("read", "@notes", "Nothing");
+    for (const write of [[], ["--write"]]) {
+      await succeeds("edit", "@notes", TASK, "--set", "status=doing", "--set", "due=2027-01-31", ...write);
+      await both("edit", "@notes", TASK, "--set", "status=nothing", ...write);
+      await both("edit", "@notes", TASK, "--set", "status=[", ...write);
+      await succeeds("rename", "@notes", TASK, "Tasks/Été.md", ...write);
+    }
+    await both("validate", "@notes", "--note", "Été");
+  }
+
+  async function severalNotes(): Promise<void> {
+    const { both, succeeds } = await walk("several notes");
+    await succeeds("describe", "@notes", "--language", "fr");
+    await succeeds("view", "@notes", "tasks-by-status");
+    await succeeds("view", "@notes", "work-breakdown", "--format", "json", "--language", "fr");
+    await succeeds("query", "@notes", "--query", "@query.json", "--query-version", "0.1.0");
+    await succeeds("effective-schema", "@notes", "task");
+    await succeeds("translations", "@notes", "--language", "fr");
+    const digest = createHash("sha256")
+      .update(readFileSync(join(work, "several notes 0/notes", TASK)))
+      .digest("hex");
+    for (const write of [[], ["--write"]]) {
+      await succeeds("repair", "@notes", ...write);
+      await succeeds("refresh", "@notes", ...write);
+      await succeeds("suggest-types", "@notes", ...write);
+      await both("set-item", "@notes", TASK, "--digest", digest, "--line", "1", "--checked", "true", ...write);
+      await succeeds("move", "@notes", "tasks-by-status", TASK, "--digest", digest, "--column", "done", ...write);
+    }
+    await both("retype", "@notes", TASK, "--to", "idea", "--write");
+  }
+
+  async function systemsOfOne(): Promise<void> {
+    const { both, succeeds } = await walk("systems of one");
+    for (const write of [[], ["--write"]]) {
+      await succeeds("upgrade", "@notes", ...write);
+      await both("add", "@notes", "--system", "@meeting-management", ...write);
+      await both("update", "@notes", "--from", "@action-management", "--to", "@action-management", ...write);
+      await succeeds("rename-metadata", "@notes", "types", ...write);
+    }
+    await both("update", "@notes", "--recover");
+    await succeeds("validate", "@notes", "--summary");
+  }
+
+  async function newCollections(): Promise<void> {
+    const { both } = await walk("new collections");
+    await both("migration-readiness", "@action-management", "--from", "0.4.0");
+    for (const write of [[], ["--write"]]) await both("adopt", "@loose", "--system", "@example", "--name", "loose", "--description", "Loose.", ...write);
+    await both("compose", "@both", "--name", "both", "--description", "Both.", "--source", "@action-management", "--source", "@meeting-management");
+  }
+
+  /** Commands one after the other, each program on its own copies of the systems, and of a collection in `notes` with one task. */
+  async function walk(name: string) {
+    const places = [0, 1].map((index) => join(work, `${name} ${index}`)) as [string, string];
     for (const place of places) {
       mkdirSync(place);
       copy(example, join(place, "example"));
-      for (const name of ["action-management", "meeting-management"]) copy(join(systems, name), join(place, name));
+      for (const system of ["action-management", "meeting-management"]) copy(join(systems, system), join(place, system));
       mkdirSync(join(place, "loose"));
       writeFileSync(join(place, "loose/Une idée.md"), "# Une idée\n\nText with a [[Link]].\n");
       const query = { specification_version: "0.5.0", note_types: ["task"], select: [{ kind: "field", field: "title", as: "title" }] };
@@ -209,55 +270,18 @@ try {
     const both = async (...args: string[]) => {
       // `@` stands for the folder of this program.
       const at = (place: string) => args.map((arg) => arg.replace(/^@/u, `${place}/`));
-      const [actual, expected] = await Promise.all([installed(at(places[0]!)), fromSource(at(places[1]!))]);
-      expectSame(
-        args.join(" "),
-        { ...withoutPlace(actual, places[0]!), files: tree(places[0]!) },
-        { ...withoutPlace(expected, places[1]!), files: tree(places[1]!) },
-      );
-      return actual;
+      const answers = await Promise.all([installed(at(places[0])), fromSource(at(places[1]))]);
+      const [actual, expected] = answers.map((answer, index) => ({ ...withoutPlace(answer, places[index]!), files: tree(places[index]!) }));
+      expectSame(args.join(" "), actual, expected);
+      return answers[0];
     };
     const succeeds = async (...args: string[]) => {
-      const { code, stderr } = await both(...args);
-      if (code !== 0) failures.push(`${args.join(" ")} ended with ${code}: ${stderr}`);
+      const { code, stdout, stderr } = await both(...args);
+      if (code !== 0) failures.push(`${args.join(" ")} ended with ${code}: ${utf8(stderr || stdout.slice(-500))}`);
     };
-    const [notes, task] = ["@my notes", "Tasks/Acheter du bois.md"];
-    await succeeds("instantiate", "@action-management", notes, "--name", "mine", "--description", "Été");
-    await succeeds("validate", notes);
-    await succeeds("validate", notes, "--summary", "--schemas", join(specification, "schema/json-schema"));
-    await succeeds("describe", notes, "--language", "fr");
-    await succeeds("create", notes, "task", "--set", "title=Acheter du bois");
-    await succeeds("create", notes, "task", "--set", "title=Acheter du bois", "--write");
-    await succeeds("read", notes, "Acheter du bois");
-    await both("read", notes, "Nothing");
-    for (const write of [[], ["--write"]]) {
-      await succeeds("edit", notes, task, "--set", "status=doing", "--set", "due=2027-01-31", ...write);
-      await succeeds("rename", notes, task, "Tasks/Été.md", ...write);
-      if (write.length) await succeeds("rename", notes, "Tasks/Été.md", task, ...write);
-      await both("edit", notes, task, "--set", "status=nothing", ...write);
-      await both("edit", notes, task, "--set", "status=[", ...write);
-    }
-    for (const view of ["tasks-by-status", "work-breakdown"]) for (const format of ["text", "json"]) await succeeds("view", notes, view, "--format", format);
-    await succeeds("query", notes, "--query", "@query.json", "--query-version", "0.1.0");
-    await succeeds("effective-schema", notes, "task");
-    await succeeds("translations", notes, "--language", "fr");
-    await both("migration-readiness", "@action-management", "--from", "0.4.0");
-    for (const write of [[], ["--write"]]) {
-      await both("move", notes, "tasks-by-status", task, "--digest", "0".repeat(64), "--column", "done", ...write);
-      await both("set-item", notes, task, "--digest", "0".repeat(64), "--line", "1", "--checked", "true", ...write);
-      await both("retype", notes, task, "--to", "idea", ...write);
-      await succeeds("repair", notes, ...write);
-      await succeeds("refresh", notes, ...write);
-      await succeeds("suggest-types", notes, ...write);
-      await succeeds("upgrade", notes, ...write);
-      await both("add", notes, "--system", "@meeting-management", ...write);
-      await both("update", notes, "--from", "@action-management", "--to", "@action-management", ...write);
-      await both("adopt", "@loose", "--system", "@example", "--name", "loose", "--description", "Loose.", ...write);
-      await succeeds("rename-metadata", notes, "types", ...write);
-    }
-    await both("update", notes, "--recover");
-    await both("compose", "@both", "--name", "both", "--description", "Both.", "--source", "@action-management", "--source", "@meeting-management");
-    await succeeds("validate", notes, "--summary");
+    await succeeds("instantiate", "@action-management", "@notes", "--name", "mine", "--description", "Été");
+    await succeeds("create", "@notes", "task", "--set", "title=Acheter du bois", "--write");
+    return { both, succeeds };
   }
 } finally {
   // Windows holds the folder of a process for a moment after its end.

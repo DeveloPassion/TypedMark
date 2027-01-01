@@ -398,7 +398,7 @@ test("a path that starts with two dashes goes after a separate --, or starts wit
   const root = collection({ "--x.md": "x", "Tasks/A.md": task() });
   const schemas = ["--schemas", schemaDirectory];
   const call = (command: string, ...args: string[]) => cli(command, root, ...schemas, ...args);
-  expect(call("rename", "--x.md", "x.md")).toMatchObject({ exitCode: 2, stderr: expect.stringContaining("after a separate --") });
+  expect(call("rename", "--x.md", "x.md")).toMatchObject({ exitCode: 2, stderr: expect.stringContaining("Write a path that starts with -- as ./--x.md") });
   for (const places of [
     ["--", "--x.md", "--y.md"],
     ["./--x.md", "./--y.md"],
