@@ -76,6 +76,12 @@ typedmark set-item <collection-directory> <note-path> --line <line> --digest <di
 # Plan the move of a row in a writable view: a card, a branch, a day, or a span; add --write to apply
 typedmark move <collection-directory> <view-id> <note-path> --digest <digest> --column <value>
 
+# Plan adding text at the end of a section of a note; add --write to apply
+typedmark capture <collection-directory> <note-path> --text <text> --heading <heading>
+
+# List the links that stop working without a note, and plan to delete it; add --accept <list> and --write to apply
+typedmark delete <collection-directory> <note-path>
+
 # Show what brings each outdated expansion up to date; add --write to apply
 typedmark refresh <collection-directory>
 
@@ -348,6 +354,14 @@ the board has a rank, and `--lane <value>` to check the lane of the card; `--und
 `--dimension <column>` in a calendar; and `--shift <days>`, `--start <day>`, `--end <day>`, or `--backlog` in a timeline. The move is an edit
 of the note, so everything that `edit` does follows. When the row is not where the request says, nothing is written, and `unresolved` has the
 rule `CM-421`: make the view again. See the [decision about moves](docs/decisions/093-moves-in-a-view.md).
+`typedmark capture <collection> <note-path> --text <text>|--file <file> [--heading <heading>] [--add-heading] [--digest <digest>] [--write]` adds text at
+the end of the section of a heading. Without `--heading`, the type of the note says where. `--add-heading` adds a heading that the type does not
+name. Text that Markdown would read as a part of the text around it is refused.
+`typedmark delete <collection> <note-path> [--digest <digest>] [--accept <list>] [--write]` removes the file of a note, and its link from each
+`inverse` field of another note. Every other link to it stays. `left.links` names them, `leftBehind` the other files in the folder of the note, and
+`notRewritten` the canvases, bases, templates, and views that name it. While one of them has an entry, the rule `ER-38` refuses the deletion, until
+`--accept` gives back the name of the list, which is in `left.accept`. To only mark a note as deleted, use `edit --set deleted=true`.
+See the [decision about both](docs/decisions/096-delete-and-capture.md).
 `typedmark create <collection> <note-type> [--set field=yaml]... [--name <name>]
 [--write]` creates one note from its type: its path, values, template, and
 headings, and the other side of its links. Without `--write` it prints the plan. `needs`
@@ -397,7 +411,7 @@ a path that starts with `--` is written the same way, or goes after a separate `
 PowerShell takes a plain `--` away from an installed command, so write `./` there.
 See the [options decision](docs/decisions/079-options-and-rare-inputs.md).
 Every writer keeps the name that a note has on the disk, in NFC or NFD: see the [names-on-disk decision](docs/decisions/067-names-on-disk.md).
-`create`, `edit`, `set-item`, `move`, `rename`, `retype`, `repair`, `refresh`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
+`create`, `edit`, `set-item`, `move`, `capture`, `delete`, `rename`, `retype`, `repair`, `refresh`, `rename-metadata`, `update`, `upgrade`, `add`, and `adopt` write everything or nothing. If a process
 stops in the middle, the next writer refuses to start, and
 `typedmark update <collection> --recover` puts the old files back. It also does so for a write that an app
 in a vault did not end, and `half` then names each note in which that write stopped in the middle of the text. When that
@@ -692,7 +706,7 @@ empty validation report.
 
 A program without Node or a folder, such as an editor on a phone, uses `src/engine.ts`. It
 gets the files as bytes and the JSON Schemas as data. It reads, and it plans what `create`,
-`edit`, `set-item`, `move`, `rename`, `repair`, `refresh`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
+`edit`, `set-item`, `move`, `capture`, `delete`, `rename`, `repair`, `refresh`, `retype`, `rename-metadata`, and `suggest-types` write: a planner takes a reading, from
 `OpenCollection.reading` in memory or from `readingOf` in `src/folder.ts` for a folder. `exportEffectiveSchema` and `hintsOf` say what a form has to know of a type, and `resolveNoteLink` which note a link reaches. `changeOf`
 gives the files of a plan with their old and new bytes, `VaultWriter` writes such a change through the files of an app, such as
 Obsidian, and puts the old files back after a stop, and `src/folder-writes.ts` writes a plan to a

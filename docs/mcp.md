@@ -151,13 +151,13 @@ const { plan, unresolved } = typedmark.move("tasks-by-status", path, digest, { t
 const { plan, unresolved } = typedmark.capture("Tasks/A.md", "- [ ] Call Ana", { heading: "Next" });
 ```
 
-`delete` removes the file of one note. Links to it that stay, and the other files of its folder, are a list that the
-person has to see. `left.accept` names that list, and the next plan gives the name back. A list that changed since then
+`delete` removes the file of one note. Links to it that stay, the other files of its folder, and the canvases, bases,
+templates, and views that name it are a list that the person has to see. `left.accept` names that list, and the next plan gives the name back. A list that changed since then
 has another name, so the plan is refused. The links in `left.links` say what each one reaches after the deletion:
 
 ```js
-const { left, leftBehind, unresolved } = typedmark.delete("Tasks/A.md");
-return { left, leftBehind, unresolved };
+const { left, leftBehind, notRewritten, unresolved } = typedmark.delete("Tasks/A.md");
+return { left, leftBehind, notRewritten, unresolved };
 // The person agrees, and then:
 const { plan } = typedmark.delete("Tasks/A.md", { accept: "9f0c6b2d41e7a835" });
 typedmark.apply(plan);
