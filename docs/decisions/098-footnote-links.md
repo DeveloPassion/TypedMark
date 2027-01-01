@@ -8,6 +8,8 @@ A rename left them as they were and did not say so, and a deletion needed a sear
 ## Decision
 
 - **The text behind the colon of a definition is text of the body** (`NL-34`). A link counts wherever it is in the body, except in the regions of `NL-35`, and a definition is none of them. The reader takes the text that CommonMark takes away, with the place of each character, and reads it as it reads a paragraph.
+- **It is so for each line of the specification.** `NL-34` and `NL-35` have the same words in each edition since 0.1.0, and the list of `NL-35` is complete: code blocks and code spans. `FND-94` says which lines are a definition, and not that a definition has no links.
+  Two golden vectors of each edition read links where CommonMark has none: `body-links-html-context-invalid` has `[reference]: [[../../Outside]]` in an HTML comment, and `html-body-links-invalid` has a Markdown link in an HTML block. So this corrects the tool, and the rules stay as they are.
 - **It is so in each place where a definition can be:** in a quote, in a list, on the line below the label, and in the title. The text of one definition is read alone, so a code span does not go on in the next one.
 - **Every operation has these links.** The reader of links in a body has them, and the deletion has no search of its own any more. `rename`, a move of a note or a folder, `retype`, `repair`, and `update` rewrite the target and keep the rest of the line. `validate`, the relationships, the links of an item, the links of a note, the list of a deletion, and
   the names in `notRewritten` follow.
@@ -19,10 +21,14 @@ A rename left them as they were and did not say so, and a deletion needed a sear
 
 ## Cost
 
-A collection that was valid can have a new finding, for a link that is all of a footnote:
+A collection that was valid can have a new finding, for a link in the text of a definition:
 
-- `invalid_note_link`: the name means several files (`NL-19`), the path leaves the collection (`NL-16`), or the address of a Markdown link is wrong (`NL-6`, `NL-11`). A note whose type cannot be read gives `CM-308`.
+- `invalid_note_link`: the name means several files (`NL-19`), the path leaves the collection (`NL-16`), or the address of a Markdown link is wrong (`NL-6`, `NL-11`).
 - A relationship of the type `related_to` counts links of the body (`RHT-7`, `NL-39`). A footnote can now be the one that is too many (`RHT-31`), or the one that was missing.
+- `expansion_drift` (`RHT-164`): an expansion with a query shows other rows or values, because a relationship or the links of an item count the footnote. `refresh` writes the current text.
+
+A note with such a wrong link is left out of the rows of a query, as with each other wrong link in its body. So is a note whose footnote links to a note of a type that cannot be read (`CM-308`); the report has no finding for that link.
+`update` refuses a collection that does not conform (`SCE-119`), so a wrong link in a footnote has to be corrected first.
 
 A link in a body that reaches nothing is no finding, in a footnote as in each other text.
 
