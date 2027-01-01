@@ -17,7 +17,7 @@ import { refreshExpansions, type ExpansionReport } from "./expansion-refresh";
 import { compareFieldValues, type FieldDefinition } from "./field-values";
 import { collectionState, refuse, withNotesOf, type CollectionState } from "./collection-state";
 import { digest } from "./digest";
-import { artifactsNaming, isAbout, type LeftLinks, leftLinks, type LinkInRegion, listOf } from "./left-links";
+import { artifactsNaming, isAbout, type LeftLinks, leftLinks, type LinkInRegion, listOf, openedByName } from "./left-links";
 import { partsOf } from "./diff";
 import {
   admittedBy,
@@ -504,6 +504,7 @@ export interface EditPlan extends ExpansionReport {
   /**
    * Canvases and bases that still name the old place of a file that moves, and notes with a link that stays and opens another
    * file, or none, after the change: one such as `[[Name.md]]`, or one in a marker of an expansion that no writer changes (ER-49).
+   * In a deletion also the notes whose link only such a program opens, and the files of the metadata directory that name the note.
    */
   notRewritten: string[];
   files: Array<{ path: string; content: string }>;
@@ -520,6 +521,8 @@ export interface EditPlan extends ExpansionReport {
   recased?: Recased[];
   /** Items that the edit would add but the list has, or would remove but the list has not. Absent when there is none. */
   noEffect?: UnchangedItem[];
+  /** The digest of the note as the plan read it, in a plan that deletes it or adds text to it. A caller gives it back, so that only this text counts. */
+  digest?: string;
   /** What a deletion leaves in the other notes. Only such a plan has it. */
   left?: LeftLinks;
   /** The findings of the collection before the change. */
@@ -1562,6 +1565,7 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
   /** Why the links in a field of a note change, for each such field. */
   const relinkCauses = new Map<string, () => Cause[]>();
   const left: LinkInRegion[] = [];
+  const opens = deletes ? openedByName(model, path) : undefined;
   for (const candidate of model.documents) {
     const isNew = created !== undefined && candidate.path === request.path;
     let file = collection.texts.get(candidate.path);
@@ -1777,23 +1781,25 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       );
       parts.push({ start, end, text: own });
     }
-    if (deletes)
-      left.push(
-        ...leftLinks({
-          model,
-          after,
-          gone: path,
-          note: candidate,
-          place: mapped(candidate.path),
-          managed: managedNote,
-          changes,
-          front: candidate.frontmatterValid === false ? (locate(text)?.lines ?? []).map((line) => line.text) : [],
-          body,
-          above: text.slice(0, text.length - body.length),
-          links: file.links,
-          markers: file.expansions,
-        }),
-      );
+    if (opens) {
+      const { links, byName } = leftLinks({
+        model,
+        after,
+        gone: path,
+        note: candidate,
+        place: mapped(candidate.path),
+        managed: managedNote,
+        changes,
+        front: candidate.frontmatterValid === false ? (locate(text)?.lines ?? []).map((line) => line.text) : [],
+        body,
+        above: text.slice(0, text.length - body.length),
+        links: file.links,
+        markers: file.expansions,
+        opens,
+      });
+      left.push(...links);
+      misled ||= byName;
+    }
     const rewrittenBody = parts
       .sort((one, other) => other.start - one.start)
       .reduce((all, { start, end, text: next }) => all.slice(0, start) + next + all.slice(end), body);
@@ -1850,10 +1856,11 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
         if ((error as { code?: string }).code === "ENODATA") throw error;
         continue;
       }
-      if (namesOldPlace(path, text, reading.folder, moved, (link, later) => opened(link, later ? mapped(path) : path, later ? after : model)))
-        plan.notRewritten.push(mapped(path));
+      const reach = (link: ParsedNoteLink, later: boolean) =>
+        later ? opened(link, mapped(path), after) : (opened(link, path, model) ?? (opens?.(link, path) ? request.path : undefined));
+      if (namesOldPlace(path, text, reading.folder, moved, reach)) plan.notRewritten.push(mapped(path));
     }
-  if (deletes) plan.notRewritten.push(...artifactsNaming(reading.files, model, after, path));
+  if (opens) plan.notRewritten.push(...artifactsNaming(reading.files, model, after, path, opens));
   plan.notRewritten.sort();
   if (!issues.length) {
     refresh(plan, model, request, reading);
@@ -1971,8 +1978,10 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
       if (plan.left?.links.some((link) => isAbout(finding, link))) continue;
       // ER-47 does not name ER-45 for an expansion that is out of date.
       const counts = strict ? path === request.path : (judged || path !== request.path) && code !== "expansion_drift";
+      // No refresh can reach a text that is not in the note yet.
+      const said = strict && code === "expansion_drift" ? "the text between its markers is not the current one. Add it with the current text" : text;
       if (counts && severity === "error" && !(restored && code === "inverse_mismatch"))
-        unresolved(rule_id, `${path}: ${expansion === undefined ? "" : `expansion ${expansion}: `}${text}${deletes ? ". Correct this first" : ""}`, {
+        unresolved(rule_id, `${path}: ${expansion === undefined ? "" : `expansion ${expansion}: `}${said}${deletes ? ". Correct this first" : ""}`, {
           path,
           part: field,
           causes: () => findingCauses(finding),
@@ -1980,11 +1989,14 @@ function planChange(collection: CollectionToChange, asked: EditRequest & { repai
         });
     }
   }
+  // A list that got empty says nothing about the text of the note that its caller saw.
+  if (plan.left && plan.left.accept === undefined && deletes?.accept !== undefined)
+    unresolved("ER-38", "The accepted list is another one, and nothing stays behind now. Look at the note, and plan the deletion again without a list");
   if (plan.left?.accept !== undefined && plan.left.accept !== deletes?.accept) {
     const what = `links to ${path}: ${plan.left.links.length}, other files of its folder: ${plan.leftBehind.length}, files that name it: ${plan.notRewritten.length}`;
     unresolved(
       "ER-38",
-      `These stay behind, as links, leftBehind, and notRewritten say: ${what}. ${deletes?.accept === undefined ? "Accept this list" : "The accepted list is another one. Look at this one, and accept it"} with ${plan.left.accept}`,
+      `These stay behind, as links, leftBehind, and notRewritten say: ${what}. ${deletes?.accept === undefined ? "Accept this list" : "The accepted list is another one, or the note has another text now. Look at both, and accept this list"} with ${plan.left.accept}`,
     );
   }
   if (plan.unresolved.length) {

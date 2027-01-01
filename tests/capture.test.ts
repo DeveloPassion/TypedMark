@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { bytesOf } from "../src/bytes";
 import { type CaptureRequest, planCapture } from "../src/capture";
 import { digest } from "../src/digest";
+import { planRetype } from "../src/retype";
 import { config, type Files, LINE, Moving, NOW, schema, WRITTEN } from "./moves-fixture";
 
 const runtime = { instant: () => NOW, uuid: () => "" };
@@ -102,6 +103,24 @@ test("a heading that the type names goes to its place when the body has none (ER
     expect([body, heading, after(body, { heading }, all)]).toEqual([body, heading, expected]);
 });
 
+test("the headings of the other list say nothing about the place of a new one (ER-41)", () => {
+  const headings = { required_h2: ["Log", "End"], optional_h2: ["Notes"], capture_h2: "Log" };
+  expect(after("## Notes\n\n## End\n", "x", headings)).toBe("## Notes\n\n## Log\n\nx\n\n## End\n");
+});
+
+test("the links of the new text go along when the write moves the note (ER-7, ER-12)", () => {
+  const moving = start("## Log\n", HEADINGS, {
+    ".typedmark/schemas/task.md": {
+      ...schema("Tasks", {}, { headings: HEADINGS }),
+      storage: { folder_pattern: "Tasks/{updated_at:YYYY}", note_name_pattern: "{title}" },
+    },
+    "Tasks/B.md": "b\n",
+  });
+  const plan = capture(moving, "[b](B.md)");
+  expect([plan.unresolved, plan.moves]).toEqual([[], [{ from: LOG, to: "Tasks/2027/A.md" }]]);
+  expect(plan.files[0]!.content).toEndWith("## Log\n\n[b](../B.md)\n");
+});
+
 test("another heading needs the word of the caller and the leave of the type (ER-42)", () => {
   expect(after("## Log\n", { heading: "Other" })).toEqual(["ER-42"]);
   expect(why("## Log\n", { heading: "Other" })).toBe(
@@ -151,18 +170,39 @@ test("a text that would not stand by itself is refused (ER-45)", () => {
   }
 });
 
-test("a heading in a quote or a list counts, and no text splits that block (ER-40, ER-45)", () => {
+test("no text splits a quote or a list whose heading is the next one (ER-40, ER-45)", () => {
   expect(after("## Log\n\na\n\n> ### Quoted\n> b\n", "x")).toBe("## Log\n\na\n\nx\n\n> ### Quoted\n> b\n");
   expect(after("## Log\n\n> a\n>\n> ### Quoted\n", "x")).toEqual(["ER-45"]);
   expect(after("## Log\n\n- a\n- ### Item\n", "- x")).toEqual(["ER-45"]);
-  expect(after("> ## Log\n> a\n\nb\n", "x")).toBe("> ## Log\n> a\n\nb\n\nx\n");
-  expect(after("> ## Log\n> ### Deep\n", "x")).toEqual(["ER-45"]);
+});
+
+test("a heading in a quote or a list item gets no text, because the text would stand outside of it (ER-40)", () => {
+  for (const body of ["> ## Log\n> a\n\nb\n", "> ## Log\n> ### Deep\n", "- ## Log\n- a\n", "1. a\n2. > ## Log\n"])
+    expect([body, after(body, "- x")]).toEqual([body, ["ER-40"]]);
+  expect(why("a\n\n> [!note]\n> ### Log\n\nb\n", { heading: "### Log" })).toBe(
+    "Tasks/A.md: the first heading ### Log is in the quote that starts on line 8, and the text would stand outside of it. Give another heading",
+  );
+  // The first one counts, so the text does not go to the other one without a word.
+  const both = "> [!note]\n> ### Log\n\npara\n\n### Log\n\n- x\n";
+  expect(why(both, { heading: "### Log" })).toBe(
+    "Tasks/A.md: the first heading ### Log is in the quote that starts on line 6, and not the one on line 11. Give another heading",
+  );
+  expect(after(both, { heading: "### Log", addHeading: true })).toEqual(["ER-40"]);
+  // Behind the real one, the quote is a part of the next section.
+  expect(after("### Log\n\n- x\n\n> ### Log\n", { heading: "### Log", text: "- y" })).toBe("### Log\n\n- x\n- y\n\n> ### Log\n");
 });
 
 test("a definition in the text changes no link of the body, and a link can come along (ER-45)", () => {
   expect(after("See [a].\n\n## Log\n", "[a]: Tasks/A.md")).toEqual(["ER-45"]);
   expect(after("See [b].\n\n## Log\n", "[a]: Tasks/A.md")).toBe("See [b].\n\n## Log\n\n[a]: Tasks/A.md\n");
   expect(after("## Log\n", "[[A]] and [a](A.md)")).toBe("## Log\n\n[[A]] and [a](A.md)\n");
+});
+
+test("a footnote of one word can be added, and changes nothing else (ER-45)", () => {
+  const body = "See[^1] and[^2].\n\n[^1]: One\n\n## Log\n";
+  for (const text of ["[^2]: https://example.com", "[^2]: B.md", "[^2]: Two words"]) expect([text, after(body, text)]).toEqual([text, `${body}\n${text}\n`]);
+  // Another definition stays one, also beside a footnote.
+  expect(after("See [a] and[^2].\n\n## Log\n", "[^2]: B.md\n[a]: B.md")).toEqual(["ER-45"]);
 });
 
 const expansion = (body: string, mode = "once") =>
@@ -184,6 +224,37 @@ test("no text goes into a block that a change of type left (ER-46)", () => {
   const block = "```typedmark-preserved\nold\n```\n";
   expect(after(`## Log\n\n${block}`, "x")).toBe(`## Log\n\n${block}\nx\n`);
   expect(after("## Log\n\n```typedmark-preserved\nold\n", "x")).toEqual(["ER-46"]);
+  // A change of type looks for the last code block, so no other one goes behind it, and no second one comes.
+  for (const text of ["```js\na\n```", "- a\n\n  ~~~\n  b\n  ~~~", "> ```\n> a\n> ```"]) {
+    expect([text, after(`## Log\n\n${block}`, text)]).toEqual([text, ["ER-46"]]);
+    expect([text, after(`## Log\n\n${block}`, { heading: "New", addHeading: true, text })]).toEqual([text, ["ER-46"]]);
+    expect([text, after(`## Log\n\n## Notes\n\n${block}`, text)]).toEqual([text, `## Log\n\n${text}\n\n## Notes\n\n${block}`]);
+  }
+  expect(after(`## Log\n\n## Notes\n\n${block}`, block)).toEqual(["ER-46"]);
+  expect(after(`## Log\n\n${block}`, "    indented code")).toBe(`## Log\n\n${block}\n    indented code\n`);
+});
+
+test("text behind the block of a change of type does not cost the block (ER-46, RT-19)", () => {
+  const moving = start("## Log\n", HEADINGS, {
+    ".typedmark/schemas/task.md": schema("Tasks", { size: { type: "text", nullable: true } }, { headings: HEADINGS }),
+    ".typedmark/schemas/memo.md": schema("Memos", {}),
+    "Tasks/B.md": "---\nnote_type: task\ntitle: B\nsize: big\n---\n## Log\n\n- a\n",
+  });
+  const to = (type: string) => {
+    const plan = planRetype(moving.reading(), moving.files.has("Tasks/B.md") ? "Tasks/B.md" : "Memos/B.md", type, {});
+    expect(plan.unresolved).toEqual([]);
+    moving.apply(plan.edit!);
+  };
+  to("memo");
+  const path = [...moving.files.keys()].find((file) => file.endsWith("/B.md"))!;
+  expect(moving.read(path)).toContain("size: big");
+  const plan = capture(moving, { path, heading: "Later", addHeading: true, text: "- late" });
+  expect(plan.unresolved).toEqual([]);
+  moving.apply(plan);
+  expect(moving.read(path)).toEndWith("```\n\n## Later\n\n- late\n");
+  to("task");
+  const back = moving.read([...moving.files.keys()].find((file) => file.endsWith("/B.md"))!);
+  expect([back.includes("size: big"), back.includes("- late"), back.includes("typedmark-preserved")]).toEqual([true, true, false]);
 });
 
 test("a marker in the text is one that the note can have, or the text is refused (ER-45)", () => {
@@ -192,6 +263,24 @@ test("a marker in the text is one that the note can have, or the text is refused
   expect(after("## Log\n", "<!-- /typedmark:expansion -->")).not.toBeString();
   expect(after(`## Log\n\n${expansion("A")}`, expansion("B"))).not.toBeString();
   expect(after(`## Log\n\n## Notes\n\n${expansion("A")}`, expansion("A").split("\n")[0]!)).not.toBeString();
+  const region = ['<!-- typedmark:template-region {"id":"one"} -->', "<!-- /typedmark:template-region -->"];
+  for (const [marker, name] of [
+    [region[0]!, "a template region"],
+    [region[1]!, "a template region"],
+    [expansion("A").split("\n")[0]!, "an expansion"],
+    ["<!-- /typedmark:expansion -->", "an expansion"],
+  ] as const)
+    expect([marker, after("## Log\n", marker), why("## Log\n", marker)]).toEqual([
+      marker,
+      ["ER-45"],
+      `Tasks/A.md: the text has a marker of ${name} without its other one`,
+    ]);
+  expect(after("## Log\n", `\`\`\`\n${region[0]}\n\`\`\``)).toBeString();
+  // Nobody can refresh a text that is not in the note yet.
+  expect(after("## Log\n", expansion("A", "auto"))).toBe(`## Log\n\n${expansion("A", "auto")}`);
+  expect(why("## Log\n", expansion("Old", "auto"))).toBe(
+    "Tasks/A.md: expansion own: the text between its markers is not the current one. Add it with the current text",
+  );
 });
 
 test("a delimiter in the text is no frontmatter", () => {
@@ -235,8 +324,11 @@ test("only the note that the caller saw gets the text, and half of a write stops
   const moving = start("## Log\n");
   const seen = digest(bytesOf(moving.read(LOG)));
   expect(capture(moving, { digest: seen }).unresolved).toEqual([]);
+  // The plan says which text it read, also when something is against it.
+  expect([capture(moving, {}).digest, capture(moving, { heading: "Other" }).digest]).toEqual([seen, seen]);
   moving.write(LOG, `${moving.read(LOG)}more\n`);
   expect(capture(moving, { digest: seen }).unresolved.map(({ rule }) => rule)).toEqual(["ER-14"]);
+  expect(capture(moving, { digest: seen }).digest).toBeUndefined();
   expect(capture(moving, { path: "Tasks/None.md" }).unresolved.map(({ rule }) => rule)).toEqual(["ER-14"]);
   expect(planCapture(moving.reading("half of a write"), { path: LOG, text: "x" }).unresolved).toEqual([{ rule: "ER-14", message: "half of a write" }]);
 });

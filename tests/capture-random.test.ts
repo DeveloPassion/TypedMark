@@ -33,6 +33,8 @@ const BLOCKS = [
   "---",
   "[ref]: A.md",
   "See [ref] and [other].",
+  "A note[^1] and[^2].",
+  "[^1]: [[A]]",
   "### Deeper",
   "## Log",
   "## Notes",
@@ -54,6 +56,7 @@ const TEXTS = [
   "===",
   "[other]: B.md",
   "[ref]: B.md",
+  "[^2]: https://example.com",
   "###### Six",
   "\n\nx\n\n",
 ];

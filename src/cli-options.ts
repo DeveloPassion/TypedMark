@@ -7,7 +7,7 @@ import { editDistance } from "./suggest-types";
  * `[...]` can be left out, `...` can be given again, and `a|b` without spaces are the only values.
  * Each command but `capabilities` takes `--schemas` too, so the table does not repeat it.
  */
-const FORMS: ReadonlyArray<readonly [command: string, syntax: string, about: string]> = [
+const FORMS: ReadonlyArray<readonly [command: string, syntax: string, about: string, more?: string]> = [
   ["capabilities", "", "Show the versions, extensions, and operations of this tool"],
   [
     "validate",
@@ -51,11 +51,13 @@ const FORMS: ReadonlyArray<readonly [command: string, syntax: string, about: str
     "capture",
     "<collection> <note-path> [--text <text> | --file <markdown-file>] [--heading <heading>] [--add-heading] [--digest <digest>] [--write]",
     "Add text to a note, at the end of a section",
+    "Without --heading, the text goes under the heading that the type of the note names with capture_h2. --add-heading adds a heading that the type does\nnot name. A text that starts with two dashes is written --text=<text>. <digest> is digest in the answer without --write: give it back, and only the\ntext of the note that you saw gets the new one.",
   ],
   [
     "delete",
     "<collection> <note-path> [--digest <digest>] [--accept <list>] [--write]",
     "Remove the file of a note for good; `edit --set deleted=true` only marks it",
+    "<list> is left.accept in the answer without --write. It names the links and the files that stay behind, and the text of the note. <digest> is digest\nin that answer: give it back when nothing stays behind, and only the text that you saw goes away.",
   ],
   [
     "repair",
@@ -158,9 +160,11 @@ function overview(): string {
   ].join("\n");
 }
 /** One form of a command, with each option on a line of its own. */
-function helpOf([command, syntax, about]: (typeof FORMS)[number]): string {
+function helpOf([command, syntax, about, more]: (typeof FORMS)[number]): string {
   const [places = "", ...options] = syntaxOf(command, syntax).split(/ (?=\[?--)(?<!\| )/u);
-  return [`Usage: ${`${PROGRAM} ${command} ${places}`.trim()}`, ...options.map((option) => `         ${option}`), "", about].join("\n");
+  return [`Usage: ${`${PROGRAM} ${command} ${places}`.trim()}`, ...options.map((option) => `         ${option}`), "", about, ...(more ? ["", more] : [])].join(
+    "\n",
+  );
 }
 
 /** The option that a caller can have meant: one with a typing mistake, or the start of its name. */
@@ -178,7 +182,7 @@ function near(name: string, known: Iterable<string>): string | undefined {
 /**
  * Read the arguments of a call. Each one must be known to the command: one that is left out
  * without a word can change what is written. After a separate `--`, each argument is a place, so
- * a path can start with two dashes.
+ * a path can start with two dashes. The value of an option is the next argument, or it follows a `=`.
  */
 export function parseCall([command = "", ...args]: readonly string[]): Call {
   const [plain, ...others] = formsOf(command);
@@ -197,19 +201,22 @@ export function parseCall([command = "", ...args]: readonly string[]): Call {
       places.push(argument);
       continue;
     }
-    const option = form.options.get(argument) ?? refuseOption(argument);
-    const earlier = values.get(argument);
+    // A value behind the first `=` belongs to the option, whatever it starts with.
+    const [name, attached] = argument.split(/=(.*)/su) as [string, string | undefined];
+    const option = form.options.get(name) ?? refuseOption(name);
+    const earlier = values.get(name);
     if (!option.valued) {
-      values.set(argument, []);
+      if (attached !== undefined) refuse(`${form.name}: ${name} takes no value`);
+      values.set(name, []);
       continue;
     }
-    const value = given[++index];
+    const value = attached ?? given[++index];
     // Another option is no value. The value of a field can start with two dashes, after its `=`.
-    if (!value || value === "--" || form.options.has(value)) return refuse(`${form.name}: ${argument} needs a value`);
-    if (value.startsWith("--")) return refuseDashes(argument, option, value);
-    if (option.values && !option.values.includes(value)) refuse(`${form.name}: ${argument} must be ${listed(option.values)}`);
-    if (earlier && !option.many) refuse(`${form.name} takes ${argument} only once`);
-    values.set(argument, [...(earlier ?? []), value]);
+    if (!value || (attached === undefined && (value === "--" || form.options.has(value)))) return refuse(`${form.name}: ${name} needs a value`);
+    if (value.startsWith("--") && (option.path || attached === undefined)) return refuseDashes(name, option, value);
+    if (option.values && !option.values.includes(value)) refuse(`${form.name}: ${name} must be ${listed(option.values)}`);
+    if (earlier && !option.many) refuse(`${form.name} takes ${name} only once`);
+    values.set(name, [...(earlier ?? []), value]);
   }
   if (end >= 0) places.push(...args.slice(end + 1));
   if (places.length > form.places) {
@@ -237,14 +244,10 @@ export function parseCall([command = "", ...args]: readonly string[]): Call {
   };
 
   function refuseDashes(name: string, { path }: Option, value: string): never {
-    return refuse(`${form.name}: the value of ${name} cannot start with two dashes${path ? `. Write the path as ${oneLine(`./${value}`)}` : ""}`);
+    const right = path ? `Write the path as ${oneLine(`./${value}`)}` : `Write it as ${JSON.stringify(oneLine(`${name}=${value}`))}`;
+    return refuse(`${form.name}: the value of ${name} cannot start with two dashes. ${right}`);
   }
-  function refuseOption(argument: string): never {
-    const [name, value] = argument.split(/=(.*)/su) as [string, string | undefined];
-    const option = form.options.get(name);
-    if (option?.valued && value!.startsWith("--")) return refuseDashes(name, option, value!);
-    if (option?.valued) return refuse(`${form.name}: ${name} takes its value as the next argument: ${name} ${JSON.stringify(oneLine(value!))}`);
-    if (option) return refuse(`${form.name}: ${name} takes no value`);
+  function refuseOption(name: string): never {
     const meant = nearby(name);
     const path = /[./\\]/u.test(name) && form.places ? ` Write a path that starts with -- as ${oneLine(`./${name}`)}.` : "";
     return refuse(`${form.name} has no option ${oneLine(name)}.${path} ${meant ? `Did you mean ${meant}?` : takes}`);

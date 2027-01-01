@@ -56,7 +56,10 @@ test("an option with one value is given once, and the others as often as wanted"
 });
 
 test("a value stands behind its option, and can start with one dash", () => {
-  expect(refusal("edit", "c", "n", ...S, "--set=title=x")).toBe('edit: --set takes its value as the next argument: --set "title=x"');
+  expect(parseCall(["edit", "c", "n", ...S, "--set=title=x", "--set", "b=2"])!.all("--set")).toEqual(["title=x", "b=2"]);
+  expect(refusal("edit", "c", "n", ...S, "--set=")).toBe("edit: --set needs a value");
+  expect(refusal("validate", "c", ...S, "--scope=cor")).toBe("validate: --scope must be core or full");
+  expect(refusal("create", "c", "t", ...S, "--name=a", "--name", "b")).toBe("create takes --name only once");
   expect(refusal("edit", "c", "n", ...S, "--write=true")).toBe("edit: --write takes no value");
   expect(refusal("edit", "c", "n", ...S, "--sets=title=x")).toEndWith("Did you mean --set?");
   for (const rest of [[], [""], ["--write"], ["--"]]) expect(refusal("edit", "c", "n", ...S, "--set", ...rest)).toBe("edit: --set needs a value");
@@ -66,9 +69,14 @@ test("a value stands behind its option, and can start with one dash", () => {
   expect([call.option("--name"), call.all("--set"), call.has("--write")]).toEqual(["-5", ["a=--write"], false]);
 });
 
-test("a value cannot start with two dashes, and the refusal gives the form that works", () => {
+test("a value starts with two dashes only behind a =, and the refusal gives the form that works", () => {
   const dashes = "cannot start with two dashes";
-  for (const given of [["--name=--n"], ["--name", "--n"]]) expect(refusal("create", "c", "t", ...S, ...given)).toBe(`create: the value of --name ${dashes}`);
+  expect(refusal("create", "c", "t", ...S, "--name", "--n")).toBe(`create: the value of --name ${dashes}. Write it as "--name=--n"`);
+  for (const text of ["--- x", "---", "--", "--write", "--help", "a=--b", "--\n--x"]) {
+    const call = parseCall(["capture", "c", "n", ...S, `--text=${text}`])!;
+    expect([call.option("--text"), call.has("--write")]).toEqual([text, false]);
+    expect(informationOf(["capture", "c", "n", `--text=${text}`])).toBeUndefined();
+  }
   for (const given of [["--note", "--x.md"], ["--note=--x.md"]])
     expect(refusal("validate", "c", ...S, ...given)).toBe(`validate: the value of --note ${dashes}. Write the path as ./--x.md`);
   expect(refusal("validate", "c", "--schemas", "--s")).toEndWith("Write the path as ./--s");

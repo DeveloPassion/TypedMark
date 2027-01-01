@@ -61,11 +61,14 @@ const linesOf = (text: string) => text.split(/\r\n|\r|\n/u);
  * heading, a link, or a marker of the body would be read in another way.
  */
 export function planCapture(reading: Reading, { path, text, heading, addHeading, digest: seen, runtime }: CaptureRequest): EditPlan {
-  return planAsked(reading, (model, disk): EditRequest | EditIssue => {
+  let found: string | undefined;
+  const plan = planAsked(reading, (model, disk): EditRequest | EditIssue => {
     const own = logicalPath(path, reading);
     if (!model.documents.some((document) => document.path === own)) return { rule: "ER-14", message: `${path} is not a note in the collection` };
     const bytes = reading.files.read(disk.of(own));
-    if (seen !== undefined && digest(bytes) !== seen) return { rule: "ER-14", message: `${path} changed since it was read. Read it again` };
+    const now = digest(bytes);
+    if (seen !== undefined && now !== seen) return { rule: "ER-14", message: `${path} changed since it was read. Read it again` };
+    found = now;
     if (!isUtf8(bytes)) return { rule: "ER-14", message: `${path} is not valid UTF-8, so its text cannot be written again` };
     const type = model.notes.find((note) => note.path === own)?.noteType;
     const isBroken = type !== undefined && model.schemaIssues?.has(type) === true;
@@ -80,6 +83,7 @@ export function planCapture(reading: Reading, { path, text, heading, addHeading,
       return { rule: error.rule_id, message: `${path}: ${error.message}` };
     }
   });
+  return found === undefined ? plan : { ...plan, digest: found };
 }
 
 function targetOf(heading: string | undefined, rules: HeadingRules | undefined, type: string | undefined): Target {
@@ -118,6 +122,9 @@ function addition(whole: string, given: string, target: Target, asked: Asked): A
   const found = outline.headings.findIndex(({ depth, text: own }) => depth === target.depth && same(own, target.text));
   const isNew = found < 0;
   const own = outline.headings[found];
+  /** The number of the line in the file, for a line of the body that is counted from 1. */
+  const inFile = (line: number) => linesOf(whole.slice(0, start)).length - 1 + line;
+  if (own?.isInside) refuseContained(own, outline, inFile);
   let bound: number;
   if (own) {
     const next = outline.headings[found + 1];
@@ -131,7 +138,8 @@ function addition(whole: string, given: string, target: Target, asked: Asked): A
   /** The last line that the text follows, or -1 for the start of the body. */
   let last = bound - 1;
   while (last > first && isBlank(lines[last])) last--;
-  refuseInside(last, lines, outline, ranges, linesOf(whole.slice(0, start)).length - 1);
+  refuseInside(last, lines, outline, ranges, inFile(0));
+  refuseBehindPreserved(last, text, outline);
 
   // Text and headings go in with the line ending of the note. A last line without one gets it, and the added text has none then.
   const isOpen = last === lines.length - 1;
@@ -167,8 +175,13 @@ function contentOf(given: string, target: Target): string[] {
       "ER-45",
       `the text has the heading ${"#".repeat(higher.depth)} ${higher.text}, which must be deeper than ${"#".repeat(target.depth)} ${target.text}`,
     );
+  for (const kind of ["expansion", "template-region"] as const)
+    if (parseBodyRegions(lines.join("\n"), kind).failures.some(({ rule }) => UNMATCHED.has(rule)))
+      refuse("ER-45", `the text has a marker of ${kind === "expansion" ? "an expansion" : "a template region"} without its other one`);
   return lines;
 }
+/** A start marker without an end, and an end marker without a start. */
+const UNMATCHED = new Set(["RHT-101", "RHT-102", "RHT-187", "RHT-188"]);
 
 /** The headings that a new one goes in front of, or the reason against a new one (ER-41, ER-42). */
 function laterHeadings(target: Target, { rules, type, isBroken, addHeading }: Asked): readonly string[] {
@@ -192,6 +205,26 @@ function headingLine({ depth, text }: Target): string {
     return own?.depth === depth && own.text === text && !more.length;
   });
   return line ?? refuse("ER-42", `${text} cannot be the text of a heading`);
+}
+
+/** A quote or a list item keeps what its author put there, and the text would stand behind it (ER-40). */
+function refuseContained(own: BodyOutline["headings"][number], { headings, blocks }: BodyOutline, inFile: (line: number) => number): never {
+  const block = blocks.find(({ startLine, endLine }) => startLine <= own.startLine && own.startLine <= endLine)!;
+  const other = headings.find(({ depth, text, isInside }) => !isInside && depth === own.depth && same(text, own.text));
+  const first = `the first heading ${"#".repeat(own.depth)} ${own.text} is in the ${kindOf(block.type)} that starts on line ${inFile(block.startLine)}`;
+  return refuse(
+    "ER-40",
+    `${first}, ${other ? `and not the one on line ${inFile(other.startLine)}` : "and the text would stand outside of it"}. Give another heading`,
+  );
+}
+
+/** A change of type looks for its block as the last fenced code block of the body, and a note has one (RT-13). */
+function refuseBehindPreserved(last: number, text: readonly string[], { blocks, fences }: BodyOutline): void {
+  const added = outlineOf(text.join("\n")).fences;
+  if (added.includes(BLOCK_INFO) && fences.includes(BLOCK_INFO))
+    refuse("ER-46", "the text has a block that keeps what a change of type left over, and the note can have only one");
+  if (added.length && blocks.some(({ info, startLine }) => info === BLOCK_INFO && startLine - 1 <= last))
+    refuse("ER-46", "the text has a code block and would stand behind the block that keeps what a change of type left over, which must be the last code block");
 }
 
 /** The places between two lines of one block, where nobody can add text without a change of that block (ER-46, ER-45). */
@@ -286,10 +319,13 @@ const linksIn = (body: string): Part[] => {
     ...failures.map(({ source }) => ({ raw: source.raw, at: source.start })),
   ];
 };
-/** What each link opens for a program that shows Markdown. A definition in one place of a body is for all of it. */
+/**
+ * What each link opens for a program that shows Markdown. A definition in one place of a body is for all of it. `[^1]` is a footnote for the
+ * programs that know it, and a text for the others, so a footnote with one word defines another name here.
+ */
 const shownLinksIn = (body: string): Part[] => {
   const links: Part[] = [];
-  const walker = new Parser().parse(body).walker();
+  const walker = new Parser().parse(body.replace(/^((?:[ \t>*+-]|\d{1,9}[.)])*\[)\^(?=[^\]\r\n]+\]:)/gmu, "$1\uE000")).walker();
   let line = 1;
   for (let event = walker.next(); event; event = walker.next()) {
     const { node, entering } = event;

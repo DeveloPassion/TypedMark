@@ -356,11 +356,13 @@ of the note, so everything that `edit` does follows. When the row is not where t
 rule `CM-421`: make the view again. See the [decision about moves](docs/decisions/093-moves-in-a-view.md).
 `typedmark capture <collection> <note-path> --text <text>|--file <file> [--heading <heading>] [--add-heading] [--digest <digest>] [--write]` adds text at
 the end of the section of a heading. Without `--heading`, the type of the note says where. `--add-heading` adds a heading that the type does not
-name. Text that Markdown would read as a part of the text around it is refused.
+name. Text that Markdown would read as a part of the text around it is refused, and so is a heading in a quote or a list item. `digest` in the
+answer names the text of the note that the plan read, and `--digest` takes it back.
 `typedmark delete <collection> <note-path> [--digest <digest>] [--accept <list>] [--write]` removes the file of a note, and its link from each
 `inverse` field of another note. Every other link to it stays. `left.links` names them, `leftBehind` the other files in the folder of the note, and
-`notRewritten` the canvases, bases, templates, and views that name it. While one of them has an entry, the rule `ER-38` refuses the deletion, until
-`--accept` gives back the name of the list, which is in `left.accept`. To only mark a note as deleted, use `edit --set deleted=true`.
+`notRewritten` the canvases, bases, templates, and views that name it, and the notes whose link only a program such as Obsidian opens. While one of
+them has an entry, the rule `ER-38` refuses the deletion, until `--accept` gives back `left.accept`, which names the list and the text of the note.
+When one of them changed since then, the deletion is refused. When nothing stays behind, `--digest` with the `digest` of the answer does the same. To only mark a note as deleted, use `edit --set deleted=true`.
 See the [decision about both](docs/decisions/096-delete-and-capture.md).
 `typedmark create <collection> <note-type> [--set field=yaml]... [--name <name>]
 [--write]` creates one note from its type: its path, values, template, and
@@ -404,8 +406,8 @@ stays when it has a comment. A later `update` or `add` needs a system whose meta
 In these commands, a value that is not YAML and a field that is given twice end with exit code 2.
 In every command, so do an option that the command does not have, an option without its value, an
 option with one value that is given twice, and an argument too much. One line says which one, with the
-option that is near. The value of an option is the next argument: `--set status=done`, not `--set=status=done`.
-That value cannot start with `--`, so a path is written with `./` there: `--note ./--x.md`. As a note or a target,
+option that is near. The value of an option is the next argument, as in `--set status=done`, or follows a `=`, as in `--set=status=done`.
+A value that starts with `--` needs the `=`: `--text=---`. A path is written with `./` then: `--note ./--x.md`. As a note or a target,
 a path that starts with `--` is written the same way, or goes after a separate `--` at the end:
 `typedmark rename <collection> -- --old.md new.md`. All options go before that `--`.
 PowerShell takes a plain `--` away from an installed command, so write `./` there.

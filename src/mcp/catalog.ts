@@ -241,6 +241,7 @@ interface EditPlan extends Changes, Plan {
   removed: string[];                                  // paths that get empty by a move or a deletion
   recased?: Array<{ from: string; to: string }>;
   noEffect?: Array<{ field: string; item: unknown; action: "add" | "remove" }>; // items that the list has, or has not, already, or that are given twice
+  digest?: string;                                    // the note as the plan read it, in capture and delete
   findings?: AddedFinding[];                          // what the change makes worse; it does not stop the write
 }`;
 
@@ -641,13 +642,13 @@ return { unresolved, diff, plan };`,
   {
     name: "delete",
     description:
-      "Plans to remove the file of one note for good. Its links leave the fields with an inverse in other notes. Each other link to it stays as it is, and so does each other file in its own folder: left.links and leftBehind name them, and notRewritten names each canvas, base, template, and view with the note. unresolved has the rule ER-38 until accept gives back left.accept. Show this list to the person first. A list that changed since then is refused. It writes nothing before apply(plan). To only mark a note as deleted, use edit with deleted: true.",
+      "Plans to remove the file of one note for good. Its links leave the fields with an inverse in other notes. Each other link to it stays as it is, and so does each other file in its own folder: left.links and leftBehind name them, and notRewritten names each canvas, base, template, and view with the note, and each note whose link only a program such as Obsidian opens. unresolved has the rule ER-38 until accept gives back left.accept. Show this list to the person first. When the list or the text of the note changed since then, it is refused. When nothing stays behind, give back digest instead, so that only the text of this plan goes. It writes nothing before apply(plan). To only mark a note as deleted, use edit with deleted: true.",
     words: "remove erase trash destroy file note hard permanently",
     writes: true,
     parameters: [{ name: "path", type: "text", about: "the path of the note from the root of the collection, with .md" }],
     options: [
       { name: "digest", type: "text", about: "the digest of the note as it was read; another text is refused" },
-      { name: "accept", type: "text", about: "left.accept of the plan whose links and files may stay" },
+      { name: "accept", type: "text", about: "left.accept of the plan whose links and files may stay, and whose text of the note may go" },
     ],
     returns: "DeletionPlan",
     types: `${EDITED}
@@ -655,7 +656,7 @@ interface DeletionPlan extends EditPlan {
   left?: {
     links: LeftLink[];    // links to the note that stay
     nowReach: LeftLink[]; // links that stood for several files, and that reach one without the note
-    accept?: string;      // the name of this list, for the option accept; absent when nothing stays
+    accept?: string;      // the name of this list and of the text of the note, for the option accept; absent when nothing stays
   };
 }
 interface LeftLink {
@@ -664,8 +665,8 @@ interface LeftLink {
   line?: number; expansion?: string;     // the line in the file; with expansion, the link is in its start marker
   after: string | null; problem?: string; // the file that it reaches then
 }`,
-    example: `${SAMPLE}const { left, leftBehind, unresolved, plan } = typedmark.delete("Tasks/Call Ana.md");
-return { left, leftBehind, unresolved, plan }; // then typedmark.delete(path, { accept: left.accept })`,
+    example: `${SAMPLE}const { digest, left, leftBehind, notRewritten, unresolved, plan } = typedmark.delete("Tasks/Call Ana.md");
+return { digest, left, leftBehind, notRewritten, unresolved, plan }; // then typedmark.delete(path, { accept: left.accept })`,
     run: (session, { path, digest, accept }) => {
       const { collectionRoot } = session.collection;
       const reading = session.reading();

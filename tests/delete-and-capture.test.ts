@@ -249,8 +249,11 @@ test("capture takes a text or a file, and shows the plan before it writes (RHT-3
   const diff = [{ path: A, parts: [{ line: 4 }, { line: 10, old: [], new: ["- two"] }] }];
   expect(run(root, "capture", A, "--text", "- two")).toMatchObject({ status: 0, answer: { unresolved: [], files: [A], diff, findings: [], written: false } });
   expect(filesIn(root)).toEqual(sorted(texts));
-  fs.writeFileSync(join(root, "../typedmark-capture.txt"), "\ufeff- two\r\n- three\r\n");
-  const file = join(root, "../typedmark-capture.txt");
+  // A folder of its own, because other runs of this test use the same temporary folder.
+  const beside = fs.mkdtempSync(join(tmpdir(), "typedmark-text-"));
+  roots.push(beside);
+  const file = join(beside, "text.txt");
+  fs.writeFileSync(file, "\ufeff- two\r\n- three\r\n");
   expect(run(root, "capture", A, "--file", file, "--write")).toMatchObject({ status: 0, answer: { written: true } });
   fs.rmSync(file);
   expect(fs.readFileSync(join(root, A), "utf8")).toEndWith("## Log\n\n- one\n- two\n- three\n");

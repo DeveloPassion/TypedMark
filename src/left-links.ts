@@ -1,3 +1,4 @@
+import { isScalar, parseDocument, visit } from "yaml";
 import { lineStart, parseBodyRegions } from "./body-regions";
 import { textOf } from "./bytes";
 import type { CollectionFiles } from "./collection-files";
@@ -15,8 +16,10 @@ import {
   resolveNoteLink,
   storedLinks,
 } from "./note-links";
+import { dirname, join } from "./posix-path";
 import type { ValidationResult } from "./types";
 import { linksOf } from "./writer-values";
+import { YAML } from "./yaml-options";
 
 /** A link whose note goes away. It stays as its author wrote it (ER-36). */
 export interface LeftLink {
@@ -41,7 +44,7 @@ export interface LeftLinks {
   links: LeftLink[];
   /** Links that reached nothing, because their name stood for several files, and that reach one without the deleted note. Nobody has to accept them. */
   nowReach: LeftLink[];
-  /** The name of the list: the links, the files that stay in the folder of the note, and the files that name it. Absent when nothing stays. */
+  /** The name of the list: the text of the note, the links, the files that stay in its folder, and the files that name it. Absent when nothing stays. */
   accept?: string;
 }
 /** A link with the expansion whose text has it. That text can be made again in the same write. */
@@ -58,6 +61,26 @@ function find(model: CollectionModel, source: string, link: ParsedNoteLink, targ
     if (!(error instanceof NoteLinkError)) throw error;
     return { after: null, problem: error.message };
   }
+}
+
+/**
+ * Whether a link that the format does not resolve opens the note in a program such as Obsidian. Such a program ignores the case of letters, takes the
+ * end of a path for the whole one, and knows the aliases of a note without a type. A link that can mean several files is not one of these.
+ */
+export type OpensByName = (link: ParsedNoteLink, source: string) => boolean;
+export function openedByName(model: CollectionModel, gone: string): OpensByName {
+  const spelled = (text: string) => text.trim().normalize("NFC").toLowerCase();
+  const own = spelled(gone).replace(/\.md$/u, "");
+  const given: unknown = (model.notes.find(({ path }) => path === gone) ?? model.documents.find(({ path }) => path === gone))?.stored.aliases;
+  const aliases = new Set((Array.isArray(given) ? given : [given]).flatMap((alias) => (typeof alias === "string" ? [spelled(alias)] : [])));
+  return (link, source) => {
+    const target = spelled(link.target);
+    const path = target.replace(/\.md$/u, "").replace(/^\/+/u, "");
+    const isNamed = (link.form === "wikilink" && aliases.has(target)) || `/${own}`.endsWith(`/${path}`) || join(spelled(dirname(source)), path) === own;
+    if (!path || !isNamed) return false;
+    const { after, problem } = find(model, source, link);
+    return after === null && problem === undefined;
+  };
 }
 
 interface Source {
@@ -78,14 +101,29 @@ interface Source {
   above: string;
   links: BodyLinkInspection["links"];
   markers: readonly ExpansionLink[];
+  opens: OpensByName;
 }
 const linesIn = (text: string): number => text.match(/\r\n|\r|\n/gu)?.length ?? 0;
 
-/** The links of one note that reach the note which goes away, and those that reach a file only without it. */
-export function leftLinks({ model, after, gone, note, place, managed, changes, front, body, above, links, markers }: Source): LinkInRegion[] {
+/**
+ * The links behind the colon of a definition such as `[^1]: [[Note]]`. CommonMark keeps no text of it, so no reader of links sees it,
+ * but it is text of the body outside code (NL-34), and Obsidian opens it.
+ */
+const inDefinitions = (body: string, known: BodyLinkInspection["links"]): BodyLinkInspection["links"] => {
+  const plain = body.replace(/^((?:[ \t>*+-]|\d{1,9}[.)])*\[(?:\\.|[^\]\\\r\n])+\]):/gmu, "$1 ");
+  if (plain === body) return [];
+  const starts = new Set(known.map(({ source }) => source.start));
+  return inspectBodyLinks(plain).links.filter(({ source }) => !starts.has(source.start));
+};
+
+/** The links of one note that reach the note which goes away, and those that reach a file only without it. `byName` is set when it has a link that only another program opens. */
+export function leftLinks(source: Source): { links: LinkInRegion[]; byName: boolean } {
+  const { model, after, gone, note, place, managed, changes, front, body, above, links, markers, opens } = source;
   const { path } = note;
+  let byName = false;
   const look = (link: ParsedNoteLink, at: Omit<LinkInRegion, "path" | "link" | "after" | "problem">, targets?: string[]): LinkInRegion[] => {
     if (!link.target) return [];
+    byName ||= opens(link, path);
     const before = find(model, path, link, targets).after;
     if (before !== null && before !== gone) return [];
     const found = find(after, place, link, targets);
@@ -106,7 +144,7 @@ export function leftLinks({ model, after, gone, note, place, managed, changes, f
     const link = parseNoteLink(raw);
     return link ? look(link, { line: lineOf(start), expansion: String((descriptor as { id?: unknown }).id) }) : [];
   });
-  const found = links.flatMap(({ source, ...link }) => look(link, { line: source.start }));
+  const found = [...links, ...inDefinitions(body, links)].flatMap(({ source, ...link }) => look(link, { line: source.start }));
   const regions = found.length
     ? parseBodyRegions(body, "expansion").regions.map((region) => ({ ...region, id: (region.descriptor as { id?: unknown } | null)?.id }))
     : [];
@@ -114,7 +152,7 @@ export function leftLinks({ model, after, gone, note, place, managed, changes, f
     const region = regions.find(({ line, endLine }) => lineStart(body, line) < link.line! && link.line! < lineStart(body, endLine))?.id;
     return { ...link, line: lineOf(link.line!), ...(link.region === undefined && typeof region === "string" ? { region } : {}) };
   });
-  return [...fields, ...defaults, ...unread, ...inMarkers, ...inBody];
+  return { links: [...fields, ...defaults, ...unread, ...inMarkers, ...inBody], byName };
 }
 /** The mark of a link that reached nothing before. No expansion has this id. */
 const NEW = "";
@@ -124,7 +162,7 @@ const order = ({ path, line = 0, field = "", type = "", link }: LeftLink) => [pa
 export function listOf(
   gone: string,
   found: readonly LinkInRegion[],
-  plan: Pick<EditPlan, "files" | "moves" | "refreshed" | "leftBehind" | "notRewritten">,
+  plan: Pick<EditPlan, "files" | "moves" | "read" | "refreshed" | "leftBehind" | "notRewritten">,
 ): LeftLinks {
   const places = new Map(plan.moves.map(({ from, to }) => [from, to]));
   const refreshed = new Set(plan.refreshed.flatMap(({ path, expansions }) => expansions.map((id) => JSON.stringify([path, id]))));
@@ -153,7 +191,7 @@ export function listOf(
     links,
     nowReach: kept.filter(({ region }) => region === NEW).map(plain),
     ...(links.length || leftBehind.length || notRewritten.length
-      ? { accept: digestOfText(JSON.stringify([gone, links, leftBehind, notRewritten])).slice(0, 16) }
+      ? { accept: digestOfText(JSON.stringify([gone, plan.read.get(gone), links, leftBehind, notRewritten])).slice(0, 16) }
       : {}),
   };
 }
@@ -165,8 +203,8 @@ export function isAbout({ path, code, rule_id, field, expansion }: ValidationRes
   return link.expansion === undefined && (code === "invalid_note_link" || rule_id === "FDR-160") && field === link.field;
 }
 
-/** The files of the metadata directory with a link that reached the note: a template, a type, a view, or an automation. No rule is about such a link. */
-export function artifactsNaming(files: CollectionFiles, model: CollectionModel, after: CollectionModel, gone: string): string[] {
+/** The files of the metadata directory that name the note by a link or by its path: a template, a type, a view, or an automation. No rule is about such a name. */
+export function artifactsNaming(files: CollectionFiles, model: CollectionModel, after: CollectionModel, gone: string, opens: OpensByName): string[] {
   const metadata = typeof model.config.metadata_directory === "string" ? model.config.metadata_directory : ".typedmark";
   const own = files.list("").find(({ name, kind }) => kind === "folder" && name.normalize("NFC") === metadata.normalize("NFC"))?.name;
   const visit = (folder: string): string[] =>
@@ -175,11 +213,31 @@ export function artifactsNaming(files: CollectionFiles, model: CollectionModel, 
       if (kind === "folder") return visit(path);
       return kind === "file" && name.endsWith(".md") && names(textOf(files.read(path)), path) ? [path.normalize("NFC")] : [];
     });
+  const reaches = (link: ParsedNoteLink, path: string) => find(model, path, link).after === gone && find(after, path, link).after !== gone;
   const names = (text: string, path: string) =>
-    text.includes("[") &&
-    linksOf(text).some((raw) => {
-      const link = parseNoteLink(raw);
-      return !!link?.target && find(model, path, link).after === gone && find(after, path, link).after !== gone;
-    });
+    hasPath(text, gone) ||
+    (text.includes("[") &&
+      linksOf(text).some((raw) => {
+        const link = parseNoteLink(raw);
+        if (!link?.target) return false;
+        // A template writes a relative link for the folder of its notes, and that one is not known here.
+        const fromNote = { ...link, target: link.target.replace(/^(?:\.\.?\/)+/u, "") };
+        return reaches(link, path) || opens(link, path) || (fromNote.target !== link.target && !!fromNote.target && opens(fromNote, path));
+      }));
   return own === undefined ? [] : visit(own);
+}
+
+/** Whether a file has the path of the note as a value, as a view does that asks for it: `value: Tasks/A.md` in its frontmatter, or the same in JSON. */
+function hasPath(given: string, path: string): boolean {
+  const text = given.normalize("NFC");
+  if (text.includes(JSON.stringify(path))) return true;
+  const front = /^\uFEFF?---(?:\r\n|\r|\n)([\s\S]*?)^(?:---|\.\.\.)[ \t]*$/mu.exec(text)?.[1];
+  if (front === undefined) return false;
+  let found = false;
+  visit(parseDocument(front, YAML), (_, node) => {
+    if (!isScalar(node) || typeof node.value !== "string" || node.value.normalize("NFC") !== path) return undefined;
+    found = true;
+    return visit.BREAK;
+  });
+  return found;
 }

@@ -59,11 +59,14 @@ export function locateBodyBlocks(body: string): BodyBlock[] {
 }
 
 export interface BodyOutline {
-  /** Every heading, also one in a quote or a list, in the order of the body. */
-  headings: Array<{ depth: number; text: string; startLine: number; endLine: number }>;
+  /** Every heading, in the order of the body. `isInside` is set for one in a quote or a list. */
+  headings: Array<{ depth: number; text: string; startLine: number; endLine: number; isInside: boolean }>;
+  /** The info string of each fenced code block, also of one in a quote or a list. */
+  fences: string[];
   /** The blocks of the body itself. `items` are the first lines of the items of a list, and `info` is the one of a fenced code block. */
   blocks: Array<{ type: string; startLine: number; endLine: number; items?: number[]; info?: string }>;
 }
+const isFenced = (node: Node): boolean => node.type === "code_block" && (node as Node & { _isFenced?: boolean })._isFenced === true;
 /** The headings and the blocks of a body with their source lines from 1, for a writer that puts text between them. */
 export function outlineOf(body: string): BodyOutline {
   // Same pinned block-parser seam as extractHeadings.
@@ -75,19 +78,30 @@ export function outlineOf(body: string): BodyOutline {
     const [[startLine], [endLine]] = node.sourcepos as [[number, number], [number, number]];
     return { startLine, endLine };
   };
-  const outline: BodyOutline = { headings: [], blocks: [] };
+  const outline: BodyOutline = { headings: [], fences: [], blocks: [] };
   const walker = document.walker();
   for (let event = walker.next(); event; event = walker.next()) {
-    if (!event.entering || event.node.type !== "heading") continue;
+    if (!event.entering) continue;
+    if (isFenced(event.node)) outline.fences.push((event.node.info ?? "").trim());
+    if (event.node.type !== "heading") continue;
     const source = (event.node as SourceNode)._string_content;
     if (typeof source !== "string") throw new Error("CommonMark heading source is unavailable");
-    outline.headings.push({ depth: event.node.level, text: source.replace(/\r\n?|\n/g, " ").trim(), ...linesOf(event.node) });
+    outline.headings.push({
+      depth: event.node.level,
+      text: source.replace(/\r\n?|\n/g, " ").trim(),
+      ...linesOf(event.node),
+      isInside: event.node.parent?.type !== "document",
+    });
   }
   for (let node = document.firstChild; node; node = node.next) {
     const items: number[] = [];
     for (let item = node.type === "list" ? node.firstChild : null; item; item = item.next) items.push(linesOf(item).startLine);
-    const isFenced = node.type === "code_block" && (node as Node & { _isFenced?: boolean })._isFenced;
-    outline.blocks.push({ type: node.type, ...linesOf(node), ...(items.length ? { items } : {}), ...(isFenced ? { info: (node.info ?? "").trim() } : {}) });
+    outline.blocks.push({
+      type: node.type,
+      ...linesOf(node),
+      ...(items.length ? { items } : {}),
+      ...(isFenced(node) ? { info: (node.info ?? "").trim() } : {}),
+    });
   }
   return outline;
 }

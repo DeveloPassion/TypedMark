@@ -15,7 +15,7 @@ Status: 2026-12-28. Implements [#109](https://github.com/DeveloPassion/TypedMark
   with `--onlynote` moved the complete folder, and nothing said that the option did not count.
 - **An option can be repeated only when its syntax says so.** `--set` and `--source` can. A second
   `--schemas` was ignored. A second `--write` changes nothing, so it is accepted.
-- **The value of an option is the next argument.** `--set=status=done` was ignored. It is refused
+- **The value of an option is the next argument.** Since the [decision about `delete` and `capture`](096-delete-and-capture.md), it can also follow a `=`. `--set=status=done` was ignored. It is refused
   now, with the correct form. A second form would need its own rules for a value with a `=`.
   A value can start with one dash, and `--name -5` stays a name. It cannot start with two, because it
   would look like an option. The refusal says so, and gives `./--x.md` when the value is a path.

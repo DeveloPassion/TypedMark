@@ -87,6 +87,15 @@ test("the other side of each relationship goes too, and the field keeps its key 
   expect(moving.findings()).toEqual([]);
 });
 
+test("each link to the note leaves the field, in any form (ER-35)", () => {
+  const actions = ["[[A]]", "[[B]]", "[[Tasks/A|again]]", "[a](../Tasks/A.md)"];
+  const moving = new Moving({ ...pair(), "Projects/P.md": note("P", { actions }, "project"), "Tasks/A.md": note("A"), "Tasks/B.md": note("B") });
+  const plan = remove(moving, "Tasks/A.md");
+  expect([plan.unresolved, plan.left!.links]).toEqual([[], []]);
+  moving.apply(plan);
+  expect(moving.stored("Projects/P.md", "actions")).toBe('- "[[B]]"');
+});
+
 test("a single link becomes null, also in a note that is logically deleted (ER-35)", () => {
   const moving = new Moving({
     ...pair(),
@@ -108,8 +117,9 @@ test("a deletion that empties a field which needs a link is refused (ER-39)", ()
   expect(remove(single, "Projects/P.md").removed).toEqual([]);
   // The other direction has an empty list, and that is a value.
   expect(rules(remove(single, "Tasks/A.md"))).toEqual([]);
-  const list = new Moving({ ...pair({}, { min_items: 1 }), ...files });
-  expect(rules(remove(list, "Tasks/A.md"))).not.toEqual([]);
+  const list = new Moving({ ...pair({}, { min: 1, default_value: undefined }), ...files });
+  expect(list.findings()).toEqual([]);
+  expect(rules(remove(list, "Tasks/A.md"))).toEqual(["FDR-186"]);
   expect(rules(remove(list, "Projects/P.md"))).toEqual([]);
 });
 
@@ -158,6 +168,16 @@ test("a name that the deleted note shares reaches the other note then, or reache
     ["Tasks/B.md", 6, "[[A]]", "Projects/A.md"],
     ["Tasks/B.md", 6, "[[Tasks/A]]", null],
   ]);
+  // A field that takes tasks only does not reach the project, and a reader that does not know the field opens it.
+  const typed = new Moving({
+    "typedmark.md": config(),
+    [TASK]: schema("Tasks", { see: link(["task"]) }),
+    [PROJECT]: schema("Projects", {}),
+    "Tasks/A.md": note("A"),
+    "Projects/A.md": note("A", {}, "project"),
+    "Tasks/B.md": note("B", { see: "[[A]]" }),
+  });
+  expect(remove(typed, "Tasks/A.md").left!.links).toEqual([{ path: "Tasks/B.md", link: "[[A]]", field: "see", after: "Projects/A.md" }]);
   // A name of two notes opens none of them, so the link did not reach the deleted one, and nobody has to accept it.
   const other = new Moving({ ...pair(), "X/A.md": "one\n", "Y/A.md": "two\n", "Tasks/B.md": text(note("B"), "[[A]]\n") });
   const { unresolved, left } = remove(other, "X/A.md");
@@ -185,7 +205,93 @@ test("the caller accepts the list that it saw, and no other one (ER-38)", () => 
   moving.apply(plan);
   expect(moving.read("Tasks/B.md")).toBe(old);
   // An acceptance that nobody asked for does no harm.
-  expect(remove(moving, "Tasks/C.md", { accept: "another" }).unresolved).toEqual([]);
+  // A list that got empty is another one too, and says nothing about the text of the note.
+  expect(rules(remove(moving, "Tasks/C.md", { accept: "another" }))).toEqual(["ER-38"]);
+});
+
+test("the accepted list is no yes to another text of the note (ER-38)", () => {
+  const moving = new Moving({ ...pair(), "Tasks/A.md": note("A"), "Tasks/B.md": text(note("B"), "[[A]]\n") });
+  const { accept } = remove(moving, "Tasks/A.md").left!;
+  moving.write("Tasks/A.md", `${moving.read("Tasks/A.md")}A text that nobody saw.\n`);
+  expect(rules(remove(moving, "Tasks/A.md", { accept }))).toEqual(["ER-38"]);
+  moving.write("Tasks/B.md", text(note("B"), "no link\n"));
+  expect(rules(remove(moving, "Tasks/A.md", { accept }))).toEqual(["ER-38"]);
+  // Without a list, the digest of the plan does the same.
+  const { digest: seen, unresolved } = remove(moving, "Tasks/A.md");
+  expect([unresolved, seen]).toEqual([[], digest(bytesOf(moving.read("Tasks/A.md")))]);
+  expect(rules(remove(moving, "Tasks/A.md", { digest: seen! }))).toEqual([]);
+  moving.write("Tasks/A.md", `${moving.read("Tasks/A.md")}More.\n`);
+  expect(rules(remove(moving, "Tasks/A.md", { digest: seen! }))).toEqual(["ER-14"]);
+});
+
+test("the links in other forms of a definition are on the list with their lines, and code has none (NL-34)", () => {
+  const at = (body: string) =>
+    remove(new Moving({ ...pair(), "Tasks/A.md": note("A"), "Tasks/B.md": text(note("B"), body) }), "Tasks/A.md").left!.links.map(({ line, link }) => [
+      line! - 5,
+      link,
+    ]);
+  const one = [[1, "[[A]]"]];
+  for (const body of ["1. [^1]: [[A]]\n", "- > [^1]: ![[A|x]]\n", "[a\\]b]: [[A]]\n", '[a]: x.md "[[A]]"\n', "[^1]: [[A]]\r\n[b]: [[Nobody]]\r\n"])
+    expect([body, at(body).map(([line, link]) => [line, String(link).replace("![[A|x]]", "[[A]]")])]).toEqual([body, one]);
+  expect(at("[^1]:\n[[A]]\n")).toEqual([[2, "[[A]]"]]);
+  // Each link is there once, also beside a definition.
+  expect(at("[[A]]\n[^1]: [[A]]\n\n[^2]: [[A]]\n")).toEqual([
+    [1, "[[A]]"],
+    [2, "[[A]]"],
+    [4, "[[A]]"],
+  ]);
+  for (const body of ["    [^1]: [[A]]\n", "~~~\n[^1]: [[A]]\n~~~\n", "- a\n\n      [^1]: [[A]]\n", "> ```\n> [^1]: [[A]]\n> ```\n", "[^1]: `[[A]]`\n"])
+    expect([body, at(body)]).toEqual([body, []]);
+});
+
+test("a note whose link only another program opens is named, and its link is on no list (NL-18)", () => {
+  const named = (body: string, files: Files = {}, path = "Tasks/Method.md") => {
+    const all = { ...pair(), "Tasks/Method.md": note("Method"), "Free.md": "---\naliases: [Way, Path]\n---\n", "Projects/B.md": body, ...files };
+    const { left, notRewritten } = remove(new Moving(all), path);
+    return [left!.links.length, notRewritten];
+  };
+  for (const body of [
+    "[[method]]",
+    "[[METHOD.md#x|y]]",
+    "[a](../tasks/method.md)",
+    "[a](Method.md)",
+    "[[tasks/method]]",
+    "[^1]: [[method]]",
+    "---\na: '[[method]]'\n---\n",
+  ])
+    expect([body, named(body)]).toEqual([body, [0, ["Projects/B.md"]]]);
+  for (const body of ["[[Way]]", "[[path]]", "[[free]]"]) expect([body, named(body, {}, "Free.md")]).toEqual([body, [0, ["Projects/B.md"]]]);
+  for (const body of ["[[Methods]]", "[[Other/Method]]", "[a](../method.md)", "`[[method]]`", "[a](https://example.com/method)"])
+    expect([body, named(body)]).toEqual([body, [0, []]]);
+  // The format opens another note, or cannot choose one.
+  expect(named("[[method]]", { "X/method.md": "x\n" })).toEqual([0, []]);
+  expect(named("[[Same]]", { "X/Same.md": "x\n", "Y/Same.md": "y\n" }, "X/Same.md")).toEqual([0, []]);
+  expect(named("[[Method]]")).toEqual([1, []]);
+  // So is a canvas, and a template with a link from the folder of its notes.
+  const canvas = JSON.stringify({ nodes: [{ id: "1", type: "text", text: "[[method]]" }], edges: [] });
+  expect(named("x", { "M.canvas": canvas, ".typedmark/templates/task.md": "[x](../Tasks/Method.md)\n" })).toEqual([
+    0,
+    [".typedmark/templates/task.md", "M.canvas"],
+  ]);
+});
+
+test("a link that is all of a footnote is on the list (ER-37, NL-34)", () => {
+  const body = "x[^1] [^2]\n\n[^1]: [[A]]\n[^2]: [a](A.md)\n\n> [^3]: [[A]]\n\n```\n[^4]: [[A]]\n```\n\n[^5]: See [[A]]\n";
+  const moving = new Moving({ ...pair(), "Tasks/A.md": note("A"), "Tasks/B.md": text(note("B"), body) });
+  expect(remove(moving, "Tasks/A.md").left!.links.map(({ line, link }) => [line! - 5, link])).toEqual([
+    [3, "[[A]]"],
+    [4, "[a](A.md)"],
+    [6, "[[A]]"],
+    [12, "[[A]]"],
+  ]);
+});
+
+test("a view that asks for the path of the note is named", () => {
+  const one = (value: string) => view("one", ["task"], ["see"], { layout: "table" }, { where: { kind: "path", operator: "equals", value } });
+  const named = (value: string) => remove(new Moving({ ...pair(), "Tasks/A.md": note("A"), ".typedmark/views/one.md": one(value) }), "Tasks/A.md").notRewritten;
+  expect([named("Tasks/A.md"), named("Tasks/AA.md"), named("My Tasks/A.md"), named("Tasks/A.md, and more")]).toEqual([[".typedmark/views/one.md"], [], [], []]);
+  const odd = new Moving({ ...pair(), "Tasks/Bob's, 1.md": note("Bob's, 1"), ".typedmark/views/one.md": one("Tasks/Bob's, 1.md") });
+  expect(remove(odd, "Tasks/Bob's, 1.md").notRewritten).toEqual([".typedmark/views/one.md"]);
 });
 
 test("an accepted link can leave its error, and nothing else can (ER-39)", () => {
@@ -219,9 +325,18 @@ test("the other files in the folder of the note stay, and are on the list (ER-37
     "Tasks/A/deep/Extra.md": "text\n",
     "Tasks/B/B.md": note("B"),
   });
+  const { accept } = remove(moving, "Tasks/A/A.md").left!;
+  expect(rules(remove(moving, "Tasks/A/A.md"))).toEqual(["ER-38"]);
+  moving.write("Tasks/A/late.png", "x");
+  expect(rules(remove(moving, "Tasks/A/A.md", { accept }))).toEqual(["ER-38"]);
+  moving.delete("Tasks/A/late.png");
   const plan = accepted(moving, "Tasks/A/A.md");
   expect(plan.leftBehind).toEqual(["Tasks/A/deep/Extra.md", "Tasks/A/photo.png"]);
   expect([moving.files.has("Tasks/A/photo.png"), moving.files.has("Tasks/A/deep/Extra.md"), moving.files.has("Tasks/A/A.md")]).toEqual([true, true, false]);
+  // A note in the wrong place has the other files of that folder beside it too.
+  moving.write("Tasks/Wrong/C.md", "---\nnote_type: task\ntitle: C\n---\n");
+  moving.write("Tasks/Wrong/plan.png", "x");
+  expect(remove(moving, "Tasks/Wrong/C.md").leftBehind).toEqual(["Tasks/Wrong/plan.png"]);
   // A note alone in its folder leaves nothing, and a note in a folder of many has no folder of its own.
   expect(remove(moving, "Tasks/B/B.md").unresolved).toEqual([]);
 });
@@ -244,6 +359,13 @@ test("an expansion that lists the note is made again, and its links are on no li
   moving.apply(plan);
   expect(moving.read("Projects/P.md")).toEndWith(body("auto").replace("- [[Tasks/A.md]]\n", ""));
   expect(moving.findings()).toEqual([]);
+  // The new text can have the link again.
+  const again = (...paths: string[]) => region("all", "auto", source, paths.map((path) => `- ${path} of [[A]]`).join("\n"), { item: "- ${value} of [[A]]" });
+  const named = new Moving({ ...files, "Projects/P.md": text(note("P", {}, "project"), again("Tasks/A.md", "Tasks/B.md")) });
+  expect(remove(named, "Tasks/A.md").left!.links.map(({ line, link }) => [line, link])).toEqual([
+    [7, "[[A]]"],
+    [8, "[[A]]"],
+  ]);
   // A text that nobody makes again keeps its link, so that one is on the list. Its drift stops nothing.
   const manual = new Moving({ ...files, "Projects/P.md": text(note("P", {}, "project"), body("manual")) });
   expect(remove(manual, "Tasks/A.md").left!.links.map(({ line, link }) => [line, link])).toEqual([[7, "[[Tasks/A.md]]"]]);
