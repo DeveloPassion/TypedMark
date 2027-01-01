@@ -4,6 +4,10 @@ The command `typedmark` reads, checks, and changes collections of Markdown notes
 [TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification). It needs Node 22 or newer, and nothing else.
 
 ```sh
+npm install -g typedmark
+```
+
+```sh
 # All commands, and what one of them takes
 typedmark --help
 typedmark validate --help
@@ -41,3 +45,5 @@ starts it, with the absolute path of the collection:
 
 The [repository](https://github.com/DeveloPassion/TypedMark) has the documentation of each command and of the
 [server](https://github.com/DeveloPassion/TypedMark/blob/main/docs/mcp.md#start-the-server), also for a client that does not find the command.
+
+The license is MIT.

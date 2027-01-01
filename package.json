@@ -1,6 +1,7 @@
 {
   "name": "@typedmark/validator",
-  "version": "0.26.1",
+  "version": "0.26.2",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "exports": {

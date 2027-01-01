@@ -6,7 +6,7 @@ import root from "../package.json";
 
 /*
  * The package that a person installs: the command `typedmark` for Node, in `dist/package/`, and the
- * same as one file in `dist/typedmark-<version>.tgz`. It is private, so npm refuses to publish it.
+ * same as one file in `dist/typedmark-<version>.tgz`, which is what goes on npm.
  */
 
 const repository = resolve(import.meta.dirname, "..");
@@ -75,7 +75,12 @@ export async function makePackage(): Promise<string> {
     name: "typedmark",
     version: root.version,
     description: "Read, check, and change collections of TypedMark notes",
-    private: true,
+    keywords: ["typedmark", "markdown", "notes", "frontmatter", "validation", "obsidian", "mcp"],
+    license: root.license,
+    author: "Sébastien Dubois (https://dsebastien.net)",
+    homepage: "https://github.com/DeveloPassion/TypedMark#readme",
+    repository: { type: "git", url: "git+https://github.com/DeveloPassion/TypedMark.git" },
+    bugs: "https://github.com/DeveloPassion/TypedMark/issues",
     type: "module",
     bin: { typedmark: "lib/cli.js" },
     engines: { node: `>=${NODE}` },
@@ -83,6 +88,7 @@ export async function makePackage(): Promise<string> {
   };
   writeFileSync(join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   cpSync(join(repository, "docs/package.md"), join(target, "README.md"));
+  cpSync(join(repository, "LICENSE"), join(target, "LICENSE"));
   cpSync(join(repository, "schemas"), join(target, "schemas"), { recursive: true });
   for (const name of readdirSync(dist)) if (name.endsWith(".tgz")) rmSync(join(dist, name));
   npm("pack", target, "--pack-destination", dist);

@@ -7,8 +7,21 @@ with it. `schemas/` is an exact copy of the ones in the specification, which sta
 
 ## Install
 
-You need [Node](https://nodejs.org) 22 or newer for the command, and [Bun](https://bun.sh) to build it. The command is not on
-npm yet, so build it from a clone:
+You need [Node](https://nodejs.org) 22 or newer:
+
+```sh
+npm install -g typedmark
+```
+
+The command then works in each folder, and `npm uninstall -g typedmark` removes it:
+
+```sh
+typedmark validate my-notes
+typedmark --help
+typedmark validate --help
+```
+
+To install what is in a clone, build it with [Bun](https://bun.sh):
 
 ```sh
 git clone https://github.com/DeveloPassion/TypedMark.git
@@ -17,14 +30,7 @@ bun install --frozen-lockfile
 npm install -g "$(bun run --silent package)"
 ```
 
-`bun run package` makes `dist/typedmark-<version>.tgz` and prints its path. The last line also works in PowerShell. The command
-then works in each folder, without the clone and without Bun, and `npm uninstall -g typedmark` removes it:
-
-```sh
-typedmark validate my-notes
-typedmark --help
-typedmark validate --help
-```
+`bun run package` makes `dist/typedmark-<version>.tgz` and prints its path. The last line also works in PowerShell.
 
 Without an installation, `bun src/cli.ts` in the folder of the clone takes the same arguments as `typedmark`.
 
@@ -830,3 +836,7 @@ reason in `tests/rule-coverage.test.ts`. See the
 [rule coverage decision](docs/decisions/065-rule-coverage.md). Where a finding and the text
 did not agree, the text decided: see the
 [findings decision](docs/decisions/066-findings-cite-the-text.md).
+
+## License
+
+[MIT](LICENSE)

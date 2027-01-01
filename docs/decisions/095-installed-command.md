@@ -13,7 +13,8 @@ the complete call.
 - **The command and the MCP server run on Node and on Bun.** They use only what both have. The sandbox is still a process of its own: started without a shell, in the folder of the program, without a window on Windows, and ended at its limits. Both programs take
   `--expose-gc`, so the memory of each code goes away as before.
 - **The package is made, and not written.** `bun run package` puts two bundles of esbuild, the schemas, and a short README into `dist/package/`, and `npm pack` makes one file of it. Its `package.json` is made from the one of the repository: the version is the same, and each dependency that a bundle
-  imports is in it with the exact version. The dependencies stay outside of the bundles, so each comes from npm with its license. `private` is set, so npm refuses to publish it.
+  imports is in it with the exact version. The dependencies stay outside of the bundles, so each comes from npm with its license.
+- **The package is on npm as `typedmark`, since 0.26.2, with the license MIT.** The file of `bun run package` goes there, made from the commit of the tag and after the package check. Until 0.26.1 there was no license, and `private` was set.
 - **The repository keeps its own name, `@typedmark/validator`.** A plugin imports its engine from there.
 - **Node 22 is the oldest line.** On this day it is the oldest one that gets corrections, until 2027-04-30. CI installs the package with its first version and with Node 26, the newest line with long-term support, on Linux and on Windows.
 - **An older Node gets one sentence.** The command looks at the version before it loads the program, and says which one it needs, with exit code 1. Without this, such a Node stops at an import, with an error that does not name the reason.
@@ -26,7 +27,6 @@ the complete call.
 
 ## Limits
 
-- The package is not on npm. A person builds it from a clone, with Bun.
 - The dependencies of the dependencies have ranges, as in each package of npm. Two installations on two days can differ there.
 - A message that Node or Bun makes itself can differ between the two, such as the reason why a JSON file cannot be read.
 - On Node, code of a caller that calls itself without an end stops with a `SandboxError` that it cannot catch. On Bun it is an error that it can catch.
