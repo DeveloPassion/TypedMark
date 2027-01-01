@@ -56,7 +56,15 @@ The careful reading is built, and each one is easy to change.
 
 ## Measurements
 
-MEASURE
+The median of 7 plans in milliseconds, in memory, with 2,000 notes of about 1.5 KB that link to each other, on Windows 11 with Bun 1.4.2. Other programs used about half of the processor, and single runs were up to 30% away from it.
+
+| Plan | Time |
+| --- | --- |
+| `edit` of one field | 484 |
+| `edit` of a link with an inverse field | 585 |
+| `capture` | 410 |
+| `delete`, refused, with its list | 537 |
+| `delete`, accepted | 595 |
 
 ## Verification
 
@@ -64,7 +72,9 @@ MEASURE
 - `tests/deletion-random.test.ts`: random collections whose notes share names and link to each other in every form. After each deletion, another part of the tool compares what each link reaches, and the list is exactly the difference.
 - `tests/capture-random.test.ts`: random bodies, also with blocks that have no end. Without the added part, the body is the old one byte for byte, and its headings, links, regions, and checklist items are read as before.
 - `tests/delete-and-capture.test.ts`: both write into a folder and into a vault that stop at each step, and the commands.
-REAL
+- On copies of 2,000 real notes, in eight groups of 250 that link to each other, with two types and made-up relationships: 480 deletions with 2,007 links on their lists and 298 back-links, and 1,440 added texts, of which 4 were refused because they would split a list. Every list was the difference between what each link reached before and after, no other note changed a byte, and no other error came.
+  96 more changes were written to a disk.
+- The planners of `edit`, `rename`, `retype`, `repair`, `create`, `refresh`, and `set-item` give the same plans, bytes, and diffs as version 0.25.0: 1,320 requests, of which 821 write, on six of these groups and on random collections.
 - No golden vector of a writer has a deletion or an added text, so these rules have no shared examples yet.
 
 Sources: [Deleting a Note](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/edits-and-renames.md#deleting-a-note), [Adding Text under a Heading](https://github.com/DeveloPassion/TypedMarkSpecification/blob/main/edits-and-renames.md#adding-text-under-a-heading).
