@@ -1,10 +1,10 @@
 # Change a type of a collection, and migrate its notes
 
-Status: proposed, 2027-01-01. Extends the [edits decision](040-edits-and-renames.md), the [inverse-link decision](062-inverse-links-on-edit.md), and the [decision about `delete` and `capture`](096-delete-and-capture.md). Refs #99.
+Status: accepted, 2027-01-01; not built yet. Extends the [edits decision](040-edits-and-renames.md), the [inverse-link decision](062-inverse-links-on-edit.md), and the [decision about `delete` and `capture`](096-delete-and-capture.md). Refs #99.
 
 A person adds, renames, or removes a field of a type, changes its kind, its storage, or its headings, and sees what happens to the notes before anything is written. Today only `update` changes notes after a change of a type, and only between two releases of a system. Who changes `.typedmark/schemas/task.md` by hand gets a finding in every note, or none where something stopped working.
 
-No code exists yet. What is said about trials and times comes from two prototypes on top of version 0.26.0.
+What is said about trials and times comes from two prototypes on top of version 0.26.0.
 
 ## Decision
 
@@ -35,14 +35,14 @@ interface SchemaChangeRequest {
   read?: string[];
   /** Answers for one note. They go before the others. */
   notes?: Array<{ path: string; set?: Record<string, unknown>; drop?: string[]; leave?: true }>;
-  /** Answers for an expansion in a note; for all of the note without `id`. */
+  /** Answers for an expansion in a note; without `id`, for all of the note that are open points. */
   expansions?: Array<{ path: string; id?: string; do: "refresh" | "eject" | "leave" }>;
   /** The digest of everything that the person agrees to. */
   accept?: string;
 }
 ```
 
-- **Every name has one time.** `from` and `drop`, also the `drop` of a note, are names before the change: the keys that the notes store now. `to`, `values`, `defaults`, `replace`, `read`, and `set` are names after it. So `drop: ["task.due"]` is the old field, and `values: {"task.due": 3}` the new one, when `due` becomes `deadline` and another `due` comes.
+- **Every name has one time.** `from` and `drop`, also the `drop` of a note, are names before the change. `notes[].drop` names the keys that are in the file on the disk, also when the schema has the new name already. `to`, `values`, `defaults`, `replace`, `read`, and `set` are names after it. So `drop: ["task.due"]` is the old field, and `values: {"task.due": 3}` the new one, when `due` becomes `deadline` and another `due` comes.
 - **All renames happen at once.** Two names can swap, and `a` to `b` with `b` to `c` is one step.
 - **The text of a caller is the state after the change.** It is written as it came, and the planner changes no name in it. Names follow only in files that the request does not give. When the text says `inputs: [due]`, that is the new `due`.
 - **A text from an older file is refused** (`ER-14`). A form that opened at 10:00 must not write over the schema that a sync program brought at 10:05. Each preview shows the digest for `before`.
@@ -56,13 +56,14 @@ interface SchemaChangeRequest {
 
 ### The answers
 
-- **`drop` takes only values that have no place after the change:** those of a field that goes away, and those that the new definition does not take. It never takes the others. A `drop` that could take nothing by this rule is refused, as for a field that only gets another name.
+- **`drop` takes only values that have no place after the change:** those of a field that goes away, and those that the new definition does not take. It never takes the others. A value that broke the old definition in the same way is no reason for `drop`. A `drop` that could take nothing by this rule is refused, as for a field that only gets another name.
 - **`values` goes only to notes without a value.** Where a stored value would be replaced, the plan also needs `drop` for the field, or `notes` for that note. So `--value task.pages=0` leaves "three" an open point.
 - **A note with both names is an open point,** also when they differ only in case, because Obsidian shows one of two such keys. The answer is for this note alone: `notes: [{path, drop: ["due"]}]`, or `["deadline"]`, or a `set` with both dropped.
 - **A changed default asks.** Each note that stores nothing would say "done" and not "open", without a finding. The plan gives both answers, to write the old value into these notes or to let it change, and chooses none.
 - **A new field keeps what a note has under its name.** A stored value is judged like each other one. No default and no `values` replaces it.
 - **`replace` gives one value of a list another name:** `active` becomes `doing` in the notes, and in each view, automation, condition, and default that compares the field with it. Without `replace`, the preview names each place that still has a value that left the list. An automation that waits for it never runs again, and no finding says so.
 - **`read` takes a value only when its text comes back from the new value as it was.** `"3"` becomes 3. `"007"`, `"1.50"`, and `"three"` stay open, and the preview has the value that they would get.
+- **An answer closes something.** An answer for a note or an expansion is taken only when this note or expansion has an open point or a new problem that it closes. Every other one is refused, and named. So `set` is no `edit` without its rules for inverse links and immutable values.
 - **Each kind of open point names the key of the request that closes it.** A slice that can give an open point has its answer.
 
 ### One yes
@@ -70,9 +71,11 @@ interface SchemaChangeRequest {
 - **`accept` is the digest of everything that the person has to agree to:**
   1. each stored value that goes or is replaced, with its note and its text,
   2. each effective value that becomes another one and is not in the request, such as another default, or an inherited field that comes out from behind a renamed one,
-  3. each note that gets or loses a type,
-  4. each new problem that may stay.
+  3. each note that gets or loses a type, or that is archived or not any more,
+  4. each marker of an expansion that is ejected, with its text,
+  5. each new problem that may stay.
 
+  Each line of the digest has the text of the entry as it stands in the file, with its comments, also for a problem. A problem without a field has its message. So a yes to a 7 over a limit of 5 is no yes to a 900, and a comment that goes with a value was seen.
   A plan with one of these is written only with its digest. `drop`, `values`, and the others are answers, and no yes. When a sync program brings 40 more notes with a `due` after the preview, the digest is another one.
 - **A plan with none of these needs no yes.** That is a rename without a surprise.
 - **On a terminal, `change-schema --write` shows the plan and asks.** A yes there stands for the digest of this plan, and the write starts from the same plan. Without a person at the terminal, `--accept` is needed. A refusal because a file changed names the file.
@@ -80,9 +83,10 @@ interface SchemaChangeRequest {
 ### What is compared
 
 - **The findings cannot prove a change.** Of 33 references to a field, 9 gave no finding after a rename by hand. So the planner compares before and after:
-  1. the type of each note, and whether it is archived. A rename may change neither.
+  1. the type of each note, and whether it is archived. A rename alone may change neither.
   2. the effective value of every field of every note. Each difference that is not in the request is a line of the preview, by field, old value, and new value, and a part of `accept`.
   3. the rows of each view and dataset, with their values. Rows that come or go are listed for every operation. After a rename alone there may be none, so they stop it.
+- **Rows stop a rename only when no answer explains them.** A row that differs because of an answer for its note, or in a view or dataset whose text the request gives, is a line of the preview. The same holds for a type or an archived state when the request gives `typedmark.md`, and then each such note is in `accept`.
 - **Derived values are made again after all operations** (`FDR-233`, `FDR-298`), not only for a new field. Another `computed` expression changes every note, and each change is a line.
 
 ### References
@@ -91,7 +95,7 @@ interface SchemaChangeRequest {
 - **A reference follows when all of them have the change, and stays when none has it.** Otherwise it is an open point, and the caller gives the new text of that file. So it is when another type of the place has the new name already, because the view would begin to read it. A column keeps its name (`as`).
 - **An `inverse` has one name for all its targets.** When only one of two targets has the change, no new text helps. The open point asks for the same rename in the other type.
 - **A mapping or an archive marker reads a key before the note has a type** (`CM-103`), so nobody can say whose key it is. The plan asks for the text of `typedmark.md`.
-- **In a note, the marker of an expansion follows,** and nothing else of the body. The exception is `note_field`: `ER-49` lets a writer change only the link of such a marker. Until the specification says more, it is an open point with two answers. `eject` keeps the text and takes the marker away (`RHT-108`), and `leave` keeps an expansion with an error, which is a part of `accept`. Edition 0.6.0 is planned to change this rule, and then the field follows as in the other markers.
+- **In a note, the marker of an expansion follows,** and nothing else of the body. The exception is `note_field`: `ER-49` lets a writer change only the link of such a marker. Until the specification says more, it is an open point with two answers. `eject` keeps the text and takes the marker away (`RHT-108`), and `leave` keeps an expansion with an error, which is a part of `accept`. Without `id`, the answer is for the expansions of this note that are open points, and for no other. Edition 0.6.0 is planned to change this rule, and then the field follows as in the other markers.
 - **A `manual` expansion whose text would change** because of another view or dataset needs `refresh`, `eject`, or `leave` (`ME-35`, `ME-46`). One that was only moved can stay as it is (`ER-47`).
 
 ### Notes that are not valid
@@ -102,7 +106,7 @@ interface SchemaChangeRequest {
 - **A new problem is one of three kinds.**
   1. *It needs an answer:* a value that is missing, that cannot be converted, or that breaks the new definition after a conversion (`MN-306`, `ME-18`, `ME-39`, `ME-41`). The items of a list count here too. No `accept` passes it.
   2. *It may stay:* a value that was not converted, a heading, or a relationship that breaks a new rule (`ME-7`, `ME-11`). It is changed, or is in `accept`.
-  3. *It stops:* an artifact with a new error, two notes with one path, a link that would reach another file, an immutable value that would change, a note without a type afterwards. Only another request helps.
+  3. *It stops:* an artifact with a new error, two notes with one path, a link that would reach another file, an immutable value that would change, another type or archived state that nothing in the request explains. Only another request helps.
 - **Warnings never stop.** They are counted by kind. A new `inverse` gives one for each link without its other side, and the preview names `repair`.
 - **Only a note that was in its place moves.** One that a person put elsewhere stays there, and the preview names it. Each note without a place afterwards is named, and not only the first.
 
@@ -141,8 +145,8 @@ With 2,000 notes of a type, a terminal prints about 40 lines. `--json` has every
 
 - **The writers that exist write one change** (`ER-14`): `applyEdit`, `changeOf`, and `VaultWriter`. An interrupted write comes back with `update --recover`, or with the recovery of the vault.
 - **What is true today when another program writes too.** A file that changed before the write is seen, and nothing is written. During the write, each file is compared once more before it is replaced, and then the old files go back. That fails when a note that is written already was changed again. In a trial with 60 notes, 50 then had the new name and 10 the old one, and the work folder stopped every later write until a person moved that note away and recovered. A plugin that sets times, or a sync program, can do this in a long write.
-- **So three things come with slice 2.** The collection is compared once more directly before the first note is replaced. From 1,000 files on, the preview says how long the write can take, and asks to stop other programs. After the write, the collection is read again, and each note that came or changed during it and has an old name is in the result.
-- **A recovery that takes such a state apart is a ticket of its own:** the old text goes back, and the newer one stays beside it. It has to be done before a release that writes thousands of notes.
+- **So three things come with slice 2.** The collection is compared once more directly before the first note is replaced. This second comparison is an option of the change, and only `change-schema` sets it, because it reads everything. The time and the bytes of every other command stay. From 1,000 files on, the preview says how long the write can take, and asks to stop other programs. After the write, the collection is read again, and each note that came or changed during it and has an old name is in the result.
+- **A recovery that takes such a state apart is a ticket of its own, #149:** the old text goes back, and the newer one stays beside it. It has to be done before a release that writes thousands of notes.
 - **There is no write in parts.** Half of a renamed field is the state that this record wants to prevent.
 
 ### One engine
@@ -165,7 +169,7 @@ With 2,000 notes of a type, a terminal prints about 40 lines. `--json` has every
   6. These functions and the comparison of inventories move to `src/migration.ts`, and `scripts/check-engine.ts` holds them to the rules of the engine.
   7. The cuts at places of a YAML text move from `upgrade.ts` to a file of their own, for keys as well as values, and several at once.
 - **Three commits that do change something:**
-  1. The migration asks only about fields that an operation reaches. Today `migrateNote` goes through all fields of a note, and an old null in another one gives `MN-99`. `update` does not notice, as it refuses such a collection before.
+  1. The migration asks only about a field that an operation reaches, or whose definition in the type of the note is another one, or is gone, after the change. A field with the same definition before and after is not asked about. Today `migrateNote` goes through all fields of a note, and an old null in another one gives `MN-99`. `update` does not notice, as it refuses such a collection before. It still asks about a value whose field went away without an operation, as after `--take` and `--replace` (`ME-15`).
   2. `refile` collects every note without a place, and not only the first.
   3. Derived values are written. `update` then takes a release with a new `computed` or `from_date` field, which it refuses today.
 
@@ -236,7 +240,7 @@ Tried with `action-management` 0.3.0 to 0.5.0, and with five releases made for i
 
 ## The slices
 
-Each one can be merged alone, in this order.
+Each one can be merged alone, in this order. Slices 1 and 2 are two pull requests each.
 
 | Release | Slices | Promise |
 | --- | --- | --- |
@@ -246,7 +250,7 @@ Each one can be merged alone, in this order.
 | later | 6 to 10 | Other kinds of values, property sets, apps, and names of types. |
 
 1. **The refactoring.** The seven commits, and then the three. Test: `update` gives the same plans and bytes as 0.26.0 on the released systems and on the cases of its tests, except for what the three commits name.
-2. **Rename a field of a concrete type.** `planSchemaChange` with `renames`, `notes`, `expansions`, `accept`, and `artifacts` with `before` for the files that an open point asks for; `change-schema` with `--rename`, `--request`, `--accept`, and `--write`; a schema that has the new name already; the comparison of types, effective values, and rows; the three things about the write; the warning about a history that is behind. Every other difference is refused with its operation. Tests: each line of the table of references; names that swap; a note with both names; notes that cannot be read; a digest after another note came.
+2. **Rename a field of a concrete type.** `planSchemaChange` with `renames`, `notes`, `expansions`, `accept`, and `artifacts` with `before` for the files that an open point asks for; `change-schema` with `--rename`, `--request`, `--accept`, and `--write`; a schema that has the new name already; the comparison of types, effective values, and rows; the three things about the write; the warning about a history that is behind. Every other difference is refused with its operation. Tests: each line of the table of references; names that swap; a note with both names; notes that cannot be read; a digest after another note or another value came; rows with and without an answer that explains them; answers that close nothing; an `eject` beside a marker that is not concerned.
 3. **Add, remove, and change fields**, with `artifacts` in full, `drop`, `values`, `defaults`, `replace`, and `refresh`, as a view can change here. Tests: each kind of default, generated, and derived value; the three kinds of problems; a type with an error; a field that notes have already.
 4. **Storage, headings, relationships, tags, templates, and a new type.** Tests: moves with links, two notes for one path, a note beside another one, a note folder, a back-link that is missing.
 5. **`--record` for systems.** Before the next two, because a maker needs it for everything that came before. Test: a release that was cut this way, and an `update` to it, give the same notes as the change itself.
@@ -312,7 +316,7 @@ What was run for this record, against version 0.26.0, with small collections in 
 - The rules of the request in the second prototype, in 22 tests: names before and after, a swap and a chain, a new field under an old name, an answer for one note, `values` only for notes without one, both answers for a default, a digest that another note or another value makes invalid, an inherited field that comes out, a schema that has the new name already, a `where` inside a relationship both ways, `create_note`, an abstract type that reads a field of the type below, notes that cannot be read or are in another place, both answers for `note_field`, CRLF with a byte-order mark, and the same bytes after the way back.
 - A write into a folder that another program disturbs in three ways.
 - A history without a version, before a version, behind the schema, and with a pre-release.
-- Not run: `replace`, `read`, `refresh`, `--record`, property sets as the change itself, an interrupted write of this size, a vault, real notes, and every slice, because none is built.
+- Not run: the rules about rows that an answer explains, answers that close nothing, the text of a problem in the digest, and `eject` beside another marker; `replace`, `read`, `refresh`, `--record`, property sets as the change itself, an interrupted write of this size, a vault, real notes, and every slice, because none is built.
 
 What each slice has to show:
 
@@ -322,7 +326,7 @@ What each slice has to show:
 - A folder and a vault that stop at each step of the write, and another program that writes during it.
 - Copies of 2,000 real notes, with the time of each plan.
 
-Four defects of the released `update` came up. They have their own ticket:
+Four defects of the released `update` came up. Their ticket is #148:
 
 1. A local view that only filters on a renamed field is empty afterwards, without a word.
 2. A local mapping that reads a renamed field gives its notes no type any more, without a word.
