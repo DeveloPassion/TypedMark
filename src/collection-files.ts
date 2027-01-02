@@ -27,19 +27,39 @@ export interface CollectionFiles {
 /** The order of the entries that a folder lists, by code units: each disk lists them in an order of its own. */
 export const byName = (left: Pick<Entry, "name">, right: Pick<Entry, "name">) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
 
-/** The files of a folder with new ones beside them, which are not written yet. */
-export function withFiles(base: CollectionFiles, added: MemoryFiles): CollectionFiles {
+/**
+ * The files of a folder with a change over them that is not written yet, for artifacts as well as notes: new files,
+ * files with another content, and `removed` ones. Each path is the one that its folder lists. As on a disk, a folder
+ * stays when its last file goes.
+ */
+export function withFiles(base: CollectionFiles, added: MemoryFiles, removed: Iterable<string> = []): CollectionFiles {
   const isFolder = (files: CollectionFiles, path: string) => files.exists(path) && (path === "" || files.kind(path) === "folder");
+  const gone = new Set(removed);
+  const places = new Set([...gone].map(folded));
+  const isListed = (path: string) => {
+    const segments = path.split("/");
+    return segments.every((name, index) => {
+      const folder = segments.slice(0, index).join("/");
+      return isFolder(base, folder) && base.list(folder).some((entry) => entry.name === name);
+    });
+  };
+  // A disk that ignores case finds a file under another name too, and that name finds nothing after the file is gone.
+  const isGone = (path: string) => gone.size > 0 && (gone.has(path) || (places.has(folded(path)) && !isListed(path)));
   return {
-    exists: (path) => added.exists(path) || base.exists(path),
-    kind: (path) => added.kind(path) ?? base.kind(path),
+    exists: (path) => added.exists(path) || (!isGone(path) && base.exists(path)),
+    kind: (path) => added.kind(path) ?? (isGone(path) ? undefined : base.kind(path)),
     list: (folder) => {
       const isNew = isFolder(added, folder);
-      const entries = new Map((isNew && !isFolder(base, folder) ? [] : base.list(folder)).map((entry) => [entry.name, entry]));
+      const present = isNew && !isFolder(base, folder) ? [] : base.list(folder).filter(({ name }) => !isGone(folder ? `${folder}/${name}` : name));
+      const entries = new Map(present.map((entry) => [entry.name, entry]));
       for (const entry of isNew ? added.list(folder) : []) if (!entries.has(entry.name)) entries.set(entry.name, entry);
       return [...entries.values()].sort(byName);
     },
-    read: (path, patient) => (added.has(path) ? added : base).read(path, patient),
+    read: (path, patient) => {
+      if (added.has(path)) return added.read(path);
+      if (isGone(path)) throw failure(MISSING, "open", path);
+      return base.read(path, patient);
+    },
     ...(base.realName ? { realName: (path: string) => base.realName!(path) } : {}),
   };
 }
