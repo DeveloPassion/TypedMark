@@ -1,12 +1,10 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { isMap, isScalar, parseDocument, type Document } from "yaml";
 import { diskFiles } from "./disk-files";
 import { readCollectionModel } from "./folder";
 import { addedFindings } from "./added-findings";
 import { parseBodyRegions } from "./body-regions";
-import { deepYaml, refuseDeepBody } from "./nesting";
+import { refuseDeepBody } from "./nesting";
 import { EditError, type EditIssue, locate } from "./edits";
 import { messageOf } from "./errors";
 import { FrontmatterError, parseMarkdown } from "./frontmatter";
@@ -18,7 +16,7 @@ import { adviceFor, type RedirectedLink, redirected } from "./redirected-links";
 import { readStableCollection } from "./snapshot";
 import { isImplementedLine, isImplementedVersion, LATEST_VERSION, specificationLine } from "./specification-lines";
 import type { ValidationMode, ValidationResult } from "./types";
-import { YAML } from "./yaml-options";
+import { at, type Cut, cutsIn, frontmatterCuts, UnsafeCut, withCuts } from "./yaml-cuts";
 
 type Data = Record<string, unknown>;
 
@@ -49,81 +47,22 @@ const VERSION = "specification_version";
 
 /** A version of the earlier line that an upgrade raises. */
 const earlier = (version: unknown) => isImplementedLine(version) && specificationLine(version) !== specificationLine(LATEST_VERSION);
-const at = (data: unknown, path: readonly string[]): unknown =>
-  path.reduce<unknown>((value, key) => (value !== null && typeof value === "object" && Object.hasOwn(value, key) ? (value as Data)[key] : undefined), data);
-
-class Unsafe extends Error {}
 /** What this tool does not know can be in an artifact of a newer version, so nothing may call it an artifact of a later line. */
 function known(version: unknown): void {
-  if (!isImplementedVersion(version)) throw new Unsafe(`${VERSION} ${version} is newer than this tool, so it cannot tell what the upgrade would change`);
+  if (!isImplementedVersion(version)) throw new UnsafeCut(`${VERSION} ${version} is newer than this tool, so it cannot tell what the upgrade would change`);
 }
 
-/** Where the text of a version is in its document. Undefined for an alias: its anchor can change instead. */
-function placeOf(document: Document, path: readonly string[], source: string): { start: number; end: number } | undefined {
-  let node: unknown = document.contents;
-  for (const key of path) node = isMap(node) ? node.get(key, true) : undefined;
-  if (!isScalar(node) || !node.range) return undefined;
-  const [start, end] = node.range;
-  const text = source.slice(start, end);
-  const quote = /^["']/u.test(text) ? 1 : 0;
-  if (text.slice(quote, text.length - quote) !== node.value) throw new Unsafe(`${path.join(".")} is written in a form that this tool does not change`);
-  return { start: start + quote, end: end - quote };
-}
-
-const read = (source: string): { document: Document; data: unknown } => {
-  const deep = deepYaml(source);
-  if (deep) throw new Unsafe(deep);
-  const document = parseDocument(source, { ...YAML, intAsBigInt: true });
-  if (document.errors.length) throw new Unsafe(document.errors[0]!.message.split("\n")[0]!);
-  return { document, data: document.toJS({ maxAliasCount: -1 }) };
-};
-
-/** The places of the earlier versions at `paths`, after a proof that a change there changes nothing else. */
-function versionsIn(source: string, paths: readonly string[][]): Array<{ start: number; end: number }> {
-  const { document, data } = read(source);
-  const raised = paths.filter((path) => earlier(at(data, path)));
-  for (const path of raised) known(at(data, path));
-  const places = new Map<number, { start: number; end: number }>();
-  for (const path of raised) {
-    const place = placeOf(document, path, source);
-    if (place) places.set(place.start, place);
-  }
-  const sorted = [...places.values()].sort((left, right) => left.start - right.start);
-  const expected = structuredClone(data);
-  for (const path of raised) (at(expected, path.slice(0, -1)) as Data)[path.at(-1)!] = LATEST_VERSION;
-  // Two names of one YAML node are one object here, as they are in the text.
-  if (!isDeepStrictEqual(read(replaced(source, sorted)).data, expected)) throw new Unsafe(`${VERSION} cannot change without another value`);
-  return sorted;
-}
-
-const replaced = (text: string, places: ReadonlyArray<{ start: number; end: number }>) =>
-  places.reduceRight((result, { start, end }) => result.slice(0, start) + LATEST_VERSION + result.slice(end), text);
-
-/** From a place in lines that are joined with `\n` to the place in the file, whose lines can end in another way. */
-const located = (lines: readonly string[], starts: readonly number[]) => (offset: number) => {
-  let line = 0;
-  let left = offset;
-  while (left > lines[line]!.length) left -= lines[line++]!.length + 1;
-  return starts[line]! + left;
-};
-
-/** The places of the versions in the frontmatter of a governed artifact. */
-function artifactPlaces(text: string, queries: readonly string[][]): Array<{ start: number; end: number }> {
-  const block = locate(text);
-  if (!block) return [];
-  const { split, lines } = block;
-  const first = split.bom.length + 3 + split.eol.length;
-  const starts = lines.map((_, index) => (index ? split.bom.length + lines[index - 1]!.end : first));
-  const texts = lines.map((line) => line.text);
-  const place = located(texts, starts);
-  return versionsIn(texts.map((line) => `${line}\n`).join(""), [[VERSION], ...queries.map((path) => [...path, VERSION])]).map(({ start, end }) => ({
-    start: place(start),
-    end: place(start) + (end - start),
-  }));
-}
+/** The change of each earlier version at `paths` to the newest one. */
+const raised = (paths: readonly string[][]) => (data: unknown) =>
+  paths
+    .filter((path) => earlier(at(data, path)))
+    .map((path) => {
+      known(at(data, path));
+      return { path, value: LATEST_VERSION };
+    });
 
 /** The places of the versions of queries in the expansion markers of a note or template (RHT-247). */
-function markerPlaces(path: string, text: string): Array<{ start: number; end: number }> {
+function markerPlaces(path: string, text: string): Cut[] {
   if (!text.includes("typedmark:expansion") || !text.includes(VERSION)) return [];
   const bodyStart = text.length - (locate(text)?.split.body.length ?? text.length - (text.startsWith("﻿") ? 1 : 0));
   const body = text.slice(bodyStart);
@@ -136,9 +75,9 @@ function markerPlaces(path: string, text: string): Array<{ start: number; end: n
     const marker = lines[line]!;
     const from = marker.text.indexOf("{");
     const json = marker.text.slice(from, marker.text.lastIndexOf("}") + 1);
-    const places = versionsIn(json, [query]);
-    if (!isDeepStrictEqual(at(JSON.parse(replaced(json, places)), query), LATEST_VERSION)) throw new Unsafe("the descriptor of an expansion cannot be changed");
-    return places.map(({ start, end }) => ({ start: marker.start + from + start, end: marker.start + from + end }));
+    const places = cutsIn(json, raised([query]));
+    if (!Object.is(at(JSON.parse(withCuts(json, places)), query), LATEST_VERSION)) throw new UnsafeCut("the descriptor of an expansion cannot be changed");
+    return places.map(({ start, end, text }) => ({ start: marker.start + from + start, end: marker.start + from + end, text }));
   });
 }
 
@@ -196,13 +135,16 @@ export function planUpgrade(collectionRoot: string, schemaDirectory: string): Up
       const text = bytes.toString("utf8");
       const exact = Buffer.from(text).equals(bytes);
       try {
-        if (!exact && kind !== "text") throw new Unsafe("it is not valid UTF-8");
-        const places = kind === "text" ? markerPlaces(name.normalize("NFC"), text) : artifactPlaces(text, kind.queries);
+        if (!exact && kind !== "text") throw new UnsafeCut("it is not valid UTF-8");
+        const places =
+          kind === "text"
+            ? markerPlaces(name.normalize("NFC"), text)
+            : frontmatterCuts(text, raised([[VERSION], ...kind.queries.map((path) => [...path, VERSION])]));
         if (!places.length) continue;
-        if (!exact) throw new Unsafe("it is not valid UTF-8");
-        plan.files.push({ path: name, versions: places.length, content: Buffer.from(replaced(text, places)), before: digest(bytes) });
+        if (!exact) throw new UnsafeCut("it is not valid UTF-8");
+        plan.files.push({ path: name, versions: places.length, content: Buffer.from(withCuts(text, places)), before: digest(bytes) });
       } catch (error) {
-        if (!(error instanceof Unsafe)) throw error;
+        if (!(error instanceof UnsafeCut)) throw error;
         unresolved("ER-14", `${name.normalize("NFC")} cannot be changed safely: ${error.message}`);
       }
     }
