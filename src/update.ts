@@ -1,4 +1,4 @@
-import { type NamesOnDisk, obstacles, sharedPaths } from "./names";
+import { obstacles, sharedPaths } from "./names";
 import { byName } from "./collection-files";
 import { diskFiles } from "./disk-files";
 import { readCollectionModel, readingOf } from "./folder";
@@ -262,7 +262,12 @@ export function planUpdate(input: {
         return true;
       };
       for (const note of before.notes)
-        editing(note.path, unresolved, () => migrateNote(stage, disk, note, migrated.get(note.path), before, after, reach, inherits, options, unresolved));
+        editing(note.path, unresolved, () => {
+          const file = join(stage, disk.of(note.path));
+          const content = readFileSync(file, "utf8");
+          const result = migrateNote(content, note, migrated.get(note.path), before, after, reach, inherits, options, unresolved);
+          if (result !== content) writeFileSync(file, result);
+        });
       // Before the notes move, because that plan keeps what a link reaches in the new line, and not what it reached before.
       const raised = read();
       plan.links = redirected(before, raised);
@@ -1247,10 +1252,9 @@ function reachedTypes(
   return reach;
 }
 
-/** Apply the operations that reach one note to its stored frontmatter (ME-3 to ME-7, ME-20 to ME-23, ME-50). */
+/** The text of a note after the operations that reach it, in its stored frontmatter (ME-3 to ME-7, ME-20 to ME-23, ME-50). */
 function migrateNote(
-  stage: string,
-  disk: NamesOnDisk,
+  content: string,
   note: ManagedNote,
   target: ManagedNote | undefined,
   before: CollectionModel,
@@ -1259,13 +1263,12 @@ function migrateNote(
   inherits: boolean,
   options: UpdateOptions,
   unresolved: (rule: string, message: string) => void,
-): void {
+): string {
   const type = note.noteType;
-  if (target?.noteType !== type)
-    return unresolved(
-      "ME-15",
-      `${note.path}: it is a ${type} note, and the release ${target ? `makes it a ${target.noteType} note` : `leaves it without a type`}`,
-    );
+  if (target?.noteType !== type) {
+    unresolved("ME-15", `${note.path}: it is a ${type} note, and the release ${target ? `makes it a ${target.noteType} note` : `leaves it without a type`}`);
+    return content;
+  }
   const fields = target.fields;
   const timezone = String(after.config.timezone ?? "UTC");
   const stored: Data = { ...note.stored };
@@ -1276,9 +1279,6 @@ function migrateNote(
   const added = new Map<string, Data>();
   const pushed = new Set<string>();
   const drop = new Set(options.drop);
-  const file = join(stage, disk.of(note.path));
-  let content = readFileSync(file, "utf8");
-  const start = content;
   const assign = (field: string, value: unknown) => {
     content = setNoteField(content, field, value, Object.keys(fields));
     if (value === undefined) delete stored[field];
@@ -1396,7 +1396,7 @@ function migrateNote(
   // Tags that the release makes mandatory are appended; stored tags stay (ME-20 to ME-22).
   const tags = withMandatoryTags({ ...target, stored }, before.schemas.get(type), before, after, unresolved);
   if (tags) assign("tags", tags);
-  if (content !== start) writeFileSync(file, content);
+  return content;
 }
 
 /** Move notes whose storage rules or path values changed, rewriting links through the edit planner (ME-9). */
