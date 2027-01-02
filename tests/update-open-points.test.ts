@@ -172,6 +172,26 @@ test("a tag that was mandatory before is not added to a note that leaves it out 
   applyUpdate(root, result);
   expect(read(root, "Tasks/Call.md")).toMatch(/mine[\s\S]*new/u);
   expect(read(root, "Tasks/Call.md")).not.toContain("work");
+  // One that the note has already does not come twice.
+  const two = system({ version: "0.2.0", config: `${off}mandatory_tags: [work, new, other]\n`, changes: ["      - {op: change_collection}"] });
+  const has = await collection(from, { "Tasks/Call.md": task("Call", "tags: [new]\n") });
+  applyUpdate(has, plan(has, from, two));
+  expect(read(has, "Tasks/Call.md").match(/new/gu)).toHaveLength(1);
+  expect(read(has, "Tasks/Call.md")).toContain("other");
+});
+
+test("a link that would go elsewhere is named beside a note without a place (ER-10)", async () => {
+  const link = (targets: string) => TASK.map((field) => (field.startsWith("owner") ? field.replace("[person]", targets) : field));
+  const change = "      - {op: change_field, note_type: task, field: owner}";
+  const moved = { person: '{folder_pattern: "People/{email}", note_name_pattern: "{title}"}' };
+  const to = system({ version: "0.2.0", task: link("[person, task]"), storage: moved, changes: [change, MOVED.replace("task", "person")] });
+  const from = system();
+  const root = await collection(from, {
+    "People/Ann.md": task("Ann").replace("note_type: task", "note_type: person"),
+    "Tasks/Ann.md": task("Ann"),
+    "Tasks/Call.md": task("Call", 'owner: "[[Ann]]"\n'),
+  });
+  expect(problems(plan(root, from, to)).map((line) => line.split(":")[0])).toEqual(["ER-10 Tasks/Call.md", expect.stringContaining("People/Ann.md")]);
 });
 
 test("a type that no operation of the history adds is named in plain words (SCE-156)", async () => {

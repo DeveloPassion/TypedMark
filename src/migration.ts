@@ -129,8 +129,8 @@ export type OpenPoint =
   | ({ kind: "missing_value" } & OfValue)
   /** The note stores another value than the one that its field has now, because the release derives it. */
   | ({ kind: "derived_over_value"; becomes: unknown } & OfValue)
-  /** A derived field that gets no value, or one that it does not accept. */
-  | ({ kind: "derived_value"; problem: string } & OfField)
+  /** A derived field that gets no value, or one that it does not accept. `source` is a field without a value that the release adds. */
+  | ({ kind: "derived_value"; problem: string; source?: { field: string; owner?: string } } & OfField)
   /** A value that the caller gives to a derived field, and that is not the derived one. */
   | ({ kind: "derived_answer"; problem: string } & OfValue)
   /** The tags are not a list. */
@@ -273,6 +273,8 @@ export interface MigratedNote {
   /** Each operation that changed something in the note. */
   applied: MigrationOperation[];
   open: OpenPoint[];
+  /** Values that somebody typed, and that are the derived ones as long as the title of the note stays. */
+  typed?: OfValue[];
 }
 /**
  * The text of a note after the operations that reach it, in its stored frontmatter (ME-3 to ME-7, ME-20 to ME-23, ME-50).
@@ -294,8 +296,9 @@ function migratedText(
   note: ManagedNote,
   target: ManagedNote | undefined,
   { before, after, reach, inherits, answers }: Migration,
-  { applied, open }: MigratedNote,
+  result: MigratedNote,
 ): string {
+  const { applied, open } = result;
   const { noteType: type, path } = note;
   if (target?.noteType !== type) {
     open.push({ kind: "note_type", rule: "ME-15", type, path, becomes: target?.noteType });
@@ -322,9 +325,11 @@ function migratedText(
     if (value === undefined) delete stored[field];
     else stored[field] = value;
   };
+  const isSettled = (field: string, owner: string | undefined) =>
+    empty(stored[field]) || drop.has(`${type}.${field}`) || (owner !== undefined && drop.has(`${owner}.${field}`));
   /** Whether a stored value may go; if not, it is asked for. */
   const mayGo = (field: string, point: (value: OfValue) => OpenPoint, owner = owners.get(field)): boolean => {
-    if (empty(stored[field]) || drop.has(`${type}.${field}`) || (owner && drop.has(`${owner}.${field}`))) return true;
+    if (isSettled(field, owner)) return true;
     open.push(point({ rule: "ME-15", type, field, path, owner }));
     return false;
   };
@@ -481,16 +486,31 @@ function migratedText(
     const hasResult = Object.hasOwn(results, field);
     const isNew = reached(field);
     const changes = isNew || (had && !(hasResult && same(made[field], value)));
-    const fail = (rule: string, problem: string) => changes && open.push({ kind: "derived_value", rule, type, field, path, problem });
+    const missing = sourcesOf(definition).find(
+      (name) => added.has(name) && !isDerived(fields[name]) && !Object.hasOwn(note.stored, name) && !concrete(readable[name]),
+    );
+    const source = missing === undefined ? undefined : { field: missing, owner: inheritedFrom(after, type, missing) };
+    const fail = (rule: string, problem: string) => changes && open.push({ kind: "derived_value", rule, type, field, path, problem, source });
     const isStored = Object.hasOwn(stored, field);
+    /** A value without a derived one in its place is converted as each other value (ME-17). */
+    const keep = () => {
+      const from = definitions[field]?.type;
+      if (!isStored || !concrete(stored[field]) || from === undefined || from === definition.type) return;
+      const problem = validateManagedFieldConstraints(stored[field], definition, timezone, after.config.vocabularies)?.message;
+      if (problem !== undefined) discard(field, (value) => ({ ...value, kind: "incompatible_value", rule: "ME-17", from, to: definition.type, problem }));
+    };
     // A source that is not valid gives no result, and leaves a stored value as it is (FDR-299).
     const reason = hasResult ? undefined : derivedValue(field, fields, { ...readable, ...results }, timezone);
     if (reason && "failure" in reason) {
       const isMissing = !isStored && !definition.nullable && isError("missing_declared_field");
       if (isMissing || isError("invalid_field_value")) fail(reason.failure.rule, reason.failure.message);
+      else keep();
       continue;
     }
-    if (!hasResult && isStored) continue;
+    if (!hasResult && isStored) {
+      keep();
+      continue;
+    }
     if (!concrete(value) && !definition.nullable) {
       fail("MN-306", `${sourcesOf(definition).join(", ")} has no ${hasResult ? "" : "valid "}value`);
       continue;
@@ -502,9 +522,12 @@ function migratedText(
     }
     if (isStored) {
       // A value that was wrong before, and that the change does not reach, is no question of this change (MN-304).
-      if (!changes || same(stored[field], value)) continue;
       const typed = !(had && same(stored[field], made[field]));
-      if (typed && !mayGo(field, (point) => ({ ...point, kind: "derived_over_value", becomes: value }), owners.get(field) ?? owner)) continue;
+      const source = owners.get(field) ?? owner;
+      if (changes && typed && same(stored[field], value) && !isSettled(field, source))
+        (result.typed ??= []).push({ rule: "ME-15", type, field, path, owner: source });
+      if (!changes || same(stored[field], value)) continue;
+      if (typed && !mayGo(field, (point) => ({ ...point, kind: "derived_over_value", becomes: value }), source)) continue;
     } else if (!concrete(value)) {
       if (!added.has(field)) continue;
     } else if (!isNew) {

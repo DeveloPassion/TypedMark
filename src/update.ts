@@ -38,6 +38,7 @@ import {
   compareInventories,
   inheritedFrom,
   type Inventory,
+  type MigratedNote,
   migrateNote,
   type OpenPoint,
   propertySetFields,
@@ -264,11 +265,14 @@ export function planUpdate(input: {
         return true;
       };
       const ask = (point: OpenPoint) => unresolved(point.rule, sentenceOf(point));
+      /** What somebody typed in a field that is derived now, and that is its value as long as the title stays. */
+      const typed = new Map<string, NonNullable<MigratedNote["typed"]>>();
       for (const note of before.notes) {
         const file = join(stage, disk.of(note.path));
         const content = readFileSync(file, "utf8");
         const result = migrateNote(content, note, migrated.get(note.path), { before, after, reach, inherits, answers: options });
         result.open.forEach(ask);
+        if (result.typed) typed.set(note.path, result.typed);
         for (const operation of result.applied) operation.notes++;
         if (result.content !== content) writeFileSync(file, result.content);
       }
@@ -279,6 +283,7 @@ export function planUpdate(input: {
 
       let filed = refile(readingOf(stage, schemaDirectory, { registry }), before, raised);
       // A derived value can read a title that comes from the new name, and the new place can read that value.
+      const replaced = new Map<object, OpenPoint>();
       const titles = new Map<string, unknown>(before.notes.map((note) => [note.path, note.values.title]));
       for (let rounds = 0; !filed.open.length; rounds++) {
         const changed = retitled(raised, titles, filed.edit?.moves ?? []);
@@ -288,12 +293,16 @@ export function planUpdate(input: {
           break;
         }
         for (const [path, values] of changed) {
+          // A value that somebody typed goes only with a yes, also when the new name of the note changes it (ME-15).
+          for (const value of typed.get(path) ?? [])
+            if (Object.hasOwn(values, value.field)) replaced.set(value, { ...value, kind: "derived_over_value", becomes: values[value.field] });
           const file = join(stage, disk.of(path));
           editing(path, unresolved, () => writeFileSync(file, editFrontmatter(readFileSync(file, "utf8"), values)));
         }
         raised = read();
         filed = refile(readingOf(stage, schemaDirectory, { registry }), before, raised);
       }
+      replaced.forEach((point) => ask(point));
       filed.open.forEach(ask);
       if (plan.unresolved.length) return plan;
       const { edit } = filed;
@@ -1149,8 +1158,10 @@ export function sentenceOf(point: OpenPoint): string {
       const way = `use --drop ${type}.${field} to replace it${owner ? `, or --drop ${owner}.${field} for every type that inherits it` : ""}`;
       return `${path}: ${field} is derived from other fields now, as ${JSON.stringify(point.becomes)}, and the note stores another value; ${way}`;
     }
-    case "derived_value":
-      return `${point.path}: ${point.field} cannot be derived from other fields: ${point.problem}; correct those fields in the note first`;
+    case "derived_value": {
+      const way = point.source ? valueOption(point.type, point.source.field, point.source.owner) : "correct those fields in the note first";
+      return `${point.path}: ${point.field} cannot be derived from other fields: ${point.problem}; ${way}`;
+    }
     case "derived_answer":
       // One sentence for all notes, because the answer is the same.
       return `--value ${point.owner ?? point.type}.${point.field}: ${point.problem}`;

@@ -202,6 +202,9 @@ test("a field of an abstract type or of a property set that the type gets is der
   write(root, "Tasks/B.md", task("B", "code: b\nkind: own\nstamp: own\n"));
   expect(problems(plan(root, from, to, { ...drop, values: { "task.kind": "x" } }))).toEqual([expect.stringContaining("--value task.kind: kind is derived")]);
   expect(problems(plan(root, from, to, { ...drop, values: { "dated.kind": "x" } }))).toEqual([expect.stringContaining("--value dated.kind: kind is derived")]);
+  // An answer for the type itself counts before the one for the abstract type.
+  const named = problems(plan(root, from, to, { ...drop, values: { "dated.kind": "x", "task.kind": "x" } }));
+  expect(named).toEqual([expect.stringContaining("--value task.kind: kind is derived")]);
   update(root, from, to, { drop: ["dated.kind", "dated.stamp"] });
   expect(read(root, "Tasks/A.md")).toBe(task("A", "kind: A?\nstamp: A!\nmark: A\ncode: a\n"));
   expect(read(root, "Tasks/B.md")).toBe(task("B", "code: b\nkind: B?\nstamp: B!\nmark: B\n"));
@@ -215,4 +218,120 @@ test("a person keeps a field that no operation explains, and nothing is derived 
   const result = plan(root, from, to);
   expect(problems(result)).toEqual([]);
   expect(result.files.filter(({ path }) => path.startsWith("People/"))).toEqual([]);
+});
+
+test("a value that somebody typed and that is the derived one goes only with a yes when the new name changes it (ME-15)", async () => {
+  const free = ["title: {type: text}", ...TASK.slice(1), CODE];
+  const from = derived({ task: free, storage: { ...STORAGE, task: "{folder_pattern: Tasks}" } });
+  const to = next([...free, SLUG], [add("slug"), MOVED], { storage: { ...STORAGE, task: '{folder_pattern: Tasks, note_name_pattern: "{code}"}' } });
+  const root = await collection(from, { "Tasks/A.md": task("", "code: a1\nslug: a-a1\n"), "Tasks/b2.md": task("", "code: b2\nslug: b2-b2\n") });
+  expect(problems(plan(root, from, to))).toEqual([
+    'ME-15 Tasks/A.md: slug is derived from other fields now, as "a1-a1", and the note stores another value; use --drop task.slug to replace it',
+  ]);
+  update(root, from, to, { drop: ["task.slug"] });
+  expect(read(root, "Tasks/a1.md")).toBe(task("", "code: a1\nslug: a1-a1\n"));
+  // The value of a field that was derived before is no value of a person.
+  const storage = { ...STORAGE, task: "{folder_pattern: Tasks}" };
+  const old = derived({ task: [...free, SLUG], history: [...first, add("slug")], storage });
+  const later = derived({
+    version: "0.2.0",
+    task: [...free, SLUG.replace('}"}', '}", nullable: true}')],
+    history: [...first, add("slug"), "  - version: 0.2.0", "    changes:", "      - {op: change_field, note_type: task, field: slug}", MOVED],
+    storage: { ...STORAGE, task: '{folder_pattern: Tasks, note_name_pattern: "{code}"}' },
+  });
+  const made = await collection(old, { "Tasks/A.md": task("", "code: a1\nslug: a-a1\n") });
+  update(made, old, later);
+  expect(read(made, "Tasks/a1.md")).toBe(task("", "code: a1\nslug: a1-a1\n"));
+  // One that a note leaves out does not come because the note moves.
+  const nullable = SLUG.replace('}"}', '}", nullable: true}');
+  const open = (version: string, task: string, more: string[] = []) =>
+    derived({ version, task: [...free, nullable], history: [...first, add("slug"), ...more], storage: { ...STORAGE, task } });
+  const [without, moved] = [
+    open("0.1.0", "{folder_pattern: Tasks}"),
+    open("0.2.0", '{folder_pattern: Tasks, note_name_pattern: "{code}"}', ["  - version: 0.2.0", "    changes:", MOVED]),
+  ];
+  const left = await collection(without, { "Tasks/A.md": task("", "code: a1\n") });
+  update(left, without, moved);
+  expect(read(left, "Tasks/a1.md")).toBe(task("", "code: a1\n"));
+});
+
+test("a value of another type that no derived one replaces is asked about, also where such a value is only a warning (ME-17)", async () => {
+  const config = "validation_defaults: {invalid_field_value: warn}\n";
+  const fields = [...TASK, CODE, "slug: {type: integer, nullable: true}", "year: {type: text, nullable: true}"];
+  const history = [...first, add("slug"), add("year"), add("when")];
+  const from = derived({ task: [...fields, "when: {type: date, nullable: true}"], history, config });
+  const changes = [
+    "  - version: 0.2.0",
+    "    changes:",
+    "      - {op: retype_field, note_type: task, field: slug, from_type: integer, to_type: text}",
+    "      - {op: retype_field, note_type: task, field: year, from_type: text, to_type: integer}",
+  ];
+  const whole = [...TASK, CODE, SLUG, YEAR.replace("due", "when"), "when: {type: date, nullable: true}"];
+  const to = derived({ version: "0.2.0", task: whole, history: [...history, ...changes], config });
+  const root = await collection(from, { "Tasks/A.md": task("A", "slug: 5\nwhen: soon\nyear: last\n") });
+  expect(problems(plan(root, from, to))).toEqual([
+    "ME-17 Tasks/A.md: slug cannot change from integer to text: must satisfy the text value contract; use --drop task.slug to delete the value",
+    "ME-17 Tasks/A.md: year cannot change from text to integer: must satisfy the integer value contract; use --drop task.year to delete the value",
+  ]);
+});
+
+test("a source that the release adds is given with --value (FDR-232)", async () => {
+  const from = derived();
+  const to = next([...TASK, CODE, "area: {type: text, nullable: true}", 'mark: {type: text, computed: "${area}!"}'], [add("area"), add("mark")]);
+  const root = await collection(from, { "Tasks/A.md": task("A") });
+  expect(problems(plan(root, from, to))).toEqual([
+    "FDR-232 Tasks/A.md: mark cannot be derived from other fields: Reference area has no concrete text value; use --value task.area=<yaml>",
+  ]);
+  update(root, from, to, { values: { "task.area": "home" } });
+  expect(read(root, "Tasks/A.md")).toBe(task("A", "area: home\nmark: home!\n"));
+});
+
+test("the same accent in another form is the same value, and the reason names the field that has none", async () => {
+  const from = derived();
+  const mixed = 'mark: {type: text, computed: "${day}-${code}"}';
+  const to = next([...TASK, CODE, SLUG, "day: {type: text, from_date: {field: due, part: DD}, nullable: true}", mixed], [add("slug"), add("day"), add("mark")]);
+  const note = task("A", "code: \u00e9\nslug: a-e\u0301\ndue: 2026-12-24\n");
+  const root = await collection(from, { "Tasks/A.md": note });
+  update(root, from, to);
+  expect(read(root, "Tasks/A.md")).toContain("slug: a-e\u0301\n");
+  const without = await collection(from, { "Tasks/A.md": task("A", "due: 2026-12-24\n") });
+  expect(problems(plan(without, from, to)).filter((line) => line.includes("mark"))).toEqual([expect.stringContaining("Reference code has no")]);
+});
+
+test("the release decides whether a missing result is an error, and an answer is compared with the new value", async () => {
+  const from = derived();
+  const config = "validation_defaults: {invalid_field_value: warn, missing_declared_field: warn}\n";
+  const root = await collection(from, { "Tasks/A.md": task("A") });
+  const changes = [add("slug"), "      - {op: change_collection}"];
+  const plain = plan(root, from, next([...TASK, CODE, SLUG], changes, { config }));
+  expect(problems(plain)).toEqual([]);
+  expect(plain.warnings).toContain("FDR-232 Tasks/A.md: Reference code has no concrete text value");
+  const renamed = next(
+    [...TASK, "mark: {type: text, nullable: true}", SLUG.replace("${code}", "${mark}")],
+    [add("slug"), "      - {op: rename_field, note_type: task, from: code, to: mark}"],
+  );
+  const coded = await collection(from, { "Tasks/A.md": task("A", "code: a1\n") });
+  update(coded, from, renamed, { values: { "task.slug": "a-a1" } });
+});
+
+test("a date part becomes null, and a title with a default does not come from the new name", async () => {
+  const fields = ["title: {type: text, default_value: Untitled}", ...TASK.slice(1), CODE, SLUG, YEAR, "start: {type: date, nullable: true}"];
+  const history = [...first, add("slug"), add("year"), add("start")];
+  const from = derived({ task: fields, history, storage: { ...STORAGE, task: "{folder_pattern: Tasks}" } });
+  const to = derived({
+    version: "0.2.0",
+    task: fields.map((field) => (field === YEAR ? YEAR.replace("due", "start") : field)),
+    history: [...history, "  - version: 0.2.0", "    changes:", "      - {op: change_field, note_type: task, field: year}", MOVED],
+    storage: { ...STORAGE, task: '{folder_pattern: Tasks, note_name_pattern: "{code}"}' },
+  });
+  const root = await collection(from, { "Tasks/A.md": task("", "code: a1\nslug: untitled-a1\ndue: 2026-12-24\nyear: 2026\n") });
+  update(root, from, to);
+  expect(read(root, "Tasks/a1.md")).toBe(task("", "code: a1\nslug: untitled-a1\ndue: 2026-12-24\nyear: null\n"));
+});
+
+test("a derived value that the vocabulary of its field does not have is named with the note (FDR-235)", async () => {
+  const config = "vocabularies:\n  marks:\n    values: [a-a1]\n";
+  const [from, to] = [derived({ config }), next([...TASK, CODE, SLUG.replace("text,", "text, allowed_values_from: marks,")], [add("slug")], { config })];
+  const root = await collection(from, { "Tasks/A.md": task("A", "code: a1\n"), "Tasks/B.md": task("B", "code: b2\n") });
+  expect(problems(plan(root, from, to))).toEqual([expect.stringMatching(/^FDR-235 Tasks\/B\.md: slug cannot be derived from other fields: /u)]);
 });
