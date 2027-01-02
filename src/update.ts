@@ -37,6 +37,17 @@ import { collectionState, refuseChanged, type CollectionState } from "./collecti
 import { digest, interruption, writeFiles } from "./journal";
 import { filedInMetadata, typesFiledIn } from "./metadata-directory";
 import { linkedNotePath, redirectedLinks } from "./note-links";
+import {
+  compareInventories,
+  inheritedFrom,
+  type Inventory,
+  migrateNote,
+  type OpenPoint,
+  propertySetFields,
+  reachedTypes,
+  refile,
+  structural,
+} from "./migration";
 import { adviceFor, type RedirectedLink, redirected } from "./redirected-links";
 import { removeFile } from "./removal";
 import { formatPaths, namesOnDisk } from "./names-on-disk";
@@ -116,18 +127,9 @@ const OWN_KEYS = new Set(["name", "description", "version", "scaffold", "composi
 /** Publishing fields that only instantiation copies; a composition authors its own (SCE-67). */
 const PUBLISHING = new Set(["label", "keywords", "audiences", "publisher", "license"]);
 const UNSUPPORTED = new Set(["rename_note_type", "add_property_set", "remove_property_set", "rename_property_set"]);
-/** Schema blocks with an operation of their own; `change_note_type` records every other key. */
-const BLOCKS = new Set(["storage", "headings", "relationships", "template"]);
-/** Keys that change no structure, so a release can change them without an operation. */
-const DESCRIPTIVE = new Set(["label", "description", "icon", "guidance", "specification_version"]);
 // A checkout can change line endings; that is not a local change.
 const text = (content: Buffer | undefined) => content?.toString("latin1").replace(/\r\n/gu, "\n");
 export const frontmatter = (content: Buffer | undefined): Data => (content ? parseMarkdown(content).data : {});
-const empty = (value: unknown) =>
-  value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length) || (isMapping(value) && !Object.keys(value).length);
-const branch = (schema: Data | undefined, values: Data): StorageDefinition | undefined =>
-  values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
-
 /**
  * Plan moving a collection to a newer release of one of its source systems
  * (SCE-109 to SCE-120). All sources are composed twice, with the old and with the
@@ -466,8 +468,8 @@ function recompose(local: Data, original: Files, old: Source, next: Source, othe
   return { base, target, metadataDirectory, root };
 }
 
-/** The physically declared definitions of each note type, and the other keyed artifacts (SCE-106, SCE-147). */
-function inventory(system: Prepared) {
+/** What a prepared system declares. */
+function inventory(system: Prepared): Inventory {
   const documents = (folder: string) =>
     new Map(
       [...system.files]
@@ -476,29 +478,14 @@ function inventory(system: Prepared) {
     );
   const schemas = documents("schemas");
   const types = new Map([...schemas].map(([type, schema]) => [type, new Map<string, Data>(Object.entries(schema.frontmatter ?? {}))]));
-  return {
-    schemas,
-    types,
-    keyed: { view: documents("views"), dataset: documents("datasets"), automation: documents("automations") } as Record<string, Map<string, Data>>,
-  };
+  const templates = new Map(
+    [...schemas].map(([type, schema]) => {
+      const content = system.files.get(`${system.metadataDirectory}/templates/${schema.template?.file ?? `${type}.md`}`);
+      return [type, content && text(withoutVersion(content))] as const;
+    }),
+  );
+  return { schemas, types, templates, keyed: { view: documents("views"), dataset: documents("datasets"), automation: documents("automations") } };
 }
-
-const structural = (value: Data | null | undefined): Data =>
-  Object.fromEntries(Object.entries(value ?? {}).filter(([key]) => !DESCRIPTIVE.has(key) && !key.startsWith("x_")));
-/** The structural part of a field definition at every level. */
-const constraints = (definition: Data | null | undefined): Data => {
-  const own = structural(definition);
-  if (isMapping(own.fields)) own.fields = Object.fromEntries(Object.entries(own.fields as Data).map(([name, child]) => [name, constraints(child)]));
-  if (isMapping(own.items)) own.items = constraints(own.items as Data);
-  return own;
-};
-/** Names of nested fields, which no supported operation migrates. */
-const nested = (definition: Data | null | undefined, prefix = ""): string[] => [
-  ...Object.entries((definition?.fields ?? {}) as Data).flatMap(([name, child]) => [prefix + name, ...nested(child, `${prefix}${name}.`)]),
-  ...(definition?.items ? nested(definition.items, `${prefix}[].`) : []),
-];
-/** Stands for the definition of a field added between the releases, which only the new release shows. */
-const ADDED: Data = {};
 
 /**
  * The operations between the two releases. They must explain every structural
@@ -533,14 +520,14 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
   const diverges = (text: string) => unresolved("SCE-156", `The change history is incomplete: ${text}`);
   // Changed blocks and definitions that an operation records; fields follow their later renames.
   const recorded = new Set<string>();
-  const appeared = new Set<string>();
   for (const change of changes) {
-    const [verb, kind] = [change.op.split("_")[0], change.op.split("_").slice(1).join("_")];
+    const [verb, kind]: [string, string] = [change.op.split("_")[0], change.op.split("_").slice(1).join("_")];
     const where = `${change.version} ${change.op}`;
     if (kind === "note_type" && verb !== "change") {
       const present = state.types.has(change.note_type);
       if (present === (verb === "add")) diverges(`${where} ${change.note_type} does not apply`);
-      if (verb === "add") state.types.set(change.note_type, new Map()), appeared.add(change.note_type);
+      // Nothing is known of a type that appears, also when one with its name was there before.
+      if (verb === "add") state.types.set(change.note_type, new Map()), state.schemas.delete(change.note_type);
       else state.types.delete(change.note_type);
     } else if (kind === "field") {
       const fields = state.types.get(change.note_type);
@@ -551,69 +538,39 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
       }
       const key = `field ${change.note_type}.`;
       const definition = fields.get(name);
-      if (verb === "add") fields.set(name, ADDED);
+      if (verb === "add") fields.set(name, undefined);
       if (verb === "change") recorded.add(key + name);
-      if (verb === "retype" && definition !== ADDED) {
-        if (definition?.type !== undefined && definition.type !== change.from_type)
+      if (verb === "retype" && definition) {
+        if (definition.type !== undefined && definition.type !== change.from_type)
           diverges(`${where} ${change.note_type}.${name} starts from ${change.from_type}, but the field is ${definition.type}`);
         fields.set(name, { ...definition, type: change.to_type });
         recorded.add(key + name);
       }
       if (verb === "rename") {
-        fields.set(change.to, definition!);
+        fields.set(change.to, definition);
         if (recorded.delete(key + name)) recorded.add(key + change.to);
       }
       if (verb === "remove" || verb === "rename") fields.delete(name);
       if (verb === "remove") recorded.delete(key + name);
-    } else if (state.keyed[kind] && verb !== "change") {
-      const set = state.keyed[kind]!;
+    } else if (Object.hasOwn(state.keyed, kind) && verb !== "change") {
+      const set = state.keyed[kind as keyof Inventory["keyed"]];
       if (set.has(change[kind]) === (verb === "add")) diverges(`${where} ${change[kind]} does not apply`);
-      if (verb === "add") set.set(change[kind], ADDED);
+      if (verb === "add") set.set(change[kind], undefined);
       else set.delete(change[kind]);
     } else recorded.add(`${kind} ${change[kind] ?? change.note_type ?? ""}`.trim());
   }
-  const compare = (kind: string, actual: Iterable<string>, expected: Iterable<string>, prefix = "") => {
-    const left = new Set(actual),
-      right = new Set(expected);
-    for (const name of right) if (!left.has(name)) diverges(`no operation adds the ${kind} ${prefix}${name}`);
-    for (const name of left) if (!right.has(name)) diverges(`no operation removes or renames the ${kind} ${prefix}${name}`);
-  };
-  const same = isDeepStrictEqual;
-  compare("note type", state.types.keys(), goal.types.keys());
-  for (const [type, fields] of goal.types) {
-    const replayed = state.types.get(type);
-    if (!replayed) continue;
-    compare("field", replayed.keys(), fields.keys(), `${type}.`);
-    for (const [field, definition] of fields) {
-      const source = replayed.get(field);
-      if (!source || source === ADDED) continue;
-      if (source.type !== definition?.type) diverges(`no operation changes ${type}.${field} from ${source.type} to ${definition?.type}`);
-      else if (!same(nested(source).sort(), nested(definition).sort()))
-        unresolved("SCE-120", `Changes to the nested fields of ${type}.${field} are not supported by this tool yet`);
-      else if (!same(constraints(source), constraints(definition)) && !recorded.has(`field ${type}.${field}`))
-        diverges(`no operation records the change to ${type}.${field}`);
-    }
-    const left = state.schemas.get(type);
-    if (!left || appeared.has(type)) continue;
-    const right = goal.schemas.get(type)!;
-    for (const key of new Set([...Object.keys(structural(left)), ...Object.keys(structural(right))])) {
-      if (key === "frontmatter" || same(left[key], right[key])) continue;
-      const kind = BLOCKS.has(key) ? key : "note_type";
-      if (!recorded.has(`${kind} ${type}`)) diverges(`no change_${kind} operation records the change to ${key} of ${type}`);
-    }
-    const template = (system: Prepared, schema: Data) => {
-      const content = system.files.get(`${system.metadataDirectory}/templates/${schema.template?.file ?? `${type}.md`}`);
-      return content && text(withoutVersion(content));
-    };
-    if (template(old, left) !== template(next, right) && !recorded.has(`template ${type}`))
-      diverges(`no change_template operation records the change to the template of ${type}`);
-  }
-  for (const kind of Object.keys(goal.keyed)) {
-    compare(kind, state.keyed[kind]!.keys(), goal.keyed[kind]!.keys());
-    for (const [name, content] of goal.keyed[kind]!) {
-      const source = state.keyed[kind]!.get(name);
-      if (source && source !== ADDED && !same(structural(source), structural(content)) && !recorded.has(`${kind} ${name}`))
-        diverges(`no change_${kind} operation records the change to ${name}`);
+  for (const difference of compareInventories(state, goal)) {
+    const { op } = difference;
+    const [verb, kind] = [op.slice(0, op.indexOf("_")), op.slice(op.indexOf("_") + 1)];
+    const name = "name" in difference ? difference.name : "field" in difference ? `${difference.note_type}.${difference.field}` : difference.note_type;
+    if (op === "retype_field") diverges(`no operation changes ${name} from ${difference.from_type} to ${difference.to_type}`);
+    else if (op === "change_nested_fields") unresolved("SCE-120", `Changes to the nested fields of ${name} are not supported by this tool yet`);
+    else if (verb !== "change") diverges(`no operation ${verb === "add" ? "adds" : "removes or renames"} the ${kind.replace("_", " ")} ${name}`);
+    else if (recorded.has(`${kind} ${name}`)) continue;
+    else if (kind === "field") diverges(`no operation records the change to ${name}`);
+    else {
+      const part = "key" in difference ? `${difference.key} of ` : op === "change_template" ? "the template of " : "";
+      diverges(`no ${op} operation records the change to ${part}${name}`);
     }
   }
   const configuration = [old, next].map((system) => {
@@ -624,7 +581,8 @@ function classifiedChanges(old: Prepared, next: Prepared, unresolved: (rule: str
     data.extensions = extensions;
     return data;
   });
-  if (!same(configuration[0], configuration[1]) && !recorded.has("collection")) diverges("no change_collection operation records the change to typedmark.md");
+  if (!isDeepStrictEqual(configuration[0], configuration[1]) && !recorded.has("collection"))
+    diverges("no change_collection operation records the change to typedmark.md");
   return changes;
 }
 
@@ -1151,35 +1109,6 @@ function mergeConfiguration(
   return changes;
 }
 
-/** The tags of a note with the newly mandatory ones at the end; undefined when none is missing. `source` is the schema it had before, if any. */
-export function withMandatoryTags(
-  note: ManagedNote,
-  source: Data | undefined,
-  before: CollectionModel,
-  after: CollectionModel,
-  open: (point: OpenPoint) => void,
-): unknown[] | undefined {
-  const { stored, values } = note;
-  if (!empty(stored.tags) && !Array.isArray(stored.tags)) {
-    open({ kind: "tags", rule: "ME-23", type: note.noteType, field: "tags", path: note.path });
-    return undefined;
-  }
-  const normal = (tag: unknown) => String(tag).normalize("NFC");
-  const previous = new Set(source ? mandatoryTags(source as never, before.config as never).map(normal) : []);
-  const tags: unknown[] = Array.isArray(stored.tags) ? stored.tags : Array.isArray(values.tags) ? values.tags : [];
-  const present = new Set(tags.map(normal));
-  const missing = mandatoryTags(after.schemas.get(note.noteType)! as never, after.config as never).filter(
-    (tag) => !previous.has(normal(tag)) && !present.has(normal(tag)),
-  );
-  return missing.length ? [...tags, ...missing] : undefined;
-}
-
-/** The abstract type from which a type takes a field through `extends`, if any. */
-function inheritedFrom(model: CollectionModel, type: string, field: string): string | undefined {
-  const origins = model.fieldOrigins?.get(type);
-  const origin = origins && Object.hasOwn(origins, field) ? origins[field] : undefined;
-  return origin?.kind === "ancestor" ? origin.source : undefined;
-}
 /** The options that give a value to a field of every note of a type (MN-306). `owner` is the abstract type from which it takes the field. */
 const valueOption = (type: string, field: string, owner: string | undefined): string =>
   `use --value ${type}.${field}=<yaml>${owner ? `, or --value ${owner}.${field}=<yaml> for every type that inherits it` : ""}`;
@@ -1223,381 +1152,6 @@ export function sentenceOf(point: OpenPoint): string {
       return point.problem;
   }
 }
-/** The fields that each property set of a collection declares. */
-const propertySetFields = ({ propertySets }: CollectionModel): Map<string, string[]> =>
-  new Map([...(propertySets ?? [])].map(([name, set]) => [name.normalize("NFC"), Object.keys(set.frontmatter ?? {})]));
-
-interface OfNote {
-  rule: string;
-  type: string;
-  path: string;
-}
-interface OfField extends OfNote {
-  field: string;
-}
-interface OfValue extends OfField {
-  /** The abstract type from which the type takes the field, so that an answer for it counts too. */
-  owner?: string;
-}
-/** What a migration cannot decide. It is data, because each caller has its own words and its own way to answer. */
-export type OpenPoint =
-  /** The note has another type after the change, or none. */
-  | ({ kind: "note_type"; becomes?: string } & OfNote)
-  /** A stored value without a place: an operation removes its field, nothing declares it any more, or the field gets a type that it does not fit. */
-  | ({ kind: "removed_value"; version: string } & OfValue)
-  | ({ kind: "undeclared_value" } & OfValue)
-  | ({ kind: "incompatible_value"; from: string; to: string; problem?: string } & OfValue)
-  /** The note stores the old name of a field and the new one, `to`. */
-  | ({ kind: "both_names"; to: string } & OfField)
-  /** A field that needs a value: it has null, its generator gives none, or there is nothing. */
-  | ({ kind: "null_value" } & OfValue)
-  | ({ kind: "generated_value"; problem: string } & OfValue)
-  | ({ kind: "missing_value" } & OfValue)
-  /** The tags are not a list. */
-  | ({ kind: "tags" } & OfField)
-  /** The editor cannot change the text of the note safely. */
-  | ({ kind: "text"; problem: string } & OfNote)
-  /** A link that the new definition of its field sends to another note. */
-  | ({ kind: "link"; target: string; from: string; to: string } & OfNote)
-  /** The place of a note: a value that it reads is missing, or only its case changes, or another path differs only in case. */
-  | ({ kind: "place"; problem: string } & OfNote)
-  | { kind: "case_only"; rule: string; path: string; to: string }
-  | { kind: "case_twins"; rule: string; path: string; other: string }
-  /** The notes are stored beside each other in a way that has no end. */
-  | { kind: "unsettled"; rule: string }
-  /** A file that goes along with its note folder would take the place of one that leaves. */
-  | { kind: "folder_swap"; rule: string; path: string }
-  /** What the planner of the moves cannot do. */
-  | { kind: "move"; rule: string; problem: string };
-
-type Operation = UpdatePlan["operations"][number];
-/** What one schema declares itself, as far as inheritance needs it. */
-interface Layer {
-  fields: Set<string>;
-  parent?: string;
-  /** Inherited fields that do not count: removed ones, and those that an opt-in property set replaces. */
-  hidden: Set<string>;
-}
-/**
- * The operations that apply to the notes of each type: those that name the type (ME-1),
- * and field operations on the abstract type from which it takes the field at that moment
- * (ME-50). The history is replayed over the schemas of the collection, so a local
- * declaration counts. An operation on a schema that the collection keeps, or takes
- * from another source, applies to nothing (SCE-116). A history of line 0.1 does not
- * reach inherited fields (FND-97).
- */
-function reachedTypes(
-  operations: Operation[],
-  before: CollectionModel,
-  after: CollectionModel,
-  kept: ReadonlySet<string>,
-  propertySets: ReadonlyMap<string, readonly string[]>,
-  inherits: boolean,
-): Map<string, Operation[]> {
-  const settings = (schema: Data | undefined): Omit<Layer, "fields"> => ({
-    parent: schema?.extends,
-    hidden: new Set([
-      ...((schema?.frontmatter_remove ?? []) as string[]),
-      ...((schema?.property_sets ?? []) as string[]).flatMap((set) => propertySets.get(nfc(set)) ?? []),
-    ]),
-  });
-  const layers = new Map<string, Layer>();
-  for (const [type, schema] of before.schemas) {
-    const own = Object.entries(before.fieldOrigins?.get(type) ?? {}).filter(([, { kind }]) => kind === "local");
-    layers.set(type, { fields: new Set(own.map(([field]) => field)), ...settings(schema) });
-  }
-  const declaring = (type: string, field: string): string | undefined => {
-    const own = layers.get(type);
-    if (!own || own.fields.has(field)) return own && type;
-    if (own.hidden.has(field)) return undefined;
-    const seen = new Set([type]);
-    for (let name = own.parent; name !== undefined && !seen.has(name); name = layers.get(name)?.parent) {
-      if (layers.get(name)?.fields.has(field)) return name;
-      seen.add(name);
-    }
-    return undefined;
-  };
-  const concrete = [...before.schemas].filter(([, schema]) => schema.abstract !== true).map(([type]) => type);
-  const reach = new Map<string, Operation[]>(concrete.map((type) => [type, []]));
-  for (const [index, operation] of operations.entries()) {
-    const { op, note_type: named, field, from, to } = operation;
-    if (named === undefined || kept.has(named)) continue;
-    const inheriting = (name: string) => (inherits ? concrete.filter((type) => type !== named && declaring(type, name) === named) : []);
-    const changes = ["remove_field", "rename_field", "retype_field", "change_field"].includes(op);
-    const reached = changes ? inheriting(field ?? from) : [];
-    const layer = layers.get(named);
-    if (op === "add_note_type") layers.set(named, { fields: new Set(), ...settings(after.schemas.get(named)) });
-    if (op === "remove_note_type") layers.delete(named);
-    if (op === "add_field") layer?.fields.add(field);
-    if (op === "remove_field" || op === "rename_field") layer?.fields.delete(field ?? from);
-    if (op === "rename_field") layer?.fields.add(to);
-    // The history does not say what changed, so the last such operation brings the state of the release.
-    if (op === "change_note_type" && layer && !operations.slice(index + 1).some((later) => later.op === op && later.note_type === named))
-      Object.assign(layer, settings(after.schemas.get(named)));
-    if (op === "add_field") reached.push(...inheriting(field));
-    for (const type of [named, ...reached]) reach.get(type)?.push(operation);
-  }
-  return reach;
-}
-
-/** What all notes of one migration share. */
-export interface Migration {
-  before: CollectionModel;
-  after: CollectionModel;
-  /** The operations that reach the notes of each type. */
-  reach: ReadonlyMap<string, Operation[]>;
-  /** Whether an operation on an abstract type reaches the types below it (FND-97). */
-  inherits: boolean;
-  answers: {
-    /** `type.field` values that may go (ME-15). */
-    drop?: readonly string[];
-    /** `type.field` values for requirements that nothing else satisfies (MN-306). */
-    values?: Data;
-  };
-}
-export interface MigratedNote {
-  content: string;
-  /** Each operation that changed something in the note. */
-  applied: Operation[];
-  open: OpenPoint[];
-}
-/**
- * The text of a note after the operations that reach it, in its stored frontmatter (ME-3 to ME-7, ME-20 to ME-23, ME-50).
- * `target` is the note as the new types read its old text.
- */
-export function migrateNote(original: string, note: ManagedNote, target: ManagedNote | undefined, migration: Migration): MigratedNote {
-  const result: MigratedNote = { content: original, applied: [], open: [] };
-  try {
-    result.content = migratedText(original, note, target, migration, result);
-  } catch (error) {
-    if (!(error instanceof EditError)) throw error;
-    const { rule_id: rule, message } = error;
-    result.open.push({ kind: "text", rule, type: note.noteType, path: note.path, problem: message.slice(rule.length + 2) });
-  }
-  return result;
-}
-function migratedText(
-  content: string,
-  note: ManagedNote,
-  target: ManagedNote | undefined,
-  { before, after, reach, inherits, answers }: Migration,
-  { applied, open }: MigratedNote,
-): string {
-  const { noteType: type, path } = note;
-  if (target?.noteType !== type) {
-    open.push({ kind: "note_type", rule: "ME-15", type, path, becomes: target?.noteType });
-    return content;
-  }
-  const fields = target.fields;
-  const timezone = String(after.config.timezone ?? "UTC");
-  const stored: Data = { ...note.stored };
-  /** The definition each stored value was written under, following renames. */
-  const definitions: Record<string, FieldDefinition | undefined> = { ...note.fields };
-  /** The abstract type from which each value came, which can stand for the type in an option. */
-  const owners = new Map(Object.keys(note.fields).map((field) => [field, inheritedFrom(before, type, field)]));
-  /** The fields that need a value, each with the operation that adds it, if one does. */
-  const added = new Map<string, Operation | undefined>();
-  const pushed = new Set<string>();
-  const drop = new Set(answers.drop);
-  const assign = (field: string, value: unknown) => {
-    content = setNoteField(content, field, value, Object.keys(fields));
-    if (value === undefined) delete stored[field];
-    else stored[field] = value;
-  };
-  /** Take a value away that has no place, or ask for it. */
-  const discard = (field: string, point: (value: OfValue) => OpenPoint): boolean => {
-    const owner = owners.get(field);
-    if (!empty(stored[field]) && !drop.has(`${type}.${field}`) && !(owner && drop.has(`${owner}.${field}`))) {
-      open.push(point({ rule: "ME-15", type, field, path, owner }));
-      return false;
-    }
-    if (Object.hasOwn(stored, field)) assign(field, undefined);
-    return true;
-  };
-
-  const own = reach.get(type) ?? [];
-  for (const [index, operation] of own.entries()) {
-    const { op, field, from, to } = operation;
-    const inherited = operation.note_type !== type;
-    if (op === "add_field" && !pushed.has(field)) added.set(field, operation);
-    if (op === "remove_field") {
-      added.delete(field);
-      pushed.delete(field);
-      // The release can move a field between an abstract type and one that extends it: then the value stays (ME-52).
-      const provider = after.fieldOrigins?.get(type)?.[field]?.kind === "local" ? type : inheritedFrom(after, type, field);
-      const taken = own.slice(index + 1).some((later) => later.op === "rename_field" && later.to === field);
-      if (inherits && provider !== undefined && provider !== operation.note_type && !taken) {
-        pushed.add(field);
-        continue;
-      }
-      // A later operation can use the name again; the old value is not that field's value.
-      const reused = own
-        .slice(index + 1)
-        .some((later) => (later.op === "add_field" && later.field === field) || (later.op === "rename_field" && later.to === field));
-      // A field that a parent, a property set, or the Core still declares keeps its value (SCE-147).
-      if (Object.hasOwn(stored, field) && (reused || !Object.hasOwn(fields, field))) {
-        if (discard(field, (value) => ({ ...value, kind: "removed_value", rule: "ME-4", version: operation.version }))) applied.push(operation);
-      }
-      delete definitions[field];
-      owners.delete(field);
-    }
-    if (op === "rename_field") {
-      const pending = added.get(from);
-      if (pending) added.set(to, pending), added.delete(from);
-      if (Object.hasOwn(stored, from)) {
-        if (Object.hasOwn(stored, to)) {
-          open.push({ kind: "both_names", rule: "ME-5", type, field: from, path, to });
-          continue;
-        }
-        content = renameFrontmatterKey(content, from, to);
-        stored[to] = stored[from];
-        delete stored[from];
-        applied.push(operation);
-      }
-      definitions[to] = definitions[from];
-      delete definitions[from];
-      owners.set(to, inherited ? operation.note_type : undefined);
-      owners.delete(from);
-    }
-    if (op === "retype_field" && Object.hasOwn(stored, field)) applied.push(operation);
-  }
-
-  // Conversions keep the parsed value; only its definition changes (FDR-254, ME-36 to ME-41).
-  for (const [field, value] of Object.entries(stored)) {
-    const source = definitions[field],
-      definition = fields[field];
-    if (!source) continue;
-    if (!definition) {
-      discard(field, (value) => ({ ...value, kind: "undeclared_value" }));
-      continue;
-    }
-    if (value === null || source.type === definition.type) continue;
-    const failure = validateManagedFieldConstraints(value, definition, timezone, after.config.vocabularies);
-    if (classifyConversion(source, definition) !== "incompatible" && !failure) continue;
-    const [from, to] = [source.type, definition.type];
-    if (discard(field, (value) => ({ ...value, kind: "incompatible_value", rule: "ME-17", from, to, problem: failure?.message }))) added.set(field, undefined);
-  }
-
-  // New fields, and values the caller supplies for unmet requirements (ME-3, MN-306).
-  for (const [field, definition] of Object.entries(fields)) {
-    const isAdded = added.has(field);
-    const owner = inheritedFrom(after, type, field);
-    const option = [`${type}.${field}`, ...(owner ? [`${owner}.${field}`] : [])].find((name) => Object.hasOwn(answers.values ?? {}, name));
-    const supplied = option !== undefined;
-    const refused = stored[field] === null && !definition.nullable;
-    if ((Object.hasOwn(stored, field) && !refused) || Object.hasOwn(definition, "computed")) continue;
-    if (supplied && (isAdded || refused || (!definition.nullable && !Object.hasOwn(definition, "default_value")))) assign(field, answers.values![option]);
-    else if (refused) {
-      open.push({ kind: "null_value", rule: "MN-99", type, field, path, owner });
-      continue;
-    } else if (field === "title") {
-      // The name was the title; a new default must not replace it, or rename the note.
-      const defaulted = Object.hasOwn(definition, "default_value") && !Object.hasOwn(note.fields.title ?? {}, "default_value");
-      if ((!isAdded && !defaulted) || typeof note.values.title !== "string") continue;
-      assign(field, note.values.title);
-    } else if (!isAdded || (field === "id" && !definition.generated)) continue;
-    else if (definition.generated) {
-      try {
-        assign(field, generate(definition, timezone));
-      } catch (error) {
-        open.push({ kind: "generated_value", rule: "ME-3", type, field, path, owner, problem: error instanceof Error ? error.message : String(error) });
-        continue;
-      }
-    } else if (Object.hasOwn(definition, "default_value")) assign(field, structuredClone(definition.default_value));
-    else if (definition.nullable) assign(field, null);
-    else {
-      open.push({ kind: "missing_value", rule: "MN-306", type, field, path, owner });
-      continue;
-    }
-    const operation = added.get(field);
-    if (operation) applied.push(operation);
-  }
-
-  // Tags that the release makes mandatory are appended; stored tags stay (ME-20 to ME-22).
-  const tags = withMandatoryTags({ ...target, stored }, before.schemas.get(type), before, after, (point) => open.push(point));
-  if (tags) assign("tags", tags);
-  return content;
-}
-
-export interface Refiling {
-  open: OpenPoint[];
-  /** The moves, with the links that follow. Absent when nothing moves, or when something is open. */
-  edit?: EditPlan;
-}
-/**
- * Plan the moves of the notes whose storage rules or path values changed, with the links that the edit planner
- * rewrites (ME-9). `model` is the one of `reading`, in which each note has the values after the change already.
- */
-export function refile(reading: Reading, before: CollectionModel, model: CollectionModel): Refiling {
-  const open: OpenPoint[] = [];
-  const timezone = before.config.timezone ?? "UTC";
-  const previous = new Map(before.notes.map((note) => [note.path, note]));
-  const targets = new Map<string, string>();
-  const linked = (note: ManagedNote) => {
-    const resolve = linkedNotePath(model, note);
-    return (field: string, value: unknown) => {
-      const target = resolve(field, value);
-      return target === undefined ? undefined : (targets.get(target) ?? target);
-    };
-  };
-  for (const note of model.notes) {
-    const source = previous.get(note.path);
-    if (!source || isDeepStrictEqual(source.fields, note.fields)) continue;
-    for (const { target, from, to } of redirectedLinks(before, source, model, note))
-      open.push({ kind: "link", rule: "ER-10", type: note.noteType, path: note.path, target, from, to });
-  }
-  const contracts = model.notes.flatMap((note) => {
-    const source = previous.get(note.path);
-    const filedBy = source && branch(before.schemas.get(source.noteType), source.values);
-    const storage = branch(model.schemas.get(note.noteType), note.values);
-    if (!source || !filedBy || !storage) return [];
-    const link = linkedNotePath(before, source);
-    const current = checkStoragePath(filedBy, source.path, source.values, source.fields, timezone, link);
-    if (!("path" in current) || current.path !== source.path) return [];
-    // The free name is judged under the old contract, so an old affix does not stay in it (NTS-183).
-    const part = namePart(filedBy, source.path, source.values, source.fields, timezone, link);
-    const carried = {
-      prefix: part.prefix && storage.note_name_prefix?.optional === true,
-      suffix: part.suffix && storage.note_name_suffix?.optional === true,
-      folder: filedBy.note_folder !== undefined && inNoteFolder(source.path, part.name),
-    };
-    return [{ note, storage, name: part.name, carried }];
-  });
-  // A note stored beside another follows it, so targets are resolved until none changes.
-  for (let changed = true, rounds = 0; changed; rounds++) {
-    if (rounds > contracts.length + 1) return { open: [...open, { kind: "unsettled", rule: "ME-9" }] };
-    changed = false;
-    for (const { note, storage, name, carried } of contracts) {
-      const resolution = resolveStoragePath(storage, note.values, note.fields, model.config.timezone ?? "UTC", name, linked(note), carried);
-      if ("failure" in resolution) {
-        const { rule, message: problem } = resolution.failure;
-        return { open: [...open, { kind: "place", rule, type: note.noteType, path: note.path, problem }] };
-      }
-      if (resolution.path === (targets.get(note.path) ?? note.path)) continue;
-      targets.set(note.path, resolution.path);
-      changed = true;
-    }
-  }
-  const renames = [...targets].filter(([from, to]) => from !== to).map(([from, to]) => ({ from, to }));
-  for (const { from, to } of renames) if (from.toLowerCase() === to.toLowerCase()) open.push({ kind: "case_only", rule: "ME-9", path: from, to });
-  // Two names that differ only in case are one file on many disks.
-  const taken = new Map<string, string>();
-  for (const { path: from } of before.documents) {
-    const path = targets.get(from) ?? from;
-    const other = taken.get(path.toLowerCase());
-    if (other !== undefined && other !== path && renames.some(({ to }) => to === other || to === path))
-      open.push({ kind: "case_twins", rule: "ER-14", path: other, other: path });
-    taken.set(path.toLowerCase(), path);
-  }
-  if (!renames.length || open.length) return { open };
-  const [first, ...rest] = renames;
-  const edit = planEdit(reading, { path: first!.from, renameTo: first!.to, alsoRename: rest });
-  for (const { rule, message: problem } of edit.unresolved) open.push({ kind: "move", rule, problem });
-  const leaving = new Set(edit.carried.map((move) => move.from));
-  for (const { to } of edit.carried) if (leaving.has(to)) open.push({ kind: "folder_swap", rule: "ME-9", path: to });
-  return open.length ? { open } : { open, edit };
-}
-
 /** Every file below a folder, by its path with forward slashes. */
 export function tree(root: string): Files {
   const files: Files = new Map();

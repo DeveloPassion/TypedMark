@@ -29,6 +29,22 @@ export { type Presentation, type PresentedRow, type ReadCollection, presentView,
 export * from "./read";
 export type { GivenItems } from "./list-items";
 export type { MaterializationRuntime } from "./materialization";
+export {
+  compareInventories,
+  type Difference,
+  inheritedFrom,
+  type Inventory,
+  type MigratedNote,
+  migrateNote,
+  type Migration,
+  type MigrationOperation,
+  type OpenPoint,
+  propertySetFields,
+  reachedTypes,
+  refile,
+  type Refiling,
+  withMandatoryTags,
+} from "./migration";
 export { CHANGED_ROW, type Move, type MovePlan, type MoveRequest, planMove } from "./moves";
 export { type MetadataPlan, planMetadataDirectory } from "./metadata-directory";
 export { isCollection, type Recased } from "./names";

@@ -50,10 +50,10 @@ import {
   sentenceOf,
   stageReader,
   tree,
-  withMandatoryTags,
   type Files,
   type UpdatePlan,
 } from "./update";
+import { withMandatoryTags } from "./migration";
 import { followsLine05 } from "./specification-lines";
 import { atVersion, declaredVersion, followsLine02, newerVersion, sameButVersion, sameText } from "./version-merge";
 
