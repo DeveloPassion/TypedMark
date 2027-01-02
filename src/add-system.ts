@@ -47,6 +47,7 @@ import {
   editing,
   frontmatter,
   interpretable,
+  sentenceOf,
   stageReader,
   tree,
   withMandatoryTags,
@@ -235,7 +236,7 @@ export function planAddition(input: { collectionRoot: string; systemRoot: string
           const key = `${note.noteType}.${field}`;
           values.set(key, { note_type: note.noteType, field, notes: (values.get(key)?.notes ?? 0) + 1 });
         }
-        const tags = withMandatoryTags(note, old && before.schemas.get(old.noteType), before, after, unresolved);
+        const tags = withMandatoryTags(note, old && before.schemas.get(old.noteType), before, after, (point) => unresolved(point.rule, sentenceOf(point)));
         if (!tags) continue;
         editing(note.path, unresolved, () =>
           write(note.path, setNoteField(readFileSync(join(stage, disk.of(note.path)), "utf8"), "tags", tags, Object.keys(note.fields))),

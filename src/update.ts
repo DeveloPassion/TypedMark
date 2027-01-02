@@ -266,20 +266,22 @@ export function planUpdate(input: {
           );
         return true;
       };
-      for (const note of before.notes)
-        editing(note.path, unresolved, () => {
-          const file = join(stage, disk.of(note.path));
-          const content = readFileSync(file, "utf8");
-          const result = migrateNote(content, note, migrated.get(note.path), before, after, reach, inherits, options, unresolved);
-          if (result !== content) writeFileSync(file, result);
-        });
+      const ask = (point: OpenPoint) => unresolved(point.rule, sentenceOf(point));
+      for (const note of before.notes) {
+        const file = join(stage, disk.of(note.path));
+        const content = readFileSync(file, "utf8");
+        const result = migrateNote(content, note, migrated.get(note.path), { before, after, reach, inherits, answers: options });
+        result.open.forEach(ask);
+        for (const operation of result.applied) operation.notes++;
+        if (result.content !== content) writeFileSync(file, result.content);
+      }
       // Before the notes move, because that plan keeps what a link reaches in the new line, and not what it reached before.
       const raised = read();
       plan.links = redirected(before, raised);
       if (stopped()) return plan;
 
       const filed = refile(readingOf(stage, schemaDirectory, { registry }), before, raised);
-      for (const { rule, message } of filed.unresolved) unresolved(rule, message);
+      filed.open.forEach(ask);
       if (plan.unresolved.length) return plan;
       const { edit } = filed;
       if (edit) {
@@ -298,7 +300,7 @@ export function planUpdate(input: {
         const note = rule_id === "MN-98" ? result.notes.find((candidate) => candidate.path === path) : undefined;
         // An option gives the whole value of a field, and not a part of one that the note has.
         const whole = field !== undefined && note && Object.hasOwn(note.fields, field) && !Object.hasOwn(note.fields[field]!, "computed");
-        return whole ? `; ${valueOption(result, note.noteType, field)}` : undefined;
+        return whole ? `; ${valueOption(note.noteType, field, inheritedFrom(result, note.noteType, field))}` : undefined;
       });
       if (stopped()) return plan;
       collectChanges(found, tree(stage), plan);
@@ -1155,11 +1157,11 @@ export function withMandatoryTags(
   source: Data | undefined,
   before: CollectionModel,
   after: CollectionModel,
-  unresolved: Unresolved,
+  open: (point: OpenPoint) => void,
 ): unknown[] | undefined {
   const { stored, values } = note;
   if (!empty(stored.tags) && !Array.isArray(stored.tags)) {
-    unresolved("ME-23", `${note.path}: tags is not a list, so the mandatory tags cannot be checked`);
+    open({ kind: "tags", rule: "ME-23", type: note.noteType, field: "tags", path: note.path });
     return undefined;
   }
   const normal = (tag: unknown) => String(tag).normalize("NFC");
@@ -1178,14 +1180,95 @@ function inheritedFrom(model: CollectionModel, type: string, field: string): str
   const origin = origins && Object.hasOwn(origins, field) ? origins[field] : undefined;
   return origin?.kind === "ancestor" ? origin.source : undefined;
 }
-/** The options that give a value to a field of every note of a type (MN-306). */
-function valueOption(model: CollectionModel, type: string, field: string): string {
-  const owner = inheritedFrom(model, type, field);
-  return `use --value ${type}.${field}=<yaml>${owner ? `, or --value ${owner}.${field}=<yaml> for every type that inherits it` : ""}`;
+/** The options that give a value to a field of every note of a type (MN-306). `owner` is the abstract type from which it takes the field. */
+const valueOption = (type: string, field: string, owner: string | undefined): string =>
+  `use --value ${type}.${field}=<yaml>${owner ? `, or --value ${owner}.${field}=<yaml> for every type that inherits it` : ""}`;
+/** An open point of the migration in the words of this command, with the option that settles it. */
+export function sentenceOf(point: OpenPoint): string {
+  const drop = ({ path, type, field, owner }: OpenPoint & { kind: "removed_value" | "undeclared_value" | "incompatible_value" }, reason: string) =>
+    `${path}: ${reason}; use --drop ${type}.${field} to delete the value${owner ? `, or --drop ${owner}.${field} for every type that inherits it` : ""}`;
+  switch (point.kind) {
+    case "note_type":
+      return `${point.path}: it is a ${point.type} note, and the release ${point.becomes ? `makes it a ${point.becomes} note` : "leaves it without a type"}`;
+    case "both_names":
+      return `${point.path}: ${point.field} becomes ${point.to}, but the note already stores ${point.to}`;
+    case "removed_value":
+      return drop(point, `${point.version} removes ${point.field}, which holds a value`);
+    case "undeclared_value":
+      return drop(point, `${point.field} is no longer declared for ${point.type}, and no operation on ${point.type} explains it`);
+    case "incompatible_value":
+      return drop(point, `${point.field} cannot change from ${point.from} to ${point.to}${point.problem === undefined ? "" : `: ${point.problem}`}`);
+    case "null_value":
+      return `${point.path}: ${point.field} no longer accepts null; ${valueOption(point.type, point.field, point.owner)}`;
+    case "generated_value":
+      return `${point.path}: ${point.field}: ${point.problem}; ${valueOption(point.type, point.field, point.owner)}`;
+    case "missing_value":
+      return `${point.path}: ${point.field} needs a value; ${valueOption(point.type, point.field, point.owner)}`;
+    case "tags":
+      return `${point.path}: tags is not a list, so the mandatory tags cannot be checked`;
+    case "link":
+      return `${point.path}: the link to ${point.target} would go to ${point.to} instead of ${point.from}; give it the full path of the note first`;
+    case "text":
+    case "place":
+      return `${point.path}: ${point.problem}`;
+    case "unsettled":
+      return "The notes do not settle under the new storage rules";
+    case "case_only":
+      return `${point.path} would become ${point.to}; a path that only changes case is not supported by this tool`;
+    case "case_twins":
+      return `${point.path} and ${point.other} would differ only in case`;
+    case "folder_swap":
+      return `${point.path} is replaced by a file of another note folder; this tool cannot swap them`;
+    case "move":
+      return point.problem;
+  }
 }
 /** The fields that each property set of a collection declares. */
 const propertySetFields = ({ propertySets }: CollectionModel): Map<string, string[]> =>
   new Map([...(propertySets ?? [])].map(([name, set]) => [name.normalize("NFC"), Object.keys(set.frontmatter ?? {})]));
+
+interface OfNote {
+  rule: string;
+  type: string;
+  path: string;
+}
+interface OfField extends OfNote {
+  field: string;
+}
+interface OfValue extends OfField {
+  /** The abstract type from which the type takes the field, so that an answer for it counts too. */
+  owner?: string;
+}
+/** What a migration cannot decide. It is data, because each caller has its own words and its own way to answer. */
+export type OpenPoint =
+  /** The note has another type after the change, or none. */
+  | ({ kind: "note_type"; becomes?: string } & OfNote)
+  /** A stored value without a place: an operation removes its field, nothing declares it any more, or the field gets a type that it does not fit. */
+  | ({ kind: "removed_value"; version: string } & OfValue)
+  | ({ kind: "undeclared_value" } & OfValue)
+  | ({ kind: "incompatible_value"; from: string; to: string; problem?: string } & OfValue)
+  /** The note stores the old name of a field and the new one, `to`. */
+  | ({ kind: "both_names"; to: string } & OfField)
+  /** A field that needs a value: it has null, its generator gives none, or there is nothing. */
+  | ({ kind: "null_value" } & OfValue)
+  | ({ kind: "generated_value"; problem: string } & OfValue)
+  | ({ kind: "missing_value" } & OfValue)
+  /** The tags are not a list. */
+  | ({ kind: "tags" } & OfField)
+  /** The editor cannot change the text of the note safely. */
+  | ({ kind: "text"; problem: string } & OfNote)
+  /** A link that the new definition of its field sends to another note. */
+  | ({ kind: "link"; target: string; from: string; to: string } & OfNote)
+  /** The place of a note: a value that it reads is missing, or only its case changes, or another path differs only in case. */
+  | ({ kind: "place"; problem: string } & OfNote)
+  | { kind: "case_only"; rule: string; path: string; to: string }
+  | { kind: "case_twins"; rule: string; path: string; other: string }
+  /** The notes are stored beside each other in a way that has no end. */
+  | { kind: "unsettled"; rule: string }
+  /** A file that goes along with its note folder would take the place of one that leaves. */
+  | { kind: "folder_swap"; rule: string; path: string }
+  /** What the planner of the moves cannot do. */
+  | { kind: "move"; rule: string; problem: string };
 
 type Operation = UpdatePlan["operations"][number];
 /** What one schema declares itself, as far as inheritance needs it. */
@@ -1257,21 +1340,52 @@ function reachedTypes(
   return reach;
 }
 
-/** The text of a note after the operations that reach it, in its stored frontmatter (ME-3 to ME-7, ME-20 to ME-23, ME-50). */
-function migrateNote(
+/** What all notes of one migration share. */
+export interface Migration {
+  before: CollectionModel;
+  after: CollectionModel;
+  /** The operations that reach the notes of each type. */
+  reach: ReadonlyMap<string, Operation[]>;
+  /** Whether an operation on an abstract type reaches the types below it (FND-97). */
+  inherits: boolean;
+  answers: {
+    /** `type.field` values that may go (ME-15). */
+    drop?: readonly string[];
+    /** `type.field` values for requirements that nothing else satisfies (MN-306). */
+    values?: Data;
+  };
+}
+export interface MigratedNote {
+  content: string;
+  /** Each operation that changed something in the note. */
+  applied: Operation[];
+  open: OpenPoint[];
+}
+/**
+ * The text of a note after the operations that reach it, in its stored frontmatter (ME-3 to ME-7, ME-20 to ME-23, ME-50).
+ * `target` is the note as the new types read its old text.
+ */
+export function migrateNote(original: string, note: ManagedNote, target: ManagedNote | undefined, migration: Migration): MigratedNote {
+  const result: MigratedNote = { content: original, applied: [], open: [] };
+  try {
+    result.content = migratedText(original, note, target, migration, result);
+  } catch (error) {
+    if (!(error instanceof EditError)) throw error;
+    const { rule_id: rule, message } = error;
+    result.open.push({ kind: "text", rule, type: note.noteType, path: note.path, problem: message.slice(rule.length + 2) });
+  }
+  return result;
+}
+function migratedText(
   content: string,
   note: ManagedNote,
   target: ManagedNote | undefined,
-  before: CollectionModel,
-  after: CollectionModel,
-  reach: ReadonlyMap<string, Operation[]>,
-  inherits: boolean,
-  options: UpdateOptions,
-  unresolved: (rule: string, message: string) => void,
+  { before, after, reach, inherits, answers }: Migration,
+  { applied, open }: MigratedNote,
 ): string {
-  const type = note.noteType;
+  const { noteType: type, path } = note;
   if (target?.noteType !== type) {
-    unresolved("ME-15", `${note.path}: it is a ${type} note, and the release ${target ? `makes it a ${target.noteType} note` : `leaves it without a type`}`);
+    open.push({ kind: "note_type", rule: "ME-15", type, path, becomes: target?.noteType });
     return content;
   }
   const fields = target.fields;
@@ -1281,19 +1395,20 @@ function migrateNote(
   const definitions: Record<string, FieldDefinition | undefined> = { ...note.fields };
   /** The abstract type from which each value came, which can stand for the type in an option. */
   const owners = new Map(Object.keys(note.fields).map((field) => [field, inheritedFrom(before, type, field)]));
-  const added = new Map<string, Data>();
+  /** The fields that need a value, each with the operation that adds it, if one does. */
+  const added = new Map<string, Operation | undefined>();
   const pushed = new Set<string>();
-  const drop = new Set(options.drop);
+  const drop = new Set(answers.drop);
   const assign = (field: string, value: unknown) => {
     content = setNoteField(content, field, value, Object.keys(fields));
     if (value === undefined) delete stored[field];
     else stored[field] = value;
   };
-  const discard = (field: string, rule: string, reason: string): boolean => {
+  /** Take a value away that has no place, or ask for it. */
+  const discard = (field: string, point: (value: OfValue) => OpenPoint): boolean => {
     const owner = owners.get(field);
     if (!empty(stored[field]) && !drop.has(`${type}.${field}`) && !(owner && drop.has(`${owner}.${field}`))) {
-      const all = owner ? `, or --drop ${owner}.${field} for every type that inherits it` : "";
-      unresolved(rule, `${note.path}: ${reason}; use --drop ${type}.${field} to delete the value${all}`);
+      open.push(point({ rule: "ME-15", type, field, path, owner }));
       return false;
     }
     if (Object.hasOwn(stored, field)) assign(field, undefined);
@@ -1321,7 +1436,7 @@ function migrateNote(
         .some((later) => (later.op === "add_field" && later.field === field) || (later.op === "rename_field" && later.to === field));
       // A field that a parent, a property set, or the Core still declares keeps its value (SCE-147).
       if (Object.hasOwn(stored, field) && (reused || !Object.hasOwn(fields, field))) {
-        if (discard(field, "ME-4", `${operation.version} removes ${field}, which holds a value`)) operation.notes++;
+        if (discard(field, (value) => ({ ...value, kind: "removed_value", rule: "ME-4", version: operation.version }))) applied.push(operation);
       }
       delete definitions[field];
       owners.delete(field);
@@ -1331,20 +1446,20 @@ function migrateNote(
       if (pending) added.set(to, pending), added.delete(from);
       if (Object.hasOwn(stored, from)) {
         if (Object.hasOwn(stored, to)) {
-          unresolved("ME-5", `${note.path}: ${from} becomes ${to}, but the note already stores ${to}`);
+          open.push({ kind: "both_names", rule: "ME-5", type, field: from, path, to });
           continue;
         }
         content = renameFrontmatterKey(content, from, to);
         stored[to] = stored[from];
         delete stored[from];
-        operation.notes++;
+        applied.push(operation);
       }
       definitions[to] = definitions[from];
       delete definitions[from];
       owners.set(to, inherited ? operation.note_type : undefined);
       owners.delete(from);
     }
-    if (op === "retype_field" && Object.hasOwn(stored, field)) operation.notes++;
+    if (op === "retype_field" && Object.hasOwn(stored, field)) applied.push(operation);
   }
 
   // Conversions keep the parsed value; only its definition changes (FDR-254, ME-36 to ME-41).
@@ -1353,74 +1468,68 @@ function migrateNote(
       definition = fields[field];
     if (!source) continue;
     if (!definition) {
-      discard(field, "ME-15", `${field} is no longer declared for ${type}, and no operation on ${type} explains it`);
+      discard(field, (value) => ({ ...value, kind: "undeclared_value" }));
       continue;
     }
     if (value === null || source.type === definition.type) continue;
     const failure = validateManagedFieldConstraints(value, definition, timezone, after.config.vocabularies);
     if (classifyConversion(source, definition) !== "incompatible" && !failure) continue;
-    const reason = `${field} cannot change from ${source.type} to ${definition.type}${failure ? `: ${failure.message}` : ""}`;
-    if (discard(field, "ME-17", reason)) added.set(field, {});
+    const [from, to] = [source.type, definition.type];
+    if (discard(field, (value) => ({ ...value, kind: "incompatible_value", rule: "ME-17", from, to, problem: failure?.message }))) added.set(field, undefined);
   }
 
   // New fields, and values the caller supplies for unmet requirements (ME-3, MN-306).
   for (const [field, definition] of Object.entries(fields)) {
-    const operation = added.get(field);
+    const isAdded = added.has(field);
     const owner = inheritedFrom(after, type, field);
-    const option = [`${type}.${field}`, ...(owner ? [`${owner}.${field}`] : [])].find((name) => Object.hasOwn(options.values ?? {}, name));
+    const option = [`${type}.${field}`, ...(owner ? [`${owner}.${field}`] : [])].find((name) => Object.hasOwn(answers.values ?? {}, name));
     const supplied = option !== undefined;
-    const ask = valueOption(after, type, field);
     const refused = stored[field] === null && !definition.nullable;
     if ((Object.hasOwn(stored, field) && !refused) || Object.hasOwn(definition, "computed")) continue;
-    if (supplied && (operation || refused || (!definition.nullable && !Object.hasOwn(definition, "default_value")))) assign(field, options.values![option]);
+    if (supplied && (isAdded || refused || (!definition.nullable && !Object.hasOwn(definition, "default_value")))) assign(field, answers.values![option]);
     else if (refused) {
-      unresolved("MN-99", `${note.path}: ${field} no longer accepts null; ${ask}`);
+      open.push({ kind: "null_value", rule: "MN-99", type, field, path, owner });
       continue;
     } else if (field === "title") {
       // The name was the title; a new default must not replace it, or rename the note.
       const defaulted = Object.hasOwn(definition, "default_value") && !Object.hasOwn(note.fields.title ?? {}, "default_value");
-      if ((!operation && !defaulted) || typeof note.values.title !== "string") continue;
+      if ((!isAdded && !defaulted) || typeof note.values.title !== "string") continue;
       assign(field, note.values.title);
-    } else if (!operation || (field === "id" && !definition.generated)) continue;
+    } else if (!isAdded || (field === "id" && !definition.generated)) continue;
     else if (definition.generated) {
       try {
         assign(field, generate(definition, timezone));
       } catch (error) {
-        unresolved("ME-3", `${note.path}: ${field}: ${error instanceof Error ? error.message : String(error)}; ${ask}`);
+        open.push({ kind: "generated_value", rule: "ME-3", type, field, path, owner, problem: error instanceof Error ? error.message : String(error) });
         continue;
       }
     } else if (Object.hasOwn(definition, "default_value")) assign(field, structuredClone(definition.default_value));
     else if (definition.nullable) assign(field, null);
     else {
-      unresolved("MN-306", `${note.path}: ${field} needs a value; ${ask}`);
+      open.push({ kind: "missing_value", rule: "MN-306", type, field, path, owner });
       continue;
     }
-    if (operation && Object.hasOwn(operation, "notes")) operation.notes++;
+    const operation = added.get(field);
+    if (operation) applied.push(operation);
   }
 
   // Tags that the release makes mandatory are appended; stored tags stay (ME-20 to ME-22).
-  const tags = withMandatoryTags({ ...target, stored }, before.schemas.get(type), before, after, unresolved);
+  const tags = withMandatoryTags({ ...target, stored }, before.schemas.get(type), before, after, (point) => open.push(point));
   if (tags) assign("tags", tags);
   return content;
 }
 
-interface Refiling {
-  unresolved: EditIssue[];
-  /** The moves, with the links that follow. Absent when nothing moves, or when something is unresolved. */
+export interface Refiling {
+  open: OpenPoint[];
+  /** The moves, with the links that follow. Absent when nothing moves, or when something is open. */
   edit?: EditPlan;
 }
 /**
  * Plan the moves of the notes whose storage rules or path values changed, with the links that the edit planner
  * rewrites (ME-9). `model` is the one of `reading`, in which each note has the values after the change already.
  */
-function refile(reading: Reading, before: CollectionModel, model: CollectionModel): Refiling {
-  const issues: EditIssue[] = [];
-  const unresolved = (rule: string, message: string) => void issues.push({ rule, message });
-  /** For a reason that stops the plan. */
-  const stop = (rule: string, message: string): Refiling => {
-    unresolved(rule, message);
-    return { unresolved: issues };
-  };
+export function refile(reading: Reading, before: CollectionModel, model: CollectionModel): Refiling {
+  const open: OpenPoint[] = [];
   const timezone = before.config.timezone ?? "UTC";
   const previous = new Map(before.notes.map((note) => [note.path, note]));
   const targets = new Map<string, string>();
@@ -1435,7 +1544,7 @@ function refile(reading: Reading, before: CollectionModel, model: CollectionMode
     const source = previous.get(note.path);
     if (!source || isDeepStrictEqual(source.fields, note.fields)) continue;
     for (const { target, from, to } of redirectedLinks(before, source, model, note))
-      unresolved("ER-10", `${note.path}: the link to ${target} would go to ${to} instead of ${from}; give it the full path of the note first`);
+      open.push({ kind: "link", rule: "ER-10", type: note.noteType, path: note.path, target, from, to });
   }
   const contracts = model.notes.flatMap((note) => {
     const source = previous.get(note.path);
@@ -1456,35 +1565,37 @@ function refile(reading: Reading, before: CollectionModel, model: CollectionMode
   });
   // A note stored beside another follows it, so targets are resolved until none changes.
   for (let changed = true, rounds = 0; changed; rounds++) {
-    if (rounds > contracts.length + 1) return stop("ME-9", "The notes do not settle under the new storage rules");
+    if (rounds > contracts.length + 1) return { open: [...open, { kind: "unsettled", rule: "ME-9" }] };
     changed = false;
     for (const { note, storage, name, carried } of contracts) {
       const resolution = resolveStoragePath(storage, note.values, note.fields, model.config.timezone ?? "UTC", name, linked(note), carried);
-      if ("failure" in resolution) return stop(resolution.failure.rule, `${note.path}: ${resolution.failure.message}`);
+      if ("failure" in resolution) {
+        const { rule, message: problem } = resolution.failure;
+        return { open: [...open, { kind: "place", rule, type: note.noteType, path: note.path, problem }] };
+      }
       if (resolution.path === (targets.get(note.path) ?? note.path)) continue;
       targets.set(note.path, resolution.path);
       changed = true;
     }
   }
   const renames = [...targets].filter(([from, to]) => from !== to).map(([from, to]) => ({ from, to }));
-  for (const { from, to } of renames)
-    if (from.toLowerCase() === to.toLowerCase()) unresolved("ME-9", `${from} would become ${to}; a path that only changes case is not supported by this tool`);
+  for (const { from, to } of renames) if (from.toLowerCase() === to.toLowerCase()) open.push({ kind: "case_only", rule: "ME-9", path: from, to });
   // Two names that differ only in case are one file on many disks.
   const taken = new Map<string, string>();
   for (const { path: from } of before.documents) {
     const path = targets.get(from) ?? from;
     const other = taken.get(path.toLowerCase());
     if (other !== undefined && other !== path && renames.some(({ to }) => to === other || to === path))
-      unresolved("ER-14", `${other} and ${path} would differ only in case`);
+      open.push({ kind: "case_twins", rule: "ER-14", path: other, other: path });
     taken.set(path.toLowerCase(), path);
   }
-  if (!renames.length || issues.length) return { unresolved: issues };
+  if (!renames.length || open.length) return { open };
   const [first, ...rest] = renames;
   const edit = planEdit(reading, { path: first!.from, renameTo: first!.to, alsoRename: rest });
-  issues.push(...edit.unresolved);
+  for (const { rule, message: problem } of edit.unresolved) open.push({ kind: "move", rule, problem });
   const leaving = new Set(edit.carried.map((move) => move.from));
-  for (const { to } of edit.carried) if (leaving.has(to)) unresolved("ME-9", `${to} is replaced by a file of another note folder; this tool cannot swap them`);
-  return issues.length ? { unresolved: issues } : { unresolved: issues, edit };
+  for (const { to } of edit.carried) if (leaving.has(to)) open.push({ kind: "folder_swap", rule: "ME-9", path: to });
+  return open.length ? { open } : { open, edit };
 }
 
 /** Every file below a folder, by its path with forward slashes. */
