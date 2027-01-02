@@ -476,20 +476,26 @@ export function refile(reading: Reading, before: CollectionModel, model: Collect
     return [{ note, storage, name: part.name, carried }];
   });
   // A note stored beside another follows it, so targets are resolved until none changes.
+  let unplaced: OpenPoint[] = [];
   for (let changed = true, rounds = 0; changed; rounds++) {
-    if (rounds > contracts.length + 1) return { open: [...open, { kind: "unsettled", rule: "ME-9" }] };
+    if (rounds > contracts.length + 1) return { open: [...open, ...unplaced, { kind: "unsettled", rule: "ME-9" }] };
     changed = false;
+    // The places of the last round count, because a note can follow one that got its place in this round.
+    unplaced = [];
     for (const { note, storage, name, carried } of contracts) {
       const resolution = resolveStoragePath(storage, note.values, note.fields, model.config.timezone ?? "UTC", name, linked(note), carried);
       if ("failure" in resolution) {
         const { rule, message: problem } = resolution.failure;
-        return { open: [...open, { kind: "place", rule, type: note.noteType, path: note.path, problem }] };
+        unplaced.push({ kind: "place", rule, type: note.noteType, path: note.path, problem });
+        continue;
       }
       if (resolution.path === (targets.get(note.path) ?? note.path)) continue;
       targets.set(note.path, resolution.path);
       changed = true;
     }
   }
+  // Where the other notes meet is not known before each note has a place.
+  if (unplaced.length) return { open: [...open, ...unplaced] };
   const renames = [...targets].filter(([from, to]) => from !== to).map(([from, to]) => ({ from, to }));
   for (const { from, to } of renames) if (from.toLowerCase() === to.toLowerCase()) open.push({ kind: "case_only", rule: "ME-9", path: from, to });
   // Two names that differ only in case are one file on many disks.

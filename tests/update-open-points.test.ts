@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { applyUpdate } from "../src/update";
-import { collection, HISTORY, type plan as Plan, plan, problems, read, type Release, schema, STORAGE, system, TASK, write } from "./update-fixture";
+import { collection, HISTORY, type plan as Plan, plan, problems, read, type Release, schema, snapshot, STORAGE, system, TASK, write } from "./update-fixture";
 
 /* Open points of an update that no other test has: each one with its complete sentence. */
 
@@ -119,6 +119,41 @@ test("a note without a value for its new place is named (ER-14)", async () => {
   const to = optional({ version: "0.2.0", storage: { task: storage("{place}") }, history: [...history, "  - version: 0.2.0", "    changes:", MOVED] });
   const root = await collection(from, { "Tasks/Call.md": task("Call") });
   expect(problems(plan(root, from, to))).toEqual([expect.stringMatching(/^[A-Z]+-\d+ Tasks\/Call\.md: .*place/u)]);
+  // Each note without one is named, and not only the first. Where the others meet comes after that.
+  const same = { "Tasks/A.md": task("A", "place: x\n"), "Tasks/B.md": task("B", "place: x\n") };
+  const more = await collection(from, { ...same, "Tasks/Call.md": task("Call"), "Tasks/Paint.md": task("Paint"), "Tasks/Rest.md": task("Rest", "place: y\n") });
+  const without = (title: string) => expect.stringMatching(new RegExp(`^[A-Z]+-\\d+ Tasks/${title}\\.md: .*place`, "u"));
+  const before = snapshot(more);
+  expect(problems(plan(more, from, to))).toEqual([without("Call"), without("Paint")]);
+  expect(snapshot(more)).toEqual(before);
+  for (const title of ["Call", "Paint"]) write(more, `Tasks/${title}.md`, task(title, `place: ${title}\n`));
+  expect(problems(plan(more, from, to))).toEqual([expect.stringMatching(/^ER-14 .*Tasks\/x\.md/u)]);
+});
+
+test("a note beside one without a place keeps to it, and its own place is no open point (ME-9)", async () => {
+  const fields = [...TASK, "place: {type: text, nullable: true}", "up: {type: link, format: note_link, targets: [person], nullable: true}"];
+  const lines = [...history, "      - {op: add_field, note_type: task, field: up}"];
+  const release = (more: Partial<Release>, changes: string[] = []) => system({ task: fields, history: [...lines, ...changes], ...more });
+  const beside = '{folder_pattern: "{up:folder}/Tasks", note_name_pattern: "{title}"}';
+  const from = release({});
+  const moved = ["  - version: 0.2.0", "    changes:", MOVED, MOVED.replace("task", "person")];
+  const to = release({ version: "0.2.0", storage: { person: '{folder_pattern: "People/{email}", note_name_pattern: "{title}"}', task: beside } }, moved);
+  const person = (title: string, more = "") => task(title, more).replace("note_type: task", "note_type: person");
+  const notes = { "People/Ann.md": person("Ann"), "People/Bob.md": person("Bob", "email: b\n"), "Tasks/Free.md": task("Free") };
+  const root = await collection(from, { ...notes, "Tasks/Call.md": task("Call", 'up: "[[Ann]]"\n'), "Tasks/Paint.md": task("Paint", 'up: "[[Bob]]"\n') });
+  const named = problems(plan(root, from, to));
+  expect(named.map((line) => /(People|Tasks)\/\w+\.md/u.exec(line)?.[0])).toEqual(["People/Ann.md", "Tasks/Free.md"]);
+  write(root, "People/Ann.md", person("Ann", "email: a\n"));
+  write(root, "Tasks/Free.md", task("Free", 'up: "[[Bob]]"\n'));
+  const result = plan(root, from, to);
+  expect(problems(result)).toEqual([]);
+  expect(result.moves.map((move) => move.to).sort()).toEqual([
+    "People/a/Ann.md",
+    "People/a/Tasks/Call.md",
+    "People/b/Bob.md",
+    "People/b/Tasks/Free.md",
+    "People/b/Tasks/Paint.md",
+  ]);
 });
 
 test("a tag that was mandatory before is not added to a note that leaves it out (ME-22)", async () => {
