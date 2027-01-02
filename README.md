@@ -7,7 +7,7 @@ with it. `schemas/` is an exact copy of the ones in the specification, which sta
 
 ## Install
 
-You need [Node](https://nodejs.org) 22 or newer:
+You need [Node](https://nodejs.org) 22.11 or newer:
 
 ```sh
 npm install -g typedmark

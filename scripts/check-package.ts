@@ -93,7 +93,11 @@ try {
     ["LICENSE", "README.md", "lib", "lib/cli.js", "lib/program.js", "lib/sandbox-process.js", "package.json", "schemas", ...schemas].sort(),
   );
   const { private: unpublished, license, engines } = JSON.parse(readFileSync(join(home, "package.json"), "utf8"));
-  expectSame("npm can publish the package, with its license and the Node that it needs", [unpublished, license, engines], [undefined, "MIT", { node: ">=22" }]);
+  expectSame(
+    "npm can publish the package, with its license and the Node that it needs",
+    [unpublished, license, engines],
+    [undefined, "MIT", { node: ">=22.11" }],
+  );
 
   const jobs: Array<() => Promise<void>> = [server, oneNote, severalNotes, systemsOfOne, newCollections, largeOutput, asPerson, withoutCollection];
   const golden = join(specification, "schema/fixtures/golden");
@@ -153,7 +157,10 @@ try {
           return { ...withoutPlace(answer, root), files: tree(root) };
         }),
       );
+      const before = failures.length;
       expectSame(what, answers[0], answers[1]);
+      // A difference shows its first place alone, and why a process ended is at the end of this output.
+      if (failures.length > before) failures.push(...answers.map(({ stderr }) => `error output: ${stderr}`));
       return resultsOf(answers[0]!.stdout);
     };
     const create = 'const { plan } = typedmark.create("task", { values: { title: "Été" } });';

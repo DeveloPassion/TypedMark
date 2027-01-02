@@ -1,7 +1,7 @@
 # TypedMark
 
 The command `typedmark` reads, checks, and changes collections of Markdown notes that follow the open
-[TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification). It needs Node 22 or newer, and nothing else.
+[TypedMark specification](https://github.com/DeveloPassion/TypedMarkSpecification). It needs Node 22.11 or newer, and nothing else.
 
 ```sh
 npm install -g typedmark

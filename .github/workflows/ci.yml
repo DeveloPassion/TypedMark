@@ -95,7 +95,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         # The first version that the package allows, and the newest line with long-term support.
-        node: ["22.0.0", "26"]
+        node: ["22.11.0", "26"]
     name: package (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     steps:

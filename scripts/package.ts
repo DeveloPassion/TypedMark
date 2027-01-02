@@ -11,8 +11,8 @@ import root from "../package.json";
 
 const repository = resolve(import.meta.dirname, "..");
 const dist = join(repository, "dist");
-/** The oldest line of Node that gets corrections. CI runs the package with its first version. */
-const NODE = 22;
+/** The first version with long-term support of the oldest line of Node that gets corrections. CI runs the package with it. */
+const [NODE, MINOR] = [22, 11];
 
 /** The package of an import: `ajv` for `ajv/dist/2020.js`. */
 const packageOf = (path: string) =>
@@ -34,8 +34,9 @@ export function npm(...args: string[]): string {
 
 /** The command. It looks at the version first, because an older Node stops at an import, with an error that does not name the reason. */
 const COMMAND = `#!/usr/bin/env node
-if (Number(process.versions.node.split(".")[0]) < ${NODE}) {
-  console.error("typedmark needs Node ${NODE} or newer, and this is Node " + process.versions.node);
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < ${NODE} || (major === ${NODE} && minor < ${MINOR})) {
+  console.error("typedmark needs Node ${NODE}.${MINOR} or newer, and this is Node " + process.versions.node);
   process.exitCode = 1;
 } else await import("./program.js");
 `;
@@ -83,7 +84,7 @@ export async function makePackage(): Promise<string> {
     bugs: "https://github.com/DeveloPassion/TypedMark/issues",
     type: "module",
     bin: { typedmark: "lib/cli.js" },
-    engines: { node: `>=${NODE}` },
+    engines: { node: `>=${NODE}.${MINOR}` },
     dependencies,
   };
   writeFileSync(join(target, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
