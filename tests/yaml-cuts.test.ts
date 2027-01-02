@@ -133,6 +133,12 @@ describe("cuts in the frontmatter of a file", () => {
     ).toBe(expected);
   });
 
+  test.each(["", "\uFEFF"])("the first line changes at its own place (%j before the file)", (bom) => {
+    const text = `${bom}---\r\nnote_type: task\r\n---\r\n`;
+    const cuts = frontmatterCuts(text, () => [{ path: ["note_type"], value: "idea" }]);
+    expect(withCuts(text, cuts)).toBe(`${bom}---\r\nnote_type: idea\r\n---\r\n`);
+  });
+
   test("a file without frontmatter has no cuts", () => expect(frontmatterCuts("note_type: task\n", () => changes)).toEqual([]));
 });
 
