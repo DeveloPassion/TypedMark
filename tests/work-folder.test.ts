@@ -170,3 +170,33 @@ test("a write that starts beside a dead one names the recovery", () => {
   expect(fs.existsSync(join(root, "x.md"))).toBe(false);
   expect(works(root)).toEqual([WORK]);
 });
+
+describe("another writer that finishes and ends while this one looks at it", () => {
+  const other = (pid: number) => JSON.stringify({ pid, host: hostname(), platform: process.platform });
+  /** The folder of a process, and what happens between the read of its name and the question whether it runs. */
+  function looking(then: (work: string) => void): string | undefined {
+    const root = folder();
+    const work = join(root, WORK);
+    fs.mkdirSync(work);
+    fs.writeFileSync(join(work, "writer"), other(1_000_001));
+    const spy = spyOn(process, "kill").mockImplementation(((pid: number) => {
+      if (pid === 1_000_002) return true;
+      then(work);
+      throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+    }) as typeof process.kill);
+    try {
+      return interruption(root);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  test("leaves no interrupted write", () => {
+    expect(looking((work) => fs.rmSync(work, { recursive: true }))).toBeUndefined();
+  });
+  test("leaves the folder to the next writer, and that one is named", () => {
+    expect(looking((work) => fs.writeFileSync(join(work, "writer"), other(1_000_002)))).toStartWith("Another write is running in process 1000002");
+  });
+  test("is an interrupted one when its folder stays", () => {
+    expect(looking(() => {})).toStartWith("An earlier write was interrupted");
+  });
+});

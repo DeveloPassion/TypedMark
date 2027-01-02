@@ -95,7 +95,7 @@ describe("two plans that were made at the same time", () => {
         });
         const [code, error] = [await run.exited, await new Response(run.stderr).text()];
         if (code === 0) return;
-        if (error) expect(error).toMatch(/changed after the plan|Another write is running|Another write ended|EPERM|EBUSY/u);
+        if (error) expect(error).toMatch(/changed after the plan|Another write is running|Another write or recovery came first|EPERM|EBUSY/u);
       }
       throw new Error(`${title} was never written`);
     };

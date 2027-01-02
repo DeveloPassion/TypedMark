@@ -91,15 +91,17 @@ function holder(work: string): Owner | "nobody" | undefined {
 
 /** Why no write can start now: another one is running, or was interrupted. */
 export function interruption(collectionRoot: string): string | undefined {
-  const owner = holder(join(collectionRoot, WORK));
+  const work = join(collectionRoot, WORK);
+  const owner = holder(work);
   if (!owner) return undefined;
   if (owner === "nobody") return INTERRUPTED;
   if (isElsewhere(owner)) return elsewhere(owner.device!, owner.file);
   if (isUnseen(owner))
     return `Another write started in process ${owner.pid} of ${owner.platform}, and this system cannot see whether it still runs; wait for it. If it stopped, recover there, or remove ${WORK}/${owner.file} and recover`;
-  return isAlive(owner)
-    ? `Another write is running in process ${owner.pid}; wait for it. If that process is something else, remove ${WORK}/${owner.file} and recover`
-    : INTERRUPTED;
+  if (isAlive(owner))
+    return `Another write is running in process ${owner.pid}; wait for it. If that process is something else, remove ${WORK}/${owner.file} and recover`;
+  // It can have finished, and ended, after its name was read here. Then the folder is gone or of somebody else.
+  return ownerOf(work)?.text === owner.text ? INTERRUPTED : interruption(collectionRoot);
 }
 
 /** Take the lock, or stop. The folder gets its name in one step and with its owner in it, so nobody sees a half of it. */
