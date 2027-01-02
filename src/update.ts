@@ -1,7 +1,7 @@
 import { obstacles, sharedPaths } from "./names";
 import { byName } from "./collection-files";
 import { diskFiles } from "./disk-files";
-import { readCollectionModel, readingOf } from "./folder";
+import { readCollectionModel, readingOf, schemasIn } from "./folder";
 import { applyEdit } from "./folder-writes";
 import { exactData } from "./exact-reading";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -27,7 +27,7 @@ import {
   type Source,
   KEYED,
 } from "./compose";
-import { EditError, editFrontmatter, exactFrontmatter, planEdit, renameFrontmatterKey, setNoteField, type EditIssue } from "./edits";
+import { EditError, editFrontmatter, exactFrontmatter, planEdit, renameFrontmatterKey, setNoteField, type EditIssue, type EditPlan } from "./edits";
 import { parseExpansions } from "./expansion-markers";
 import { classifyConversion, isMapping, validateManagedFieldConstraints, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
@@ -42,6 +42,8 @@ import { removeFile } from "./removal";
 import { formatPaths, namesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
 import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, without, type State, type StateFile } from "./recompose";
+import type { Reading } from "./reading";
+import type { SchemaRegistry } from "./schema-registry";
 import { readStableCollection } from "./snapshot";
 import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type StorageDefinition } from "./storage";
 import { prepareSystem } from "./system-import";
@@ -194,7 +196,8 @@ export function planUpdate(input: {
   const planned = readStableCollection(
     collectionRoot,
     (stage, info) => {
-      const read = stageReader(stage, schemaDirectory, info.blockedPaths);
+      const registry = schemasIn(schemaDirectory);
+      const read = stageReader(stage, schemaDirectory, info.blockedPaths, registry);
       const before = read();
       if (!conformsBefore(before, unresolved)) return plan;
       declared = String(before.config.specification_version);
@@ -273,8 +276,15 @@ export function planUpdate(input: {
       plan.links = redirected(before, raised);
       if (stopped()) return plan;
 
-      const moves = refile(stage, schemaDirectory, before, raised, plan, unresolved);
+      const filed = refile(readingOf(stage, schemaDirectory, { registry }), before, raised);
+      for (const { rule, message } of filed.unresolved) unresolved(rule, message);
       if (plan.unresolved.length) return plan;
+      const { edit } = filed;
+      if (edit) {
+        applyEdit(stage, edit);
+        Object.assign(plan, { moves: edit.moves, leftBehind: edit.leftBehind });
+      }
+      const moves = edit ? [...edit.moves, ...edit.carried] : [];
 
       const result = read();
       plan.links = redirected(before, raised, { model: result, moves });
@@ -315,11 +325,11 @@ export function editing(path: string, unresolved: Unresolved, action: () => void
     unresolved(error.rule_id, `${path}: ${error.message.slice(error.rule_id.length + 2)}`);
   }
 }
-/** Reads the staged copy of a collection as it is at the time of the call. */
-export const stageReader = (stage: string, schemaDirectory: string, blockedPaths: ReadonlySet<string>) => () =>
+/** Reads the staged copy of a collection as it is at the time of the call. `registry` has the compiled schemas of a caller that needs them too. */
+export const stageReader = (stage: string, schemaDirectory: string, blockedPaths: ReadonlySet<string>, registry?: SchemaRegistry) => () =>
   readCollectionModel(
     { collectionRoot: stage, schemaDirectory, mode: "instantiated_collection", supportedExtensions: getCapabilities().extensions },
-    { blockedPaths },
+    { blockedPaths, registry },
   );
 export function conformsBefore({ report, configurationIssue }: CollectionModel, unresolved: Unresolved): boolean {
   // A collection that still has no concrete type can get its first one from the system (FND-76).
@@ -1399,19 +1409,22 @@ function migrateNote(
   return content;
 }
 
-/** Move notes whose storage rules or path values changed, rewriting links through the edit planner (ME-9). */
-function refile(
-  stage: string,
-  schemaDirectory: string,
-  before: CollectionModel,
-  model: CollectionModel,
-  plan: UpdatePlan,
-  unresolved: (rule: string, message: string) => void,
-): Array<{ from: string; to: string }> {
+interface Refiling {
+  unresolved: EditIssue[];
+  /** The moves, with the links that follow. Absent when nothing moves, or when something is unresolved. */
+  edit?: EditPlan;
+}
+/**
+ * Plan the moves of the notes whose storage rules or path values changed, with the links that the edit planner
+ * rewrites (ME-9). `model` is the one of `reading`, in which each note has the values after the change already.
+ */
+function refile(reading: Reading, before: CollectionModel, model: CollectionModel): Refiling {
+  const issues: EditIssue[] = [];
+  const unresolved = (rule: string, message: string) => void issues.push({ rule, message });
   /** For a reason that stops the plan. */
-  const stop = (rule: string, message: string) => {
+  const stop = (rule: string, message: string): Refiling => {
     unresolved(rule, message);
-    return [];
+    return { unresolved: issues };
   };
   const timezone = before.config.timezone ?? "UTC";
   const previous = new Map(before.notes.map((note) => [note.path, note]));
@@ -1470,17 +1483,13 @@ function refile(
       unresolved("ER-14", `${other} and ${path} would differ only in case`);
     taken.set(path.toLowerCase(), path);
   }
-  if (!renames.length || plan.unresolved.length) return [];
+  if (!renames.length || issues.length) return { unresolved: issues };
   const [first, ...rest] = renames;
-  const edit = planEdit(readingOf(stage, schemaDirectory), { path: first!.from, renameTo: first!.to, alsoRename: rest });
-  for (const issue of edit.unresolved) unresolved(issue.rule, issue.message);
+  const edit = planEdit(reading, { path: first!.from, renameTo: first!.to, alsoRename: rest });
+  issues.push(...edit.unresolved);
   const leaving = new Set(edit.carried.map((move) => move.from));
   for (const { to } of edit.carried) if (leaving.has(to)) unresolved("ME-9", `${to} is replaced by a file of another note folder; this tool cannot swap them`);
-  if (plan.unresolved.length) return [];
-  applyEdit(stage, edit);
-  plan.moves = edit.moves;
-  plan.leftBehind = edit.leftBehind;
-  return [...edit.moves, ...edit.carried];
+  return issues.length ? { unresolved: issues } : { unresolved: issues, edit };
 }
 
 /** Every file below a folder, by its path with forward slashes. */
