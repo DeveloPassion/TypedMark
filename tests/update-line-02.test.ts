@@ -618,6 +618,54 @@ test("an operation finds the declaring type at its own moment, through several l
   expect(read(root, "notes/C.md")).toBe(note("call", "C", DAY));
 });
 
+test("the property sets count as they are after the update, and the ones of a contract that goes still count (ME-51, SCE-113)", async () => {
+  const first = { dated: DATED, call: TASK };
+  const rename = "{op: rename_field, note_type: dated, from: due, to: deadline}";
+  const notes = { "notes/C.md": note("call", "C", DAY) };
+  // The person gives the set another content with this update, so only the new model knows that it replaces `due`.
+  const files = { ".typedmark/property-sets/timed.md": propertySet("timed", PHONE) };
+  const types = { dated: { ...DATED, fields: [TITLE, "deadline: {type: date, nullable: true}"] }, call: { extra: "extends: dated\nproperty_sets: [timed]\n" } };
+  const from = line02(typed(first, undefined, files));
+  const to = line02(typed(first, { types, changes: ["{op: change_note_type, note_type: call}", rename] }, files));
+  const reviewed = { replace: { ".typedmark/property-sets/timed.md": Buffer.from(raise(propertySet("timed", DUE))) } };
+  const root = await instantiated(from, notes);
+  update(root, from, to, [], reviewed);
+  expect(read(root, "notes/C.md")).toBe(notes["notes/C.md"]);
+
+  // The release needs no Reuse any more, so the new model has no sets. Before, the one of the person replaced `due`.
+  const old = line02(typed(first));
+  const gone = ["{op: change_collection}", "{op: change_note_type, note_type: call}", "{op: change_storage, note_type: call}"];
+  const taken = ["{op: remove_note_type, note_type: dated}", "{op: add_field, note_type: call, field: title}", "{op: add_field, note_type: call, field: due}"];
+  const next = line02(
+    typed(first, { types: { call: { fields: [TITLE, DUE], extra: "storage: {folder_pattern: notes}\n" } }, changes: [rename, ...gone, ...taken] }),
+  );
+  write(next, "typedmark.md", read(next, "typedmark.md").replace(REUSE, ""));
+  rmSync(join(next, ".typedmark/schemas/dated.md"));
+  const mine = await instantiated(old, { ...notes, ".typedmark/property-sets/timed.md": raise(propertySet("timed", DUE)) });
+  const own = ".typedmark/schemas/call.md";
+  write(mine, own, read(mine, own).replace("extends: dated\n", "extends: dated\nproperty_sets: [timed]\n"));
+  const text = problems(plan(mine, old, next, [], { take: [own] }));
+  expect(text).toContain("typedmark:reuse");
+  expect(text).not.toContain("notes/C.md");
+});
+
+test("an answer for every type is offered for a field of an ancestor, not for one of a property set (MN-99)", async () => {
+  const files = { ".typedmark/property-sets/timed.md": propertySet("timed", "due: {type: date}") };
+  const first = { dated: { ...DATED, fields: [TITLE, DUE, EMAIL] }, call: TASK };
+  const types = { dated: { ...DATED, fields: [TITLE, DUE, "email: {type: text}"] }, call: { extra: "extends: dated\nproperty_sets: [timed]\n" } };
+  const changes = ["{op: change_note_type, note_type: call}", "{op: change_field, note_type: dated, field: email}"];
+  const [from, to] = [line02(typed(first, undefined, files)), line02(typed(first, { types, changes }, files))];
+  const root = await instantiated(from, { "notes/C.md": note("call", "C", "due: null\nemail: null\n") });
+  expect(
+    problems(plan(root, from, to))
+      .split("\n")
+      .sort(),
+  ).toEqual([
+    "MN-99 notes/C.md: due no longer accepts null; use --value call.due=<yaml>",
+    "MN-99 notes/C.md: email no longer accepts null; use --value call.email=<yaml>, or --value dated.email=<yaml> for every type that inherits it",
+  ]);
+});
+
 test("a history of line 0.1 does not reach inherited fields, and names the way out (FND-97)", async () => {
   const changes = ["{op: rename_field, note_type: dated, from: due, to: deadline}"];
   const [from, to] = [typed(FIRST), typed(FIRST, { types: dated("deadline: {type: date, nullable: true}"), changes })];
