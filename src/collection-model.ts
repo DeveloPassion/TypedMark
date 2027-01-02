@@ -74,6 +74,8 @@ export interface CollectionModel {
   schemaIssues?: Map<string, SchemaIssue>;
   schemaSources?: Map<string, SchemaSource[]>;
   fieldOrigins?: Map<string, Record<string, FieldOrigin>>;
+  /** The property sets as they are in their files, also those that cannot be used. Empty when their contract is not evaluated. */
+  propertySets?: Map<string, Data>;
   expansions?: ExpansionState[];
   /** The datasets and saved views, as `dataset:<id>` and `view:<id>`, also those that cannot be used. */
   tables?: Map<string, TabularSource>;

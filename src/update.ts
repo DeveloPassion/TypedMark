@@ -4,7 +4,7 @@ import { diskFiles } from "./disk-files";
 import { readCollectionModel, readingOf, schemasIn } from "./folder";
 import { applyEdit } from "./folder-writes";
 import { exactData } from "./exact-reading";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, posix } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { InputError, messageOf } from "./errors";
@@ -237,7 +237,9 @@ export function planUpdate(input: {
       const disk = namesOnDisk(stage);
       const recorded = String(frontmatter(next.files.get(`${next.metadataDirectory}/history.md`)).specification_version);
       const inherits = followsLine02(recorded);
-      const reach = reachedTypes(plan.operations, before, after, kept, propertySetFields(stage, metadataDirectory), inherits);
+      // A release can take the contract of the property sets away, and the new model has none then.
+      const sets = new Map([...propertySetFields(before), ...propertySetFields(after)]);
+      const reach = reachedTypes(plan.operations, before, after, kept, sets, inherits);
       for (const name of [...(options.drop ?? []), ...Object.keys(options.values ?? {})]) {
         const [type, field] = name.split(/\.(.*)/su) as [string, string | undefined];
         const known = [before, after].some((model) =>
@@ -1181,16 +1183,9 @@ function valueOption(model: CollectionModel, type: string, field: string): strin
   const owner = inheritedFrom(model, type, field);
   return `use --value ${type}.${field}=<yaml>${owner ? `, or --value ${owner}.${field}=<yaml> for every type that inherits it` : ""}`;
 }
-/** The fields that each property set of the staged collection declares. */
-function propertySetFields(stage: string, metadataDirectory: string): Map<string, string[]> {
-  const folder = join(stage, namesOnDisk(stage).of(`${metadataDirectory}/property-sets`));
-  if (!existsSync(folder)) return new Map();
-  return new Map(
-    readdirSync(folder)
-      .filter((name) => name.endsWith(".md"))
-      .map((name) => [nfc(basename(name, ".md")), Object.keys(readData(readFileSync(join(folder, name)))?.frontmatter ?? {})]),
-  );
-}
+/** The fields that each property set of a collection declares. */
+const propertySetFields = ({ propertySets }: CollectionModel): Map<string, string[]> =>
+  new Map([...(propertySets ?? [])].map(([name, set]) => [name.normalize("NFC"), Object.keys(set.frontmatter ?? {})]));
 
 type Operation = UpdatePlan["operations"][number];
 /** What one schema declares itself, as far as inheritance needs it. */

@@ -108,6 +108,7 @@ export function readModel(files: CollectionFiles, registry: SchemaRegistry, opti
   let schemaIssues = new Map<string, SchemaIssue>();
   let schemaSources = new Map<string, Array<{ path: string; version: string }>>();
   let fieldOrigins = new Map<string, Record<string, FieldOrigin>>();
+  const propertySets = new Map<string, Data>();
   const documents: CollectionNote[] = [];
   const effectiveNotes: ManagedNote[] = [];
   const templates: ExpansionTemplate[] = [];
@@ -122,6 +123,7 @@ export function readModel(files: CollectionFiles, registry: SchemaRegistry, opti
     schemaIssues,
     schemaSources,
     fieldOrigins,
+    propertySets,
     documents,
     notes: effectiveNotes,
     assets,
@@ -296,7 +298,6 @@ export function readModel(files: CollectionFiles, registry: SchemaRegistry, opti
   // can hold reusable parts only.
   if (mode !== "system_definition" && !schemaArtifacts.length && !Object.keys(requiredExtensions).length)
     add(results, config, "invalid_collection_configuration", "typedmark.md", "FND-76", "The collection declares no concrete note-type schema");
-  const propertySets = new Map<string, Data>();
   const propertySetIssues = new Map<string, SchemaIssue>();
   const checkVersion = (data: Data, path: string): SchemaIssue | undefined => {
     const version = data.specification_version;
