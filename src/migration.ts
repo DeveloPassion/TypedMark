@@ -1,5 +1,5 @@
 import type { CollectionModel, ManagedNote } from "./collection-model";
-import { equalParts } from "./cycles";
+import { equalParts, equalValues } from "./cycles";
 import { EditError, type EditPlan, planEdit, renameFrontmatterKey, setNoteField } from "./edits";
 import { classifyConversion, type FieldDefinition, isMapping, validateManagedFieldConstraints } from "./field-values";
 import { generate } from "./materialization";
@@ -77,13 +77,13 @@ export function compareInventories(before: Inventory, after: Inventory): Differe
       const source = own.get(field);
       if (!source) continue;
       if (source.type !== definition?.type) differences.push({ op: "retype_field", note_type, field, from_type: source.type, to_type: definition?.type });
-      else if (!equalParts(nested(source).sort(), nested(definition).sort())) differences.push({ op: "change_nested_fields", note_type, field });
-      else if (!equalParts(constraints(source), constraints(definition))) differences.push({ op: "change_field", note_type, field });
+      else if (!equalValues(nested(source).sort(), nested(definition).sort())) differences.push({ op: "change_nested_fields", note_type, field });
+      else if (!equalValues(constraints(source), constraints(definition))) differences.push({ op: "change_field", note_type, field });
     }
     const [left, right] = [before.schemas.get(note_type), after.schemas.get(note_type)];
     if (!left || !right) continue;
     for (const key of new Set([...Object.keys(structural(left)), ...Object.keys(structural(right))])) {
-      if (key === "frontmatter" || equalParts(left[key], right[key])) continue;
+      if (key === "frontmatter" || equalValues(left[key], right[key])) continue;
       differences.push({ op: isBlock(key) ? `change_${key}` : "change_note_type", note_type, key });
     }
     if (before.templates.get(note_type) !== after.templates.get(note_type)) differences.push({ op: "change_template", note_type });
@@ -92,7 +92,7 @@ export function compareInventories(before: Inventory, after: Inventory): Differe
     names(before.keyed[kind], after.keyed[kind], (verb, name) => ({ op: `${verb}_${kind}`, name }));
     for (const [name, content] of after.keyed[kind]) {
       const source = before.keyed[kind].get(name);
-      if (source && !equalParts(structural(source), structural(content))) differences.push({ op: `change_${kind}`, name });
+      if (source && !equalValues(structural(source), structural(content))) differences.push({ op: `change_${kind}`, name });
     }
   }
   return differences;

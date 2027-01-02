@@ -1,5 +1,5 @@
 import { type Document, isMap, isScalar, isSeq, parseDocument } from "yaml";
-import { equalParts } from "./cycles";
+import { equalValues } from "./cycles";
 import { locate } from "./edits";
 import { deepYaml } from "./nesting";
 import { YAML } from "./yaml-options";
@@ -82,7 +82,7 @@ export function cutsIn(source: string, changesOf: (data: unknown) => readonly Ya
     if (place) cuts.set(place.start, { ...place, text: "key" in change ? change.key : change.value });
   }
   const sorted = [...cuts.values()].sort((left, right) => left.start - right.start);
-  if (!equalParts(read(withCuts(source, sorted)).data, changed(data, changes))) throw new UnsafeCut(`${names()} cannot change without another value`);
+  if (!equalValues(read(withCuts(source, sorted)).data, changed(data, changes))) throw new UnsafeCut(`${names()} cannot change without another value`);
   return sorted;
 }
 

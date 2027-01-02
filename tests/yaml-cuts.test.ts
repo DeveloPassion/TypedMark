@@ -81,6 +81,8 @@ frontmatter:
   test.each<[name: string, text: string, change: YamlChange, reason: string]>([
     ["an alias elsewhere", "a: &v old\nb: *v\n", { path: ["a"], value: "new" }, "a cannot change without another value"],
     ["an alias itself", "a: &v old\nb: *v\n", { path: ["b"], value: "new" }, "b cannot change without another value"],
+    ["an alias in a set", "a: &v old\nb: !!set {*v : }\n", { path: ["a"], value: "new" }, "a cannot change without another value"],
+    ["an alias in an ordered map", "a: &v old\nb: !!omap [{k: *v}]\n", { path: ["a"], value: "new" }, "a cannot change without another value"],
     ["a value that would be a number", "a: old\n", { path: ["a"], value: "5" }, "a cannot change without another value"],
     ["a value that would start a comment", "a: old\n", { path: ["a"], value: "new # one" }, "a cannot change without another value"],
     ["a name that would start a comment", "a: old\n", { path: ["a"], key: "b # c" }, "a cannot change without another value"],
@@ -91,6 +93,7 @@ frontmatter:
     ["a whole list", "a: [old]\n", { path: ["a"], value: "new" }, "a cannot change without another value"],
     ["a path that is not there", "a: {b: 1}\n", { path: ["a", "c"], value: "new" }, "a.c is not there"],
     ["a text that is no YAML", "a: [\n", { path: ["a"], value: "new" }, "Flow sequence"],
+    ["a text with too many levels", `a: old\nb: ${"[".repeat(101)}${"]".repeat(101)}\n`, { path: ["a"], value: "new" }, "100"],
   ])("%s is refused", (_, text, one, reason) => {
     expect(() => change(text, one)).toThrow(UnsafeCut);
     expect(() => change(text, one)).toThrow(reason);

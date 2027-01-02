@@ -162,4 +162,12 @@ describe("the differences between two inventories", () => {
     expect(engine.compareInventories(fields({ ...text, description: "Old." }), fields({ ...text, description: "New.", x_color: "red" }))).toEqual([]);
     expect(engine.compareInventories(fields(undefined), fields(text))).toEqual([]);
   });
+
+  test("a set or an ordered map in a definition counts with what is in it", () => {
+    const fields = (default_value: unknown) => inventory({ types: new Map([["task", new Map([["state", { type: "any", default_value }]])]]) });
+    const change = [{ op: "change_field", note_type: "task", field: "state" }];
+    expect(engine.compareInventories(fields(new Set(["a"])), fields(new Set(["b"])))).toEqual(change as never);
+    expect(engine.compareInventories(fields(new Map([["a", 1]])), fields(new Map([["a", 2]])))).toEqual(change as never);
+    expect(engine.compareInventories(fields(new Set(["a"])), fields(new Set(["a"])))).toEqual([]);
+  });
 });

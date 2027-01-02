@@ -100,6 +100,13 @@ test("where the disk ignores case, a file that goes is not there under another n
     expect(planned.list("OLDS")).toEqual([]);
     expect(planned.exists("TASKS/call.md")).toBe(true);
   }
+  // A new text counts under each name too.
+  for (const base of cases) {
+    const planned = withFiles(base, inMemory({ "tasks/Call.md": "new", "olds/Gone.md": "back" }, true), REMOVED);
+    expect(["tasks/CALL.md", "Tasks/Call.md", "OLDS/gone.md"].map((path) => textOf(planned.read(path)))).toEqual(["new", "new", "back"]);
+    // A file that only changes its case.
+    expect(textOf(withFiles(base, inMemory({ "olds/gone.md": "small" }, true), REMOVED).read("olds/Gone.md"))).toBe("small");
+  }
   // Elsewhere that is another file, and it stays.
   const both = withFiles(inMemory({ "a.md": "small", "A.md": "large" }), new MemoryFiles(), ["a.md"]);
   expect([both.exists("a.md"), textOf(both.read("A.md"))]).toEqual([false, "large"]);

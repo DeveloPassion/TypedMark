@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { InputError, messageOf } from "./errors";
 import { getCapabilities } from "./adapter";
 import { plainData, readArtifact, sameData } from "./canonical";
-import type { CollectionModel, ManagedNote } from "./collection-model";
+import type { CollectionModel } from "./collection-model";
 import {
   checkPathCase,
   checkTemplates,
@@ -27,16 +27,13 @@ import {
   type Source,
   KEYED,
 } from "./compose";
-import { EditError, editFrontmatter, exactFrontmatter, planEdit, renameFrontmatterKey, setNoteField, type EditIssue, type EditPlan } from "./edits";
+import { EditError, editFrontmatter, exactFrontmatter, type EditIssue } from "./edits";
 import { parseExpansions } from "./expansion-markers";
-import { classifyConversion, isMapping, validateManagedFieldConstraints, type FieldDefinition } from "./field-values";
 import { parseMarkdown } from "./frontmatter";
 import { compareReleaseVersions } from "./history";
-import { generate } from "./materialization";
 import { collectionState, refuseChanged, type CollectionState } from "./collection-state";
 import { digest, interruption, writeFiles } from "./journal";
 import { filedInMetadata, typesFiledIn } from "./metadata-directory";
-import { linkedNotePath, redirectedLinks } from "./note-links";
 import {
   compareInventories,
   inheritedFrom,
@@ -53,12 +50,9 @@ import { removeFile } from "./removal";
 import { formatPaths, namesOnDisk } from "./names-on-disk";
 import { exclusionPatterns } from "./paths";
 import { composeState, distinct, excludedSets, mergedEntries, mergedList, mergeList, without, type State, type StateFile } from "./recompose";
-import type { Reading } from "./reading";
 import type { SchemaRegistry } from "./schema-registry";
 import { readStableCollection } from "./snapshot";
-import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type StorageDefinition } from "./storage";
 import { prepareSystem } from "./system-import";
-import { mandatoryTags } from "./templates";
 import type { ValidationResult } from "./types";
 import { followsLine05, LATEST_VERSION } from "./specification-lines";
 import { TRANSLATIONS } from "./translations";

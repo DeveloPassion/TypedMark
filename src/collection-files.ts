@@ -57,6 +57,8 @@ export function withFiles(base: CollectionFiles, added: MemoryFiles, removed: It
     },
     read: (path, patient) => {
       if (added.has(path)) return added.read(path);
+      // On a disk that ignores case, a changed file has its new text under each of its names.
+      if (added.kind(path) === "file" && (isGone(path) || !isListed(path))) return added.read(path);
       if (isGone(path)) throw failure(MISSING, "open", path);
       return base.read(path, patient);
     },

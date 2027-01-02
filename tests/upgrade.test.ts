@@ -139,6 +139,12 @@ test.each([
   ["frontmatter that cannot be read", { ".typedmark/schemas/bad.md": "---\nspecification_version: 0.1.0\nnote_type: [\n---\n" }, "schemas/bad.md", "safely"],
   ["bytes that are not UTF-8", { ".typedmark/schemas/bad.md": Buffer.concat([Buffer.from(schema("bad")), Buffer.from([0xff])]) }, "schemas/bad.md", "UTF-8"],
   [
+    "a version that a set shares",
+    { ".typedmark/schemas/bad.md": schema("bad", "x_editor: !!set {*v : }\n").replace("0.1.0", "&v 0.1.0") },
+    "schemas/bad.md",
+    "without another value",
+  ],
+  [
     "a version that another key shares",
     { ".typedmark/schemas/bad.md": schema("bad", "x_editor: *v\n").replace("0.1.0", "&v 0.1.0") },
     "schemas/bad.md",
