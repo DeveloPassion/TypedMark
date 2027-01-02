@@ -150,17 +150,18 @@ export function withMandatoryTags(
   open: (point: OpenPoint) => void,
 ): unknown[] | undefined {
   const { stored, values } = note;
+  const normal = (tag: unknown) => String(tag).normalize("NFC");
+  const previous = new Set(source ? mandatoryTags(source as never, before.config as never).map(normal) : []);
+  const arriving = mandatoryTags(after.schemas.get(note.noteType)! as never, after.config as never).filter((tag) => !previous.has(normal(tag)));
+  // Without a new tag, nothing is asked about tags that were no list before.
+  if (!arriving.length) return undefined;
   if (!empty(stored.tags) && !Array.isArray(stored.tags)) {
     open({ kind: "tags", rule: "ME-23", type: note.noteType, field: "tags", path: note.path });
     return undefined;
   }
-  const normal = (tag: unknown) => String(tag).normalize("NFC");
-  const previous = new Set(source ? mandatoryTags(source as never, before.config as never).map(normal) : []);
   const tags: unknown[] = Array.isArray(stored.tags) ? stored.tags : Array.isArray(values.tags) ? values.tags : [];
   const present = new Set(tags.map(normal));
-  const missing = mandatoryTags(after.schemas.get(note.noteType)! as never, after.config as never).filter(
-    (tag) => !previous.has(normal(tag)) && !present.has(normal(tag)),
-  );
+  const missing = arriving.filter((tag) => !present.has(normal(tag)));
   return missing.length ? [...tags, ...missing] : undefined;
 }
 
@@ -301,6 +302,8 @@ function migratedText(
   /** The fields that need a value, each with the operation that adds it, if one does. */
   const added = new Map<string, MigrationOperation | undefined>();
   const pushed = new Set<string>();
+  /** The fields that an operation names, under their names after it. */
+  const named = new Set<string>();
   const drop = new Set(answers.drop);
   const assign = (field: string, value: unknown) => {
     content = setNoteField(content, field, value, Object.keys(fields));
@@ -322,6 +325,8 @@ function migratedText(
   for (const [index, operation] of own.entries()) {
     const { op, field, from, to } = operation;
     const inherited = operation.note_type !== type;
+    if (op === "remove_field" || op === "rename_field") named.delete(field ?? from);
+    if (["add_field", "change_field", "retype_field", "rename_field"].includes(op)) named.add(op === "rename_field" ? to : field);
     if (op === "add_field" && !pushed.has(field)) added.set(field, operation);
     if (op === "remove_field") {
       added.delete(field);
@@ -365,6 +370,9 @@ function migratedText(
     if (op === "retype_field" && Object.hasOwn(stored, field)) applied.push(operation);
   }
 
+  /** Whether the change reaches a field. A value that was wrong before in another field is no question of this change. */
+  const reached = (field: string) => named.has(field) || !equalValues(constraints(definitions[field]), constraints(fields[field]));
+
   // Conversions keep the parsed value; only its definition changes (FDR-254, ME-36 to ME-41).
   for (const [field, value] of Object.entries(stored)) {
     const source = definitions[field],
@@ -391,6 +399,7 @@ function migratedText(
     if ((Object.hasOwn(stored, field) && !refused) || Object.hasOwn(definition, "computed")) continue;
     if (supplied && (isAdded || refused || (!definition.nullable && !Object.hasOwn(definition, "default_value")))) assign(field, answers.values![option]);
     else if (refused) {
+      if (!reached(field)) continue;
       open.push({ kind: "null_value", rule: "MN-99", type, field, path, owner });
       continue;
     } else if (field === "title") {

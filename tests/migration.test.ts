@@ -38,17 +38,34 @@ const OPERATIONS: MigrationOperation[] = [
   { op: "add_field", note_type: "task", field: "state" },
   { op: "change_storage", note_type: "task" },
 ].map((operation) => ({ ...operation, version: "2.0.0" }));
+/** The one note of `task`, before and after the type gets other fields. */
+function one(was: string, is: string, operations: Array<Record<string, unknown>>, note: string, answers: Engine.Migration["answers"] = {}) {
+  const at = (fields: string) => ({
+    "typedmark.md": BEFORE["typedmark.md"]!,
+    ".typedmark/schemas/task.md": type("task", "Tasks", fields),
+    "Tasks/Call.md": `---\nnote_type: task\ntitle: Call\n${note}---\n`,
+  });
+  const [before, after] = [at(was), at(is)];
+  const done = migrate(
+    before,
+    after,
+    operations.map((operation) => ({ op: "", note_type: "task", version: "2.0.0", ...operation })),
+    answers,
+  );
+  const { content, open, applied } = done.notes[0]!;
+  return { text: content.slice("---\nnote_type: task\ntitle: Call\n".length, -"---\n".length), open, applied: applied.map(({ op }) => op), ...done };
+}
 
 const filesOf = (texts: Record<string, string>) => new engine.MemoryFiles(Object.entries(texts).map(([path, text]) => [path, bytesOf(text)] as const));
-function migrated(answers: Engine.Migration["answers"]) {
-  const changed = { ...BEFORE, ".typedmark/schemas/task.md": AFTER };
-  const before = engine.readModel(filesOf(BEFORE), registry);
+const migrated = (answers: Engine.Migration["answers"]) => migrate(BEFORE, { ...BEFORE, ".typedmark/schemas/task.md": AFTER }, OPERATIONS, answers);
+function migrate(old: Record<string, string>, changed: Record<string, string>, operations: MigrationOperation[], answers: Engine.Migration["answers"]) {
+  const before = engine.readModel(filesOf(old), registry);
   const after = engine.readModel(filesOf(changed), registry);
-  const reach = engine.reachedTypes(OPERATIONS, before, after, new Set(), engine.propertySetFields(after), true);
+  const reach = engine.reachedTypes(operations, before, after, new Set(), engine.propertySetFields(after), true);
   const targets = new Map(after.notes.map((note) => [note.path, note]));
   const notes = before.notes.map((note) => ({
     path: note.path,
-    ...engine.migrateNote(BEFORE[note.path]!, note, targets.get(note.path), { before, after, reach, inherits: true, answers }),
+    ...engine.migrateNote(old[note.path]!, note, targets.get(note.path), { before, after, reach, inherits: true, answers }),
   }));
   const files = filesOf({ ...changed, ...Object.fromEntries(notes.map(({ path, content }) => [path, content])) });
   return { before, notes, files };
@@ -95,6 +112,51 @@ test("answers settle the open points, and the new places are a plan with the lin
   // Nothing is written.
   expect(texts()).toEqual(kept);
   expect(files.exists("To do")).toBe(false);
+});
+
+describe("a question is about the change alone", () => {
+  const AREA = "  area: {type: text}\n";
+  const asked = (is: string, operations: Array<Record<string, unknown>>, note: string, was = AREA) =>
+    one(was, is, operations, note).open.map((point) => [point.kind, "field" in point ? point.field : undefined]);
+  const more = { op: "add_field", field: "more" };
+  const MORE = "  more: {type: text, nullable: true}\n";
+
+  test("an old null in another field is not asked about", () => {
+    expect(asked(AREA + MORE, [more], "area: null\n")).toEqual([]);
+    expect(asked(`  area: {type: text, description: Where.}\n${MORE}`, [more], "area: null\n")).toEqual([]);
+    expect(one(AREA, AREA + MORE, [more], "area: null\n").text).toBe("area: null\nmore: null\n");
+  });
+
+  test("a null is asked about when an operation reaches its field, or the field has another definition", () => {
+    const area = [["null_value", "area"]];
+    const open = "  area: {type: text, nullable: true}\n";
+    expect(asked(AREA, [], "area: null\n", open)).toEqual(area);
+    expect(asked(AREA, [{ op: "change_field", field: "area" }], "area: null\n")).toEqual(area);
+    expect(asked("  place: {type: text}\n", [{ op: "rename_field", from: "area", to: "place" }], "area: null\n")).toEqual([["null_value", "place"]]);
+    expect(asked(AREA, [{ op: "add_field", field: "area" }], "area: null\n", "")).toEqual(area);
+    // The name that an operation took away can come back with another meaning.
+    const swap = [
+      { op: "rename_field", from: "area", to: "place" },
+      { op: "remove_field", field: "place" },
+      { op: "add_field", field: "area" },
+    ];
+    expect(asked(AREA, swap, "area: null\n")).toEqual([["missing_value", "area"]]);
+  });
+
+  test("tags that are no list are asked about only when a tag becomes mandatory", () => {
+    const tagged = (tag: string) => `---\n${LINE}name: mine\ndescription: M.\n${tag}---\n`;
+    const files = (tag: string, fields: string) => ({
+      "typedmark.md": tagged(tag),
+      ".typedmark/schemas/task.md": type("task", "Tasks", fields),
+      "Tasks/Call.md": "---\nnote_type: task\ntitle: Call\ntags: home\n---\n",
+    });
+    const points = (tag: string) =>
+      migrate(files("mandatory_tags: [own]\n", ""), files(tag, MORE), [{ note_type: "task", version: "2.0.0", ...more }], {}).notes[0]!.open.map(
+        ({ kind }) => kind,
+      );
+    expect(points("mandatory_tags: [own]\n")).toEqual([]);
+    expect(points("mandatory_tags: [own, new]\n")).toEqual(["tags"]);
+  });
 });
 
 describe("the differences between two inventories", () => {
