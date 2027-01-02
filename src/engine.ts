@@ -43,6 +43,7 @@ export {
   reachedTypes,
   refile,
   type Refiling,
+  retitled,
   withMandatoryTags,
 } from "./migration";
 export { CHANGED_ROW, type Move, type MovePlan, type MoveRequest, planMove } from "./moves";

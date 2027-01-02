@@ -66,6 +66,12 @@ export function evaluateExpression(expression: Expression, values: Record<string
     .join("");
 }
 
+/** The fields that a derived field reads. */
+export function sourcesOf(definition: Data): string[] {
+  if (Object.hasOwn(definition, "from_date")) return [definition.from_date.field];
+  return compileExpression(definition.computed).flatMap((entry) => ("reference" in entry ? [entry.reference] : []));
+}
+
 export interface ComputedFailure extends ValueFailure {
   field: string;
   /** The value that the field must have, when the stored one is another. */

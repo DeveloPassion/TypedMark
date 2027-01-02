@@ -1,12 +1,14 @@
 import type { CollectionModel, ManagedNote } from "./collection-model";
 import { equalParts, equalValues } from "./cycles";
 import { EditError, type EditPlan, planEdit, renameFrontmatterKey, setNoteField } from "./edits";
-import { classifyConversion, type FieldDefinition, isMapping, validateManagedFieldConstraints } from "./field-values";
+import { derivedValue, sourcesOf } from "./expressions";
+import { classifyConversion, equalFieldValues, type FieldDefinition, isMapping, validateManagedFieldConstraints } from "./field-values";
 import { generate } from "./materialization";
 import { linkedNotePath, redirectedLinks } from "./note-links";
 import type { Reading } from "./reading";
-import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type StorageDefinition } from "./storage";
+import { checkStoragePath, inNoteFolder, namePart, resolveStoragePath, type StorageDefinition, titleFallback } from "./storage";
 import { mandatoryTags } from "./templates";
+import { derivedConflicts, derivedResults, isDerived } from "./writer-values";
 
 /*
  * What a change of the note types does to the notes: the operations that reach each note, its new text, and its new
@@ -16,8 +18,9 @@ import { mandatoryTags } from "./templates";
 type Data = Record<string, any>;
 /** One operation of a change history, with the version that brings it. */
 export type MigrationOperation = Data & { version: string };
+const concrete = (value: unknown) => value !== undefined && value !== null;
 const empty = (value: unknown) =>
-  value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length) || (isMapping(value) && !Object.keys(value).length);
+  !concrete(value) || value === "" || (Array.isArray(value) && !value.length) || (isMapping(value) && !Object.keys(value).length);
 const branch = (schema: Data | undefined, values: Data): StorageDefinition | undefined =>
   values.archived === true && schema?.storage?.archive ? schema.storage.archive : schema?.storage;
 
@@ -124,6 +127,12 @@ export type OpenPoint =
   | ({ kind: "null_value" } & OfValue)
   | ({ kind: "generated_value"; problem: string } & OfValue)
   | ({ kind: "missing_value" } & OfValue)
+  /** The note stores another value than the one that its field has now, because the release derives it. */
+  | ({ kind: "derived_over_value"; becomes: unknown } & OfValue)
+  /** A derived field that gets no value, or one that it does not accept. */
+  | ({ kind: "derived_value"; problem: string } & OfField)
+  /** A value that the caller gives to a derived field, and that is not the derived one. */
+  | ({ kind: "derived_answer"; problem: string } & OfValue)
   /** The tags are not a list. */
   | ({ kind: "tags" } & OfField)
   /** The editor cannot change the text of the note safely. */
@@ -292,6 +301,7 @@ function migratedText(
     open.push({ kind: "note_type", rule: "ME-15", type, path, becomes: target?.noteType });
     return content;
   }
+  const original = content;
   const fields = target.fields;
   const timezone = String(after.config.timezone ?? "UTC");
   const stored: Data = { ...note.stored };
@@ -302,31 +312,37 @@ function migratedText(
   /** The fields that need a value, each with the operation that adds it, if one does. */
   const added = new Map<string, MigrationOperation | undefined>();
   const pushed = new Set<string>();
-  /** The fields that an operation names, under their names after it. */
-  const named = new Set<string>();
+  /** The last operation that names each field, under its name after it. */
+  const named = new Map<string, MigrationOperation>();
+  /** The derived values that the note had before the change, which a tool made and nobody typed. */
+  const made = derivedResults(note.fields, note.values, String(before.config.timezone ?? "UTC"));
   const drop = new Set(answers.drop);
   const assign = (field: string, value: unknown) => {
     content = setNoteField(content, field, value, Object.keys(fields));
     if (value === undefined) delete stored[field];
     else stored[field] = value;
   };
+  /** Whether a stored value may go; if not, it is asked for. */
+  const mayGo = (field: string, point: (value: OfValue) => OpenPoint, owner = owners.get(field)): boolean => {
+    if (empty(stored[field]) || drop.has(`${type}.${field}`) || (owner && drop.has(`${owner}.${field}`))) return true;
+    open.push(point({ rule: "ME-15", type, field, path, owner }));
+    return false;
+  };
   /** Take a value away that has no place, or ask for it. */
   const discard = (field: string, point: (value: OfValue) => OpenPoint): boolean => {
-    const owner = owners.get(field);
-    if (!empty(stored[field]) && !drop.has(`${type}.${field}`) && !(owner && drop.has(`${owner}.${field}`))) {
-      open.push(point({ rule: "ME-15", type, field, path, owner }));
-      return false;
-    }
+    if (!mayGo(field, point)) return false;
     if (Object.hasOwn(stored, field)) assign(field, undefined);
     return true;
   };
+  /** The name under which the caller gives a value for a field, if any. */
+  const optionFor = (field: string, owner: string | undefined) =>
+    [`${type}.${field}`, ...(owner ? [`${owner}.${field}`] : [])].find((name) => Object.hasOwn(answers.values ?? {}, name));
 
   const own = reach.get(type) ?? [];
   for (const [index, operation] of own.entries()) {
     const { op, field, from, to } = operation;
     const inherited = operation.note_type !== type;
-    if (op === "remove_field" || op === "rename_field") named.delete(field ?? from);
-    if (["add_field", "change_field", "retype_field", "rename_field"].includes(op)) named.add(op === "rename_field" ? to : field);
+    if (["add_field", "change_field", "retype_field", "rename_field"].includes(op)) named.set(op === "rename_field" ? to : field, operation);
     if (op === "add_field" && !pushed.has(field)) added.set(field, operation);
     if (op === "remove_field") {
       added.delete(field);
@@ -347,6 +363,7 @@ function migratedText(
         if (discard(field, (value) => ({ ...value, kind: "removed_value", rule: "ME-4", version: operation.version }))) applied.push(operation);
       }
       delete definitions[field];
+      delete made[field];
       owners.delete(field);
     }
     if (op === "rename_field") {
@@ -364,6 +381,8 @@ function migratedText(
       }
       definitions[to] = definitions[from];
       delete definitions[from];
+      if (Object.hasOwn(made, from)) made[to] = made[from];
+      delete made[from];
       owners.set(to, inherited ? operation.note_type : undefined);
       owners.delete(from);
     }
@@ -382,7 +401,8 @@ function migratedText(
       discard(field, (value) => ({ ...value, kind: "undeclared_value" }));
       continue;
     }
-    if (value === null || source.type === definition.type) continue;
+    // A derived value is made again, and not converted.
+    if (value === null || source.type === definition.type || isDerived(definition)) continue;
     const failure = validateManagedFieldConstraints(value, definition, timezone, after.config.vocabularies);
     if (classifyConversion(source, definition) !== "incompatible" && !failure) continue;
     const [from, to] = [source.type, definition.type];
@@ -391,12 +411,13 @@ function migratedText(
 
   // New fields, and values the caller supplies for unmet requirements (ME-3, MN-306).
   for (const [field, definition] of Object.entries(fields)) {
+    if (isDerived(definition)) continue;
     const isAdded = added.has(field);
     const owner = inheritedFrom(after, type, field);
-    const option = [`${type}.${field}`, ...(owner ? [`${owner}.${field}`] : [])].find((name) => Object.hasOwn(answers.values ?? {}, name));
+    const option = optionFor(field, owner);
     const supplied = option !== undefined;
     const refused = stored[field] === null && !definition.nullable;
-    if ((Object.hasOwn(stored, field) && !refused) || Object.hasOwn(definition, "computed")) continue;
+    if (Object.hasOwn(stored, field) && !refused) continue;
     if (supplied && (isAdded || refused || (!definition.nullable && !Object.hasOwn(definition, "default_value")))) assign(field, answers.values![option]);
     else if (refused) {
       if (!reached(field)) continue;
@@ -428,7 +449,98 @@ function migratedText(
   // Tags that the release makes mandatory are appended; stored tags stay (ME-20 to ME-22).
   const tags = withMandatoryTags({ ...target, stored }, before.schemas.get(type), before, after, (point) => open.push(point));
   if (tags) assign("tags", tags);
+
+  // Derived values come last, from the values that the note has then (FDR-233, FDR-298).
+  const readable = Object.fromEntries(
+    Object.entries(fields).map(([field, definition]) => {
+      if (Object.hasOwn(stored, field)) return [field, stored[field]];
+      if (Object.hasOwn(definition, "default_value")) return [field, definition.default_value];
+      // A title without a value comes from the name of the file, which stays when the note moves (NTS-192).
+      return [field, field === "title" ? note.values.title : field === "note_type" ? type : null];
+    }),
+  );
+  const results = derivedResults(fields, readable, timezone);
+  const same = (left: unknown, right: unknown) => equalFieldValues(left, right, { type: "any" }, timezone);
+  const isError = (finding: string) => (after.config.validation_defaults?.[finding] ?? "error") === "error";
+  const unsettled = new Set(open.flatMap((point) => ("field" in point ? [point.field] : [])));
+  /** Values that are not there, and that only a write of the note brings. */
+  const withWrite: Data = {};
+  for (const [field, definition] of Object.entries(fields)) {
+    if (!isDerived(definition)) continue;
+    const owner = inheritedFrom(after, type, field);
+    const option = optionFor(field, owner);
+    const [conflict] = option === undefined ? [] : derivedConflicts(fields, { [field]: answers.values![option] }, readable, timezone);
+    if (conflict) {
+      const own = option === `${type}.${field}`;
+      open.push({ kind: "derived_answer", rule: conflict.rule, type, field, path, owner: own ? undefined : owner, problem: conflict.message });
+      continue;
+    }
+    // What a field reads has to be settled first.
+    if (sourcesOf(definition).some((source) => unsettled.has(source))) continue;
+    const [value, had] = [results[field], Object.hasOwn(made, field)];
+    const hasResult = Object.hasOwn(results, field);
+    const isNew = reached(field);
+    const changes = isNew || (had && !(hasResult && same(made[field], value)));
+    const fail = (rule: string, problem: string) => changes && open.push({ kind: "derived_value", rule, type, field, path, problem });
+    const isStored = Object.hasOwn(stored, field);
+    // A source that is not valid gives no result, and leaves a stored value as it is (FDR-299).
+    const reason = hasResult ? undefined : derivedValue(field, fields, { ...readable, ...results }, timezone);
+    if (reason && "failure" in reason) {
+      const isMissing = !isStored && !definition.nullable && isError("missing_declared_field");
+      if (isMissing || isError("invalid_field_value")) fail(reason.failure.rule, reason.failure.message);
+      continue;
+    }
+    if (!hasResult && isStored) continue;
+    if (!concrete(value) && !definition.nullable) {
+      fail("MN-306", `${sourcesOf(definition).join(", ")} has no ${hasResult ? "" : "valid "}value`);
+      continue;
+    }
+    const failure = !concrete(value) ? undefined : validateManagedFieldConstraints(value, definition, timezone, after.config.vocabularies);
+    if (failure && isError("invalid_field_value")) {
+      fail(Object.hasOwn(definition, "computed") ? "FDR-235" : failure.rule, failure.message);
+      continue;
+    }
+    if (isStored) {
+      // A value that was wrong before, and that the change does not reach, is no question of this change (MN-304).
+      if (!changes || same(stored[field], value)) continue;
+      const typed = !(had && same(stored[field], made[field]));
+      if (typed && !mayGo(field, (point) => ({ ...point, kind: "derived_over_value", becomes: value }), owners.get(field) ?? owner)) continue;
+    } else if (!concrete(value)) {
+      if (!added.has(field)) continue;
+    } else if (!isNew) {
+      withWrite[field] = value;
+      continue;
+    }
+    assign(field, value ?? null);
+    const operation = named.get(field);
+    if (operation && !applied.includes(operation)) applied.push(operation);
+  }
+  if (content !== original) for (const [field, value] of Object.entries(withWrite)) assign(field, value);
   return content;
+}
+
+/**
+ * The derived fields of each note that get another value because its title comes from the name of the file, and the
+ * name has changed (FDR-233). `titles` has the title with which the derived values of each note were made, and gets
+ * the new one. `model` has the notes before they move.
+ */
+export function retitled(model: CollectionModel, titles: Map<string, unknown>, moves: ReadonlyArray<{ from: string; to: string }>): Map<string, Data> {
+  const changes = new Map<string, Data>();
+  const timezone = String(model.config.timezone ?? "UTC");
+  const places = new Map(moves.map(({ from, to }) => [from, to]));
+  for (const { path, noteType, stored, values, fields } of model.notes) {
+    if (Object.hasOwn(stored, "title") || Object.hasOwn(fields.title ?? {}, "default_value")) continue;
+    const readers = Object.entries(fields).filter(([, definition]) => isDerived(definition) && sourcesOf(definition).includes("title"));
+    if (!readers.length || !titles.has(path)) continue;
+    const title = titleFallback(model.schemas.get(noteType)?.storage, places.get(path) ?? path, values, fields, timezone);
+    const [old, next] = [titles.get(path), title].map((name) => derivedResults(fields, { ...values, title: name }, timezone)) as [Data, Data];
+    titles.set(path, title);
+    // A stored value that is not the derived one was wrong before, and stays.
+    const isMade = (field: string) => Object.hasOwn(stored, field) && equalFieldValues(stored[field], old[field], { type: "any" }, timezone);
+    const changed = readers.filter(([field]) => isMade(field) && Object.hasOwn(next, field) && old[field] !== next[field]);
+    if (changed.length) changes.set(path, Object.fromEntries(changed.map(([field]) => [field, next[field]])));
+  }
+  return changes;
 }
 
 export interface Refiling {

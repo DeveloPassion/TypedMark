@@ -121,12 +121,18 @@ test("a note without a value for its new place is named (ER-14)", async () => {
   expect(problems(plan(root, from, to))).toEqual([expect.stringMatching(/^[A-Z]+-\d+ Tasks\/Call\.md: .*place/u)]);
   // Each note without one is named, and not only the first. Where the others meet comes after that.
   const same = { "Tasks/A.md": task("A", "place: x\n"), "Tasks/B.md": task("B", "place: x\n") };
-  const more = await collection(from, { ...same, "Tasks/Call.md": task("Call"), "Tasks/Paint.md": task("Paint"), "Tasks/Rest.md": task("Rest", "place: y\n") });
+  const more = await collection(from, {
+    ...same,
+    "Tasks/Call.md": task("Call"),
+    "Tasks/Paint.md": task("Paint"),
+    "Tasks/Rest.md": task("Rest", "place: rest\n"),
+  });
   const without = (title: string) => expect.stringMatching(new RegExp(`^[A-Z]+-\\d+ Tasks/${title}\\.md: .*place`, "u"));
   const before = snapshot(more);
   expect(problems(plan(more, from, to))).toEqual([without("Call"), without("Paint")]);
   expect(snapshot(more)).toEqual(before);
   for (const title of ["Call", "Paint"]) write(more, `Tasks/${title}.md`, task(title, `place: ${title}\n`));
+  write(more, "Tasks/Rest.md", task("Rest", "place: y\n"));
   expect(problems(plan(more, from, to))).toEqual([expect.stringMatching(/^ER-14 .*Tasks\/x\.md/u)]);
 });
 

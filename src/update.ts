@@ -43,6 +43,7 @@ import {
   propertySetFields,
   reachedTypes,
   refile,
+  retitled,
   structural,
 } from "./migration";
 import { adviceFor, type RedirectedLink, redirected } from "./redirected-links";
@@ -272,11 +273,27 @@ export function planUpdate(input: {
         if (result.content !== content) writeFileSync(file, result.content);
       }
       // Before the notes move, because that plan keeps what a link reaches in the new line, and not what it reached before.
-      const raised = read();
+      let raised = read();
       plan.links = redirected(before, raised);
       if (stopped()) return plan;
 
-      const filed = refile(readingOf(stage, schemaDirectory, { registry }), before, raised);
+      let filed = refile(readingOf(stage, schemaDirectory, { registry }), before, raised);
+      // A derived value can read a title that comes from the new name, and the new place can read that value.
+      const titles = new Map<string, unknown>(before.notes.map((note) => [note.path, note.values.title]));
+      for (let rounds = 0; !filed.open.length; rounds++) {
+        const changed = retitled(raised, titles, filed.edit?.moves ?? []);
+        if (!changed.size) break;
+        if (rounds > 4) {
+          filed = { open: [{ kind: "unsettled", rule: "ME-9" }] };
+          break;
+        }
+        for (const [path, values] of changed) {
+          const file = join(stage, disk.of(path));
+          editing(path, unresolved, () => writeFileSync(file, editFrontmatter(readFileSync(file, "utf8"), values)));
+        }
+        raised = read();
+        filed = refile(readingOf(stage, schemaDirectory, { registry }), before, raised);
+      }
       filed.open.forEach(ask);
       if (plan.unresolved.length) return plan;
       const { edit } = filed;
@@ -1127,6 +1144,16 @@ export function sentenceOf(point: OpenPoint): string {
       return `${point.path}: ${point.field}: ${point.problem}; ${valueOption(point.type, point.field, point.owner)}`;
     case "missing_value":
       return `${point.path}: ${point.field} needs a value; ${valueOption(point.type, point.field, point.owner)}`;
+    case "derived_over_value": {
+      const { path, type, field, owner } = point;
+      const way = `use --drop ${type}.${field} to replace it${owner ? `, or --drop ${owner}.${field} for every type that inherits it` : ""}`;
+      return `${path}: ${field} is derived from other fields now, as ${JSON.stringify(point.becomes)}, and the note stores another value; ${way}`;
+    }
+    case "derived_value":
+      return `${point.path}: ${point.field} cannot be derived from other fields: ${point.problem}; correct those fields in the note first`;
+    case "derived_answer":
+      // One sentence for all notes, because the answer is the same.
+      return `--value ${point.owner ?? point.type}.${point.field}: ${point.problem}`;
     case "tags":
       return `${point.path}: tags is not a list, so the mandatory tags cannot be checked`;
     case "link":

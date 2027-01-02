@@ -5,7 +5,7 @@ import { collectionState, withNotesOf } from "./collection-state";
 import { holdsItself } from "./cycles";
 import { blockedTargets, outsideCollection, planEdit, type EditIssue, type EditPlan } from "./edits";
 import { inexactDecimal } from "./exact-integers";
-import { compileExpression } from "./expressions";
+import { sourcesOf } from "./expressions";
 import { serializeMarkdown } from "./frontmatter";
 import { explained, hintsOf, mustBeEmpty, type FieldNeed } from "./field-needs";
 import { isMapping, isTemplatePlaceholder, type FieldDefinition } from "./field-values";
@@ -472,11 +472,4 @@ function fieldsFor(schema: Data, fields: Fields, relationship: string): string[]
     const { targets } = definition.type === "list" && definition.items ? definition.items : definition;
     return definition.relationship_kind === relationship && (!targets || targets.some((type) => wanted.has(type))) ? [field] : [];
   });
-}
-
-/** The fields that a derived field reads. */
-function sourcesOf(definition: FieldDefinition): string[] {
-  const { from_date: part, computed } = definition as FieldDefinition & { from_date?: { field: string } };
-  if (part) return [part.field];
-  return compileExpression(computed!).flatMap((entry) => ("reference" in entry ? [entry.reference] : []));
 }
